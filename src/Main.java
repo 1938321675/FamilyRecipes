@@ -33,7 +33,7 @@ public class Main extends Activity {
   Runnable back;
   String query = "", homeType = "全部";
   boolean favorites, busy;
-  Recipe draft;
+  Recipe draft, videoPreview;
   EditText name, body, tag;
   LinearLayout pics, pictureBar;
   final ArrayDeque<ArrayList<String>> imageHistory = new ArrayDeque<>();
@@ -169,6 +169,7 @@ public class Main extends Activity {
   @Override
   public void onDestroy() {
     worker.shutdownNow();
+    if (videoPreview != null) videoPreview.clean(true);
     super.onDestroy();
   }
 
@@ -546,10 +547,12 @@ public class Main extends Activity {
     bar("收录菜谱", this::home);
     label(page, "从分享链接导入", 24, INK);
     gap(page, 10);
-    EditText v = input(page, "粘贴小红书分享文案或链接…", "", true);
-    action(page, "自动提取并保存", true, () -> receive(v.getText().toString()));
+    EditText v = input(page, "粘贴小红书或抖音分享文案、链接…", "", true);
+    action(page, "识别链接并导入", true, () -> receive(v.getText().toString()));
     gap(page, 12);
-    label(page, "小红书图文 · 抖音图文试验支持\n只读取公开页面，图片保存在本机。", 14, MUTED);
+    label(page, "图文自动保存，视频先在本机识别，预览后手动保存。仅支持公开内容。", 14, MUTED);
+    gap(page, 12);
+    action(page, "视频导入设置", false, this::videoSettings);
     gap(page, 28);
     pair(
         page,
@@ -570,41 +573,66 @@ public class Main extends Activity {
       editor(r);
       return;
     }
-    for (Recipe old : book)
-      if (link.equals(old.url) && !old.images.isEmpty()) {
-        say("已经收录，已打开原菜谱");
-        detail(old);
-        return;
-      }
-    screen(null);
-    busy = true;
+    screen(this::home);
+    LinearLayout loading = page;
     gap(page, 55);
     label(page, "正在整理菜谱…", 25, INK);
     gap(page, 12);
     TextView state = label(page, "读取分享页面，请稍候", 16, MUTED);
     page.addView(new ProgressBar(this));
-    Recipe r = newRecipe();
-    r.url = link;
+    TextView cancel = action(page, "取消", false, back);
+    Import a = new Import();
+    worker.execute(() -> {
+      boolean loaded;
+      try {
+        a.load(link);
+        loaded = true;
+      } catch (Exception e) {
+        loaded = false;
+      }
+      boolean ok = loaded;
+      runOnUiThread(() -> {
+        if (isDestroyed() || loading != page) return;
+        Recipe r = newRecipe();
+        r.url = link;
+        r.id = a.id;
+        r.title = a.title.isEmpty() ? raw.substring(0, raw.indexOf(link)).trim() : a.title;
+        r.text = a.text;
+        for (Recipe old : book) {
+          if (!link.equals(old.url) && (a.id.isEmpty() || !a.id.equals(old.id))) continue;
+          if (ok && a.video) {
+            new AlertDialog.Builder(this).setTitle("已收录同一来源")
+                .setMessage("《" + old.name() + "》可能只保存了封面。重新导入视频会另存为新菜谱。")
+                .setNegativeButton("查看原菜谱", (d, w) -> detail(old))
+                .setPositiveButton("另存一份", (d, w) -> importVideo(a, r))
+                .setOnCancelListener(d -> home()).show();
+            return;
+          }
+          if (!old.images.isEmpty() || localVideo(old).isFile()) {
+            say("已经收录，已打开原菜谱");
+            detail(old);
+            return;
+          }
+        }
+        if (!ok) {
+          editor(r);
+          say("无法读取页面，已保留链接，可补充正文或图片");
+        } else if (a.video) importVideo(a, r);
+        else {
+          cancel.setVisibility(View.GONE);
+          importPhotos(a, r, state);
+        }
+      });
+    });
+  }
+
+  void importPhotos(Import a, Recipe r, TextView state) {
+    busy = true;
     worker.execute(
         () -> {
-          Import a = new Import();
           boolean saved = false;
           int lost = 0;
           try {
-            a.load(link);
-            for (Recipe old : book)
-              if (a.id.equals(old.id) && !old.images.isEmpty()) {
-                runOnUiThread(
-                    () -> {
-                      busy = false;
-                      say("这篇已经收录");
-                      detail(old);
-                    });
-                return;
-              }
-            r.id = a.id;
-            r.title = a.title;
-            r.text = a.text;
             for (int i = 0; i < a.photos.size(); i++) {
               if (Thread.currentThread().isInterrupted()) return;
               String s = "保存图片  " + (i + 1) + " / " + a.photos.size();
@@ -631,12 +659,119 @@ public class Main extends Activity {
                   detail(r);
                   say(missing == 0 ? "已保存到本机" : "已保存，缺少 " + missing + " 张图，可在编辑中补充");
                 } else {
-                  if (r.title.isEmpty()) r.title = raw.substring(0, raw.indexOf(link)).trim();
                   editor(r);
                   say("未能自动保存，已保留链接，可补充正文或图片");
                 }
               });
         });
+  }
+
+  SharedPreferences videoPrefs() {
+    return getSharedPreferences("video_import", MODE_PRIVATE);
+  }
+
+  void videoSettings() {
+    SharedPreferences prefs = videoPrefs();
+    String[] keys = {"wifi", "keep", "shots", "ocr"};
+    String[] labels = {"仅在 Wi-Fi 下下载视频", "保留原视频（仅应用内播放）", "提取步骤截图", "离线识别画面字幕"};
+    boolean[] checked = new boolean[keys.length];
+    for (int i = 0; i < keys.length; i++) checked[i] = prefs.getBoolean(keys[i], i != 1);
+    new AlertDialog.Builder(this).setTitle("视频导入设置")
+        .setMultiChoiceItems(labels, checked, (d, i, value) -> checked[i] = value)
+        .setNegativeButton("取消", null)
+        .setPositiveButton("确定", (d, w) -> {
+          SharedPreferences.Editor edit = prefs.edit();
+          for (int i = 0; i < keys.length; i++) edit.putBoolean(keys[i], checked[i]);
+          edit.apply();
+        }).show();
+  }
+
+  boolean onWifi() {
+    android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+    android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(cm.getActiveNetwork());
+    return caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
+  }
+
+  File localVideo(Recipe r) {
+    return new File(r.dir, "video.mp4");
+  }
+
+  void importVideo(Import a, Recipe r) {
+    SharedPreferences prefs = videoPrefs();
+    boolean wifi = prefs.getBoolean("wifi", true), keep = prefs.getBoolean("keep", false);
+    boolean shots = prefs.getBoolean("shots", true), ocr = prefs.getBoolean("ocr", true);
+    if (!shots && !ocr && !keep) {
+      editor(r, "未开启截图、字幕或原视频保留，仅导入分享文案。可补充后保存。");
+      return;
+    }
+    java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+    java.util.function.BooleanSupplier cancelled = () -> stop.get() || worker.isShutdown();
+    screen(() -> {
+      stop.set(true);
+      home();
+    });
+    gap(page, 55);
+    label(page, "导入视频菜谱", 25, INK);
+    gap(page, 12);
+    TextView state = label(page, "准备下载视频…", 16, MUTED);
+    page.addView(new ProgressBar(this));
+    action(page, "取消导入", false, back);
+    java.util.function.Consumer<String> progress = s -> runOnUiThread(() -> {
+      if (!cancelled.getAsBoolean()) state.setText(s);
+    });
+    worker.execute(() -> {
+      File file = keep ? localVideo(r) : new File(getCacheDir(), r.dir.getName() + ".mp4");
+      boolean downloaded = false;
+      String result;
+      try {
+        if (wifi && !onWifi()) throw new CancellationException();
+        if (keep) r.dir.mkdirs();
+        a.downloadVideo(file, cancelled, s -> {
+          if (wifi && !onWifi()) throw new CancellationException();
+          progress.accept(s);
+        });
+        downloaded = true;
+        if (cancelled.getAsBoolean()) throw new CancellationException();
+        progress.accept("正在本机分析视频…");
+        result = VideoFrames.extract(this, file, r, shots, ocr, cancelled, progress);
+      } catch (Exception e) {
+        result = downloaded ? "视频识别未完成" : wifi && e instanceof CancellationException
+            ? "仅允许 Wi-Fi 下载，请连接后重新导入" : "视频下载失败";
+      } finally {
+        if (!keep || !downloaded) file.delete();
+      }
+      String summary = result;
+      runOnUiThread(() -> {
+        if (cancelled.getAsBoolean()) {
+          r.clean(true);
+          return;
+        }
+        videoPreview = r;
+        editor(r, summary + "。请核对或补充正文和配图，点保存后收录。"
+            + (localVideo(r).isFile() ? "原视频将保存在应用内。" : ""));
+      });
+    });
+  }
+
+  void playVideo(File file) {
+    VideoView player = new VideoView(this);
+    Dialog dialog = new Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+    LinearLayout layout = box(null, false);
+    action(layout, "‹ 返回菜谱", false, dialog::dismiss);
+    FrameLayout stage = new FrameLayout(this);
+    layout.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
+    stage.addView(player, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+    dialog.setContentView(layout);
+    dialog.setOnDismissListener(d -> player.stopPlayback());
+    player.setMediaController(new MediaController(this));
+    player.setOnErrorListener((mp, what, extra) -> {
+      dialog.dismiss();
+      say("无法播放本地视频");
+      return true;
+    });
+    dialog.show();
+    player.setVideoPath(file.getAbsolutePath());
+    player.start();
   }
 
   void detail(Recipe r) {
@@ -692,6 +827,11 @@ public class Main extends Activity {
     LinearLayout content = box(layout, false);
     content.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
     pad(content, 14, 0);
+    File video = localVideo(r);
+    if (video.isFile()) {
+      action(content, "播放本地原视频", false, () -> playVideo(video));
+      gap(content, 6);
+    }
     if (!r.tag.trim().isEmpty()) {
       TextView tag = label(content, r.tag, 14, MUTED);
       tag.setSingleLine();
@@ -788,7 +928,8 @@ public class Main extends Activity {
               .setNegativeButton("关闭", null).show();
           break;
         case 3:
-          new AlertDialog.Builder(this).setMessage("删除整篇《" + r.name() + "》及本地配图？")
+          new AlertDialog.Builder(this).setMessage("删除整篇《" + r.name() + "》及本地配图"
+              + (localVideo(r).isFile() ? "和原视频" : "") + "？")
               .setNegativeButton("取消", null)
               .setPositiveButton("删除", (d, w) -> {
                 r.clean(true);
@@ -1132,6 +1273,10 @@ public class Main extends Activity {
   }
 
   void editor(Recipe r) {
+    editor(r, "");
+  }
+
+  void editor(Recipe r, String summary) {
     draft = r;
     imageHistory.clear();
     Runnable quit =
@@ -1144,6 +1289,12 @@ public class Main extends Activity {
                     (d, w) -> {
                       draft = null;
                       imageHistory.clear();
+                      if (videoPreview == r) {
+                        videoPreview = null;
+                        r.clean(true);
+                        home();
+                        return;
+                      }
                       try {
                         r.load();
                         r.clean(false);
@@ -1167,6 +1318,10 @@ public class Main extends Activity {
     page.setFocusableInTouchMode(true);
     show(layout, quit);
     page.requestFocus();
+    if (!summary.isEmpty()) {
+      label(page, summary, 15, ORANGE);
+      gap(page, 12);
+    }
     label(page, "菜名", 15, GREEN);
     String initialName = r.name();
     name = input(page, "菜名或合集标题", initialName, false);
@@ -1215,6 +1370,7 @@ public class Main extends Activity {
         say("保存失败，请检查存储空间后重试");
         return;
       }
+      videoPreview = null;
       draft = null;
       imageHistory.clear();
       detail(r);

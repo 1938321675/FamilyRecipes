@@ -3,12 +3,16 @@ package cn.family.cookbook;
 import java.io.*;
 import java.net.*;
 import java.util.*;
+import java.util.concurrent.CancellationException;
+import java.util.function.*;
 import java.util.regex.*;
 import org.json.*;
 
 final class Import {
   String title = "", text = "", source = "", id = "";
   final List<String> photos = new ArrayList<>();
+  boolean video;
+  private String videoUrl = "";
 
   static String link(String s) {
     Matcher m = Pattern.compile("https?://[a-zA-Z0-9./_?&=%+~:#@!-]+").matcher(s);
@@ -34,6 +38,17 @@ final class Import {
     }
   }
 
+  private static HttpURLConnection connect(URL u, boolean allowed) throws IOException {
+    if (!allowed || !u.getProtocol().equals("https") || u.getUserInfo() != null
+        || u.getPort() != -1 || !u.getHost().matches("[a-zA-Z0-9.-]+")) throw new IOException();
+    HttpURLConnection c = (HttpURLConnection) u.openConnection();
+    c.setConnectTimeout(9000);
+    c.setReadTimeout(14000);
+    c.setInstanceFollowRedirects(false);
+    c.setRequestProperty("User-Agent", "FamilyRecipes/1.0 (Android)");
+    return c;
+  }
+
   byte[] get(String address, boolean photo) throws Exception {
     URL u = new URL(address.replaceFirst("^http:", "https:"));
     for (int i = 0; i < 7; i++) {
@@ -49,17 +64,8 @@ final class Import {
                   "douyincdn.com",
                   "byteimg.com.cn")
               : domain(h, "xiaohongshu.com", "xhslink.com", "douyin.com", "iesdouyin.com");
-      if (!ok
-          || !u.getProtocol().equals("https")
-          || u.getUserInfo() != null
-          || u.getPort() != -1
-          || !h.matches("[a-z0-9.-]+")) throw new IOException();
-      HttpURLConnection c = (HttpURLConnection) u.openConnection();
-      c.setConnectTimeout(9000);
-      c.setReadTimeout(14000);
-      c.setInstanceFollowRedirects(false);
+      HttpURLConnection c = connect(u, ok);
       try {
-        c.setRequestProperty("User-Agent", "FamilyRecipes/1.0 (Android)");
         int code = c.getResponseCode();
 
         if (code >= 300 && code < 400) {
@@ -104,6 +110,7 @@ final class Import {
       if (title.isEmpty() || title.equals("小红书") || title.equalsIgnoreCase("rednote"))
         title = value(s, "title");
       text = value(s, "desc").replace("[话题]", "");
+      if (loadVideo(s)) return;
     }
     boolean dy = id.startsWith("dy:");
     Matcher list =
@@ -121,6 +128,90 @@ final class Import {
     }
     if (photos.isEmpty() || title.contains("登录")) throw new IOException();
     if (title.isEmpty()) title = "图文菜谱";
+  }
+
+  private boolean loadVideo(String html) throws Exception {
+    if (!Pattern.compile("\"type\"\\s*:\\s*\"video\"").matcher(html).find()) return false;
+    // 分享页也可能包含推荐视频，只读取当前笔记。
+    Matcher m = Pattern.compile("\"(?:noteData|note)\"\\s*:\\s*\\{").matcher(html);
+    while (m.find()) {
+      JSONObject note = (JSONObject) new JSONTokener(html.substring(m.end() - 1)).nextValue();
+      if (!id.substring(4).equals(note.optString("noteId", note.optString("noteID")))) continue;
+      if (!"video".equals(note.optString("type"))) return false;
+      video = true;
+      text = note.optString("desc", text).replace("[话题]", "");
+      String name = note.optString("title", title).trim();
+      if (name.isEmpty()) name = text.split("[丨|｜，。！!#\\n]", 2)[0].trim();
+      title = shortName(name, text);
+      if (title.isEmpty()) title = name.isEmpty() || name.length() > 20 ? "视频菜谱" : name;
+      JSONObject stream = note.optJSONObject("video");
+      if (stream != null) stream = stream.optJSONObject("media");
+      if (stream != null) stream = stream.optJSONObject("stream");
+      JSONArray tracks = stream == null ? null : stream.optJSONArray("h264");
+      for (int i = 0; tracks != null && i < tracks.length(); i++) {
+        JSONObject track = tracks.optJSONObject(i);
+        if (track == null || !"mp4".equalsIgnoreCase(track.optString("format", "mp4"))) continue;
+        videoUrl = track.optString("masterUrl").replaceFirst("^http:", "https:");
+        if (!videoUrl.isEmpty()) break;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private static void checkCancelled(BooleanSupplier cancelled) {
+    if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted())
+      throw new CancellationException();
+  }
+
+  void downloadVideo(File dest, BooleanSupplier cancelled, Consumer<String> progress) throws Exception {
+    checkCancelled(cancelled);
+    if (videoUrl.isEmpty()) throw new IOException("这篇笔记没有可用的公开视频地址");
+    URL u = new URL(videoUrl);
+    final int limit = 100 * 1024 * 1024;
+    for (int i = 0; i < 7; i++) {
+      checkCancelled(cancelled);
+      HttpURLConnection c = connect(u, domain(u.getHost().toLowerCase(Locale.ROOT), "xhscdn.com"));
+      try {
+        c.setRequestProperty("Accept-Encoding", "identity");
+        int code = c.getResponseCode();
+        checkCancelled(cancelled);
+        if (code >= 300 && code < 400) {
+          String location = c.getHeaderField("Location");
+          if (location == null) throw new IOException("视频跳转地址缺失");
+          u = new URL(u, location);
+          continue;
+        }
+        if (code != 200) throw new IOException("视频下载失败：" + code);
+        long length = c.getContentLengthLong();
+        if (length > limit) throw new IOException("视频超过 100 MiB");
+        try (DataInputStream in = new DataInputStream(c.getInputStream());
+            OutputStream out = new FileOutputStream(dest)) {
+          byte[] buf = new byte[65536];
+          in.readFully(buf, 0, 12);
+          if (!"ftyp".equals(new String(buf, 4, 4, "US-ASCII"))) throw new IOException("不是 MP4 视频");
+          int total = 0, last = -1;
+          for (int n = 12; n != -1; n = in.read(buf)) {
+            checkCancelled(cancelled);
+            total += n;
+            if (total > limit) throw new IOException("视频超过 100 MiB");
+            out.write(buf, 0, n);
+            int done = length > 0 ? (int) (100L * total / length) : total / 1048576;
+            if (done != last) progress.accept("正在下载视频 " + done + (length > 0 ? "%" : " MiB"));
+            last = done;
+          }
+          checkCancelled(cancelled);
+          if (length >= 0 && total != length) throw new IOException("视频下载不完整");
+          return;
+        }
+      } catch (IOException e) {
+        checkCancelled(cancelled);
+        throw e;
+      } finally {
+        c.disconnect();
+      }
+    }
+    throw new IOException("视频跳转次数过多");
   }
 
   private static final String HEADING = "^(?:[一二三四五六七八九十0-9]+[、.．]\\s*)?【?";
