@@ -539,9 +539,37 @@ public class Main extends Activity {
     img.setAdjustViewBounds(true);
     pan.addView(img);
     pan.post(() -> zoom(img, b, pan.getWidth()));
-    img.setOnClickListener(
-        v -> zoom(img, b, img.getWidth() > pan.getWidth() ? pan.getWidth() : pan.getWidth() * 2));
-    label(page, "轻点图片切换放大，拖动查看细节", 13, MUTED);
+    ScrollView vertical = (ScrollView) page.getParent();
+    GestureDetector taps = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+      @Override public boolean onDown(MotionEvent e) { return true; }
+
+      @Override public boolean onDoubleTap(MotionEvent e) {
+        int width = pan.getWidth();
+        if (width <= 0 || img.getWidth() <= 0) return false;
+        int target = img.getWidth() > width ? width : width * 2;
+        float scale = (float) target / img.getWidth();
+        // 让手指下的图片位置在缩放前后保持不动，边缘由滚动容器限位。
+        int x = pan.getScrollX() + Math.round(e.getX() * (scale - 1));
+        int y = vertical.getScrollY() + Math.round(e.getY() * (scale - 1));
+        img.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+          @Override public void onLayoutChange(View v, int l, int t, int r, int bottom,
+              int oldL, int oldT, int oldR, int oldBottom) {
+            v.removeOnLayoutChangeListener(this);
+            v.post(() -> {
+              pan.scrollTo(x, 0);
+              vertical.scrollTo(0, y);
+            });
+          }
+        });
+        zoom(img, b, target);
+        return true;
+      }
+    });
+    img.setOnTouchListener((v, event) -> {
+      taps.onTouchEvent(event);
+      return true;
+    });
+    label(page, "双击放大或还原，拖动查看细节", 13, MUTED);
   }
 
   void zoom(ImageView v, Bitmap b, int w) {
