@@ -727,11 +727,17 @@ public class Main extends Activity {
   }
 
   void view(Recipe r, int i, Runnable exit) {
-    screen(exit);
+    page = box(null, false);
+    show(page, exit);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    bar((i + 1) + " / " + r.images.size() + "   屏幕常亮", exit);
+    LinearLayout header = box(page, true);
+    pad(header, 10, 6);
+    action(header, "‹ 返回", false, exit);
+    label(header, "   " + (i + 1) + " / " + r.images.size() + "   屏幕常亮", 17, INK);
+    LinearLayout controls = box(page, false);
+    pad(controls, 10, 4);
     pair(
-        page,
+        controls,
         i == 0 ? "返回菜谱" : "上一张",
         () -> {
           if (i == 0) exit.run();
@@ -742,56 +748,93 @@ public class Main extends Activity {
           if (i + 1 == r.images.size()) exit.run();
           else view(r, i + 1, exit);
         });
-    gap(page, 12);
     Bitmap b = r.bitmap(i, 3200);
     if (b == null) {
       say("无法读取这张图片");
       return;
     }
-    HorizontalScrollView pan = new HorizontalScrollView(this);
-    page.addView(pan, -1, -2);
-    ImageView img = new ImageView(this);
-    img.setImageBitmap(b);
-    img.setAdjustViewBounds(true);
-    pan.addView(img);
-    pan.post(() -> zoom(img, b, pan.getWidth()));
-    ScrollView vertical = (ScrollView) page.getParent();
-    GestureDetector taps = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-      @Override public boolean onDown(MotionEvent e) { return true; }
-
-      @Override public boolean onDoubleTap(MotionEvent e) {
-        int width = pan.getWidth();
-        if (width <= 0 || img.getWidth() <= 0) return false;
-        int target = img.getWidth() > width ? width : width * 2;
-        float scale = (float) target / img.getWidth();
-        // 让手指下的图片位置在缩放前后保持不动，边缘由滚动容器限位。
-        int x = pan.getScrollX() + Math.round(e.getX() * (scale - 1));
-        int y = vertical.getScrollY() + Math.round(e.getY() * (scale - 1));
-        img.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-          @Override public void onLayoutChange(View v, int l, int t, int r, int bottom,
-              int oldL, int oldT, int oldR, int oldBottom) {
-            v.removeOnLayoutChangeListener(this);
-            v.post(() -> {
-              pan.scrollTo(x, 0);
-              vertical.scrollTo(0, y);
-            });
-          }
-        });
-        zoom(img, b, target);
-        return true;
-      }
-    });
-    img.setOnTouchListener((v, event) -> {
-      taps.onTouchEvent(event);
-      return true;
-    });
-    label(page, "双击放大或还原，拖动查看细节", 13, MUTED);
+    page.addView(new ZoomImage(b), new LinearLayout.LayoutParams(-1, 0, 1));
+    TextView hint = label(page, "双指缩放或移动，放大后可单指拖动，双击放大或还原", 13, MUTED);
+    hint.setGravity(Gravity.CENTER);
+    pad(hint, 4, 6);
   }
 
-  void zoom(ImageView v, Bitmap b, int w) {
-    v.setLayoutParams(
-        new FrameLayout.LayoutParams(
-            w, Math.max(1, (int) (w * (double) b.getHeight() / b.getWidth()))));
+  class ZoomImage extends ImageView {
+    final Matrix matrix = new Matrix();
+    final GestureDetector taps;
+    float fit, zoom = 1, offsetX, offsetY;
+    float lastX, lastY, lastSpan;
+
+    ZoomImage(Bitmap bitmap) {
+      super(Main.this);
+      setScaleType(ScaleType.MATRIX);
+      setImageBitmap(bitmap);
+      taps = new GestureDetector(Main.this, new GestureDetector.SimpleOnGestureListener() {
+        @Override public boolean onDown(MotionEvent e) { return true; }
+
+        @Override public boolean onDoubleTap(MotionEvent e) {
+          transform(zoom > 1 ? 1 : 2, e.getX(), e.getY(), e.getX(), e.getY());
+          return true;
+        }
+      });
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+      super.onSizeChanged(w, h, oldW, oldH);
+      fit = Math.min((float) w / getDrawable().getIntrinsicWidth(),
+          (float) h / getDrawable().getIntrinsicHeight());
+      transform(1, 0, 0, 0, 0);
+    }
+
+    float limit(float offset, float size, int viewport) {
+      float space = viewport - size;
+      return space >= 0 ? space / 2 : Math.max(space, Math.min(0, offset));
+    }
+
+    void transform(float target, float fromX, float fromY, float toX, float toY) {
+      target = Math.max(1, Math.min(8, target));
+      float ratio = target / zoom;
+      zoom = target;
+      float scale = fit * zoom;
+      // 把上一帧指心下的图像点映射到新指心，等距移动时仍然平移。
+      offsetX = limit(toX + (offsetX - fromX) * ratio,
+          getDrawable().getIntrinsicWidth() * scale, getWidth());
+      offsetY = limit(toY + (offsetY - fromY) * ratio,
+          getDrawable().getIntrinsicHeight() * scale, getHeight());
+      matrix.setScale(scale, scale);
+      matrix.postTranslate(offsetX, offsetY);
+      setImageMatrix(matrix);
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+      taps.onTouchEvent(e);
+      int action = e.getActionMasked();
+      if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+        lastSpan = 0;
+        return true;
+      }
+      // 增减触点只更新基准，抬起的手指仍在事件中，需要跳过。
+      int skip = action == MotionEvent.ACTION_POINTER_UP ? e.getActionIndex() : -1;
+      int count = e.getPointerCount() - (skip >= 0 ? 1 : 0);
+      if (count > 2) return true;
+      int first = skip == 0 ? 1 : 0;
+      float x = e.getX(first), y = e.getY(first), span = 0;
+      if (count == 2) {
+        int second = skip == 0 || skip == 1 ? 2 : 1;
+        float dx = e.getX(second) - x, dy = e.getY(second) - y;
+        x += dx / 2;
+        y += dy / 2;
+        span = (float) Math.hypot(dx, dy);
+      }
+      if (action == MotionEvent.ACTION_MOVE) {
+        float target = lastSpan > 0 ? zoom * span / lastSpan : zoom;
+        transform(target, lastX, lastY, x, y);
+      }
+      lastX = x;
+      lastY = y;
+      lastSpan = span;
+      return true;
+    }
   }
 
   void editor(Recipe r) {
