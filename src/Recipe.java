@@ -9,7 +9,12 @@ import org.json.*;
 final class Recipe {
   final File dir;
   String title = "", text = "", url = "", id = "", tag = "";
-  String alias = "";
+  String alias = "", category = "";
+  static final List<String> TYPES = Arrays.asList("小炒", "汤", "蒸菜", "烧炖", "凉菜", "主食", "其他");
+
+  String type(String display) {
+    return category.isEmpty() ? Import.type(display, text) : category;
+  }
   boolean star;
 
   String searchableTitle() {
@@ -41,6 +46,7 @@ final class Recipe {
     url = o.getString("url");
     id = o.getString("id");
     tag = o.optString("tag");
+    category = o.optString("category", TYPES.contains(tag) ? tag : "");
     star = o.optBoolean("star");
     images.clear();
     JSONArray a = o.getJSONArray("images");
@@ -55,6 +61,7 @@ final class Recipe {
             .put("alias", alias)
             .put("text", text)
             .put("tag", tag)
+            .put("category", category)
             .put("star", star)
             .put("url", url)
             .put("id", id)

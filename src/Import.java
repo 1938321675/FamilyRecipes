@@ -300,6 +300,33 @@ final class Import {
     return fallback;
   }
 
+  private static final Pattern STAPLE = Pattern.compile("(?:(?<!下)饭|面|面条|米粉|炒粉|河粉|粥|饺子?|馄饨|包子|馒头|饼|面包)$");
+  private static final Pattern COLD = Pattern.compile("凉菜|冷盘|沙拉|拍黄瓜|拌");
+  private static final Pattern BRAISE = Pattern.compile("[烧炖焖煨煲卤]");
+  private static final Pattern FRY = Pattern.compile("炒|煸|干锅|葱爆|酱爆");
+  private static final Pattern SOUP_STEP = Pattern.compile("煲汤|煮汤|炖汤|熬汤");
+  private static final Pattern STEAM_STEP = Pattern.compile("上锅蒸|放入蒸锅|蒸至|蒸熟|蒸制|蒸\\s*[0-9一二三四五六七八九十]");
+  private static final Pattern BRAISE_STEP = Pattern.compile("[焖炖煨]\\s*(?:煮|熟|至|软|烂|[0-9一二三四五六七八九十])|红烧");
+  private static final Pattern FRY_STEP = Pattern.compile("翻炒|爆炒|煸炒|炒[熟匀至软散变]");
+  private static final Pattern COLD_STEP = Pattern.compile("凉拌|拌匀即可|拌匀[。！!\\s]*$");
+
+  static String type(String name, String body) {
+    String s = name.replace("蒸鱼豉油", "").replace("高汤", "").trim();
+    if (STAPLE.matcher(s).find()) return "主食";
+    if (s.endsWith("汤") || s.endsWith("羹")) return "汤";
+    if (COLD.matcher(s).find()) return "凉菜";
+    if (s.contains("蒸")) return "蒸菜";
+    if (BRAISE.matcher(s).find()) return "烧炖";
+    if (FRY.matcher(s).find()) return "小炒";
+    String steps = body.split("[#＃]", 2)[0].replace("蒸鱼豉油", "");
+    if (SOUP_STEP.matcher(steps).find()) return "汤";
+    if (STEAM_STEP.matcher(steps).find()) return "蒸菜";
+    if (BRAISE_STEP.matcher(steps).find()) return "烧炖";
+    if (FRY_STEP.matcher(steps).find()) return "小炒";
+    if (COLD_STEP.matcher(steps).find()) return "凉菜";
+    return "其他";
+  }
+
   // 编号连续、标题和菜名都有合集特征时才按菜拆，避免把一道菜的步骤误判为多道菜。
   static List<String[]> dishes(String title, String text) {
     List<String[]> out = new ArrayList<>();

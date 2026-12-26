@@ -31,7 +31,7 @@ public class Main extends Activity {
   File root;
   LinearLayout page;
   Runnable back;
-  String query = "";
+  String query = "", homeType = "全部";
   boolean favorites, busy;
   Recipe draft;
   EditText name, body, tag;
@@ -195,6 +195,32 @@ public class Main extends Activity {
     return new Recipe(new File(root, UUID.randomUUID().toString()));
   }
 
+  void typeBar(LinearLayout parent, String first, String selected, java.util.function.Consumer<String> change) {
+    HorizontalScrollView scroll = new HorizontalScrollView(this);
+    parent.addView(scroll, -1, -2);
+    LinearLayout row = box(null, true);
+    scroll.addView(row);
+    List<String> types = new ArrayList<>(Recipe.TYPES);
+    types.add(0, first);
+    for (String type : types) {
+      boolean active = type.equals(selected);
+      TextView button = action(row, type, active, () -> {
+        for (int i = 0; i < row.getChildCount(); i++) {
+          TextView v = (TextView) row.getChildAt(i);
+          boolean on = type.contentEquals(v.getText());
+          v.setSelected(on);
+          v.setTextColor(on ? WHITE : GREEN);
+          bg(v, on ? GREEN : PALE, 15);
+        }
+        change.accept(type);
+      });
+      button.setSelected(active);
+      ((LinearLayout.LayoutParams) button.getLayoutParams()).rightMargin = dp(6);
+      if (active) scroll.post(() -> scroll.scrollTo(button.getLeft() - scroll.getWidth() / 2, 0));
+    }
+    gap(parent, 8);
+  }
+
   void home() {
     draft = null;
     book.clear();
@@ -233,8 +259,13 @@ public class Main extends Activity {
           favorites = true;
           home();
         });
-    gap(page, 15);
-    LinearLayout results = box(page, false);
+    gap(page, 10);
+    LinearLayout results = box(null, false);
+    typeBar(page, "全部", homeType, type -> {
+      homeType = type;
+      showList(results);
+    });
+    page.addView(results, -1, -2);
     showList(results);
     search.addTextChangedListener(
         new TextWatcher() {
@@ -253,9 +284,25 @@ public class Main extends Activity {
     p.removeAllViews();
     String q = query.trim().toLowerCase(Locale.ROOT);
     for (Recipe r : book) {
+      if (favorites && !r.star) continue;
       String display = r.name();
-      if (favorites && !r.star
-          || !(display + " " + r.searchableTitle() + " " + r.text + " " + r.tag).toLowerCase(Locale.ROOT).contains(q)) continue;
+      List<String[]> ds = Import.dishes(r.title, r.text);
+      String type = ds.isEmpty() ? r.type(display) : r.category;
+      boolean all = homeType.equals("全部");
+      String meta = display + " " + r.searchableTitle() + " " + r.tag + " " + type;
+      boolean titleHit = meta.toLowerCase(Locale.ROOT).contains(q);
+      List<String> hits = new ArrayList<>();
+      Set<String> types = new LinkedHashSet<>();
+      if (!type.isEmpty()) types.add(type);
+      for (String[] d : ds) {
+        String child = Import.type(d[0], d[1]);
+        types.add(child);
+        if (!all && !homeType.equals(child)) continue;
+        if ((titleHit && !all) || (!q.isEmpty() && (d[0] + " " + d[1] + " " + child).toLowerCase(Locale.ROOT).contains(q)))
+          hits.add(d[0]);
+      }
+      if (hits.isEmpty() && ((!all && !homeType.equals(type))
+          || (!titleHit && !r.text.toLowerCase(Locale.ROOT).contains(q)))) continue;
       LinearLayout row = box(p, true);
       bg(row, WHITE, 18);
       pad(row, 10, 10);
@@ -267,14 +314,11 @@ public class Main extends Activity {
       t.setMaxLines(2);
       t.setEllipsize(TextUtils.TruncateAt.END);
       gap(col, 5);
-      List<String[]> ds = Import.dishes(r.title, r.text);
       String sub = ds.isEmpty() ? r.images.size() + " 张图片" : "合集 · " + ds.size() + " 道";
-      for (String[] d : ds)
-        if (!q.isEmpty() && d[0].contains(q)) {
-          sub += "  /  " + d[0];
-          break;
-        }
-      label(col, sub + "  " + r.tag, 13, MUTED);
+      sub += "  /  " + (all ? TextUtils.join("、", types) : homeType);
+      if (!r.tag.isEmpty() && !types.contains(r.tag)) sub += "  " + r.tag;
+      label(col, sub, 13, MUTED);
+      if (!hits.isEmpty()) label(col, TextUtils.join("、", hits), 14, GREEN);
       row.setOnClickListener(v -> detail(r));
       gap(p, 12);
     }
@@ -287,6 +331,12 @@ public class Main extends Activity {
           book.isEmpty() ? "在小红书复制分享文案，点右上角「导入」。也可以从系统分享面板发送给家常菜谱。" : "换个关键词，或查看全部菜谱。",
           16,
           MUTED);
+      if (!book.isEmpty()) action(p, "清除筛选", false, () -> {
+        query = "";
+        favorites = false;
+        homeType = "全部";
+        home();
+      });
     }
   }
 
@@ -901,7 +951,10 @@ public class Main extends Activity {
     String initialName = r.name();
     name = input(page, "菜名或合集标题", initialName, false);
     if (!r.url.isEmpty() && !r.title.isEmpty()) label(page, "原题：" + r.title, 14, MUTED);
-    label(page, "分类", 15, GREEN);
+    label(page, "类型（合集内的菜按各自做法自动分类）", 15, GREEN);
+    typeBar(page, "自动", r.category.isEmpty() ? "自动" : r.category,
+        type -> r.category = type.equals("自动") ? "" : type);
+    label(page, "自定义标签", 15, GREEN);
     tag = input(page, "例如：海鲜、快手菜", r.tag, false);
     label(page, "正文", 15, GREEN);
     body = input(page, "食材、做法或原文", r.text, true);
@@ -1230,8 +1283,8 @@ public class Main extends Activity {
   void planDay() {
     loadPlan();
     final java.util.LinkedHashMap<String, String[]> all = choices();
-    Map<String, String> originals = new HashMap<>();
-    for (Recipe r : book) originals.put(r.dir.getName(), r.searchableTitle());
+    Map<String, Recipe> recipes = new HashMap<>();
+    for (Recipe r : book) recipes.put(r.dir.getName(), r);
     LinearLayout rootView = box(null, false);
     page = box(rootView, false);
     page.setLayoutParams(new LinearLayout.LayoutParams(-1, -1));
@@ -1244,6 +1297,8 @@ public class Main extends Activity {
     TextView count = label(bodyBox, "", 15, GREEN);
     gap(bodyBox, 8);
     EditText filter = input(bodyBox, "搜索菜名（搜索不影响已勾选）", "", false);
+    LinearLayout typeRow = box(bodyBox, false);
+    final String[] selectedType = {"全部"};
     ScrollView listScroll = new ScrollView(this);
     bodyBox.addView(listScroll, -1, 0);
     ((LinearLayout.LayoutParams) listScroll.getLayoutParams()).weight = 1;
@@ -1266,9 +1321,15 @@ public class Main extends Activity {
       String lastGroup = null;
       for (Map.Entry<String, String[]> e : all.entrySet()) {
         String[] item = e.getValue();
-        String title = item[0], original = originals.get(item[2]);
+        Recipe recipe = recipes.get(item[2]);
+        String title = item[0], original = recipe.searchableTitle();
         if (!(title + " " + original).toLowerCase(Locale.ROOT).contains(needle)) continue;
         boolean child = item.length > 3;
+        if (!selectedType[0].equals("全部")) {
+          if (e.getKey().endsWith("#all")) continue;
+          String type = child ? Import.type(item[3], item[1]) : recipe.type(title);
+          if (!selectedType[0].equals(type)) continue;
+        }
         String group = child ? title.substring(0, title.length() - item[3].length() - 3) : "";
         if (child && !needle.isEmpty()) {
           // 搜索时直接平铺子菜，不重复显示分节标题。
@@ -1301,8 +1362,16 @@ public class Main extends Activity {
         row.setOnClickListener(v -> cb.toggle());
         gap(pickArea, 8);
       }
-      if (pickArea.getChildCount() == 0) label(pickArea, book.isEmpty() ? "还没有菜谱，先导入几道吧" : "没有匹配的菜", 16, MUTED);
+      if (pickArea.getChildCount() == 0) {
+        label(pickArea, book.isEmpty() ? "还没有菜谱，先导入几道吧" : "没有匹配的菜", 16, MUTED);
+        if (!book.isEmpty()) action(pickArea, "清除筛选", false, this::planDay);
+      }
     };
+    typeBar(typeRow, "全部", selectedType[0], type -> {
+      selectedType[0] = type;
+      listScroll.scrollTo(0, 0);
+      render.run();
+    });
     filter.addTextChangedListener(new TextWatcher() {
       public void beforeTextChanged(CharSequence s, int i, int j, int k) {}
       public void onTextChanged(CharSequence s, int i, int j, int k) { q[0] = s.toString(); render.run(); }

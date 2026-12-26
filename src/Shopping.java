@@ -7,23 +7,24 @@ import java.util.regex.*;
 final class Shopping {
   private static final String UNIT =
       "kg|千克|公斤|g|克|ml|毫升|l|升|斤|两|大汤勺|汤勺|汤匙|茶勺|茶匙|大勺|小勺|勺|个|只|颗|根|段|片|块|瓣|把|碗|杯|袋|包|瓶|滴|张|条|棵|枚|粒|朵";
+  private static final String NUM = "(?:[0-9]+(?:\\.[0-9]+)?|大半|半|两|[一二三四五六七八九十]+)";
   private static final Pattern QTY = Pattern.compile(
-      "([0-9]+(?:\\.[0-9]+)?|半|一两|二两|三两|[一二三四五六七八九十]+)\\s*(" + UNIT + ")"
-          + "|(适量|少许|少量|若干)",
-      Pattern.CASE_INSENSITIVE);
+      "(" + NUM + "(?:\\s*[-~～至—]\\s*" + NUM + ")?)\\s*(" + UNIT + ")"
+          + "|(适量|少许|少量|若干)", Pattern.CASE_INSENSITIVE);
   private static final Pattern LEAD = Pattern.compile(
-      "^(?:加入|放进|放入|倒入|淋入|淋|撒入|撒|调入|调|下入|下|加|倒|放|取|用|备|再|把|将|放入少许|后|和|与|及)+");
-  private static final String ACT = "切炒煮煎蒸炸拌抓腌下倒放淋撒加翻炒洗焖炖烤盛出沥装至后入开摊热铺取";
+      "^(?:加入|放进|放入|倒入|淋入|淋|撒入|撒|调入|调|下入|下|加|倒|放|取|用|备|再|把|将|后|和|与|及|大约|约|剩下|剩余|剁碎|切碎|洗净|沥干|去皮|去虾线|的)+");
+  private static final Pattern ACTION = Pattern.compile(
+      "卷进|裹上?|撕条|爆香|煎|一起炒|翻炒|炒|煸|焯水|泡软|泡(?=\\s*\\d)|洗净|切[片丝块丁条段]|过筛|腌制?|炸香|收汁|拌匀|泼油|加入?|放入?|倒入|倒回|打散|煮|炖|焖");
+  private static final Pattern SEASONING = Pattern.compile("蒜末|葱花|姜末|葱|姜|蒜|辣酱|生抽|老抽|蚝油|盐|糖|鸡精|味精|淀粉");
   private static final Pattern NON = Pattern.compile(
-      "^(?:水|开水|清水|温水|食用油|油|热油|热锅|锅中|锅里|盐|冰糖)?$|.*(?:适量$)|.*(?:出锅|即可|备用|断生|金黄|熟透|表面|两面|火候|颜色|焖煮|大火|小火|中火).*|^.*(?:方法|步骤)$");
+      "^(?:水|开水|清水|温水|食用油|油|热油|热锅|锅中|锅里|锅内|一起|最后|然后|再|汁|料汁|调味汁)?$"
+          + "|.*(?:出锅|即可|备用|断生|金黄|熟透|表面|两面|火候|颜色|焖煮|大火|小火|中火|方法|步骤|做法|时间|浮沫|油温|浓稠|分钟|小时|秒|计时|下饭|好做|舒服|美味|简单|好香|一定|今天|每道|不知道).*" );
 
   private Shopping() {}
 
   private static double number(String s) {
     if (s.equals("半")) return 0.5;
-    if (s.equals("一两")) return 1;
-    if (s.equals("二两")) return 2;
-    if (s.equals("三两")) return 3;
+    if (s.equals("两")) return 2;
     if (s.matches("[0-9.]+")) return Double.parseDouble(s);
     String digits = "一二三四五六七八九";
     if (s.equals("十")) return 10;
@@ -47,69 +48,24 @@ final class Shopping {
     return u;
   }
 
-  private static double toBase(double v, String u) {
-    return u.equals("克") && (v < 1000) ? v : v; // 换算在 extract 前已归一
-  }
-
   private static String cleanName(String raw) {
-    if (raw == null) return "";
-    String s = raw.replaceAll("[（(][^）)]*[）)]", "").replaceAll("\\s+", "").trim();
-    s = LEAD.matcher(s).replaceFirst("");
-    // 去掉前面的修饰语或标点残留，取最后一个顿号/逗号后的成分名。
-    int idx = Math.max(s.lastIndexOf('、'), Math.max(s.lastIndexOf('，'), s.lastIndexOf(',')));
-    if (idx >= 0) s = s.substring(idx + 1);
-    s = s.replaceAll("^(?:少许|适量|大约|约|剩下|剩余|剁碎|切碎|切丁|切丝|切块|切条|切片|洗净|沥干|去皮|去虾线)+", "");
-    if (s.startsWith("的")) s = s.substring(1);
-    if (s.isEmpty() || s.length() > 8) return "";
-    for (int i = 0; i < s.length(); i++) {
-      char c = s.charAt(i);
-      if (ACT.indexOf(c) >= 0 && i < s.length() - 2) {
-        // 如“土豆丝”“姜丝”含切后字根，只在明显动词结构时舍弃。
-        if (c == '切' || c == '炒' || c == '洗' || c == '倒' || c == '放' || c == '加' || c == '翻') return "";
-      }
-    }
-    if (s.matches("^(?:少许|适量|半个|半个)$") || s.matches("^[0-9]+.*")) return "";
-    if (s.equals("酱油") || s.length() >= 1) {
-      // 排除常见非食材词。
-      if (s.matches(".*(?:清水|开水|温水|油温|火候|颜色|浮沫|表面|底部|小饼|面糊状|无干粉状|浓稠|大火|小火|中火|做法|步骤|时间|熟度)$"))
-        return "";
-      if (s.matches("^(?:鸡|鱼|猪|牛)?肉(?:块|片|丝|丁|末)?") && s.length() > 5) return "";
-    }
+    String s = LEAD.matcher(raw.trim()).replaceFirst("");
+    if (!s.matches("[一-龥]{1,8}") || NON.matcher(s).matches()) return "";
     return s;
   }
 
-  private static String before(String prefix) {
-    if (prefix == null) return "";
-    String s = prefix;
-    for (int i = s.length() - 1; i >= 0; i--) {
-      char c = s.charAt(i);
-      if ("、，,；;：:（(「『【 \t".indexOf(c) >= 0) { s = s.substring(i + 1); break; }
-    }
-    return cleanName(s);
-  }
-
-  private static String after(String suffix) {
-    if (suffix == null || suffix.isEmpty()) return "";
-    int end = 0;
-    while (end < suffix.length() && end < 8) {
-      char c = suffix.charAt(end);
-      if (ACT.indexOf(c) >= 0 || "，,、。；;：:（）()的".indexOf(c) >= 0) break;
-      end++;
-    }
-    return end == 0 ? "" : cleanName(suffix.substring(0, end));
-  }
-
   private static void add(Map<String, LinkedHashMap<String, Double>> nums,
-      Map<String, LinkedHashSet<String>> loose, String name, String token, String unit, String vague) {
-    if (name.isEmpty() || NON.matcher(name).matches()) return;
+      Map<String, LinkedHashSet<String>> loose, String name, String amount) {
     nums.putIfAbsent(name, new LinkedHashMap<>());
     loose.putIfAbsent(name, new LinkedHashSet<>());
-    if (vague != null) {
-      loose.get(name).add(vague.startsWith("少") || vague.equals("少量") ? "适量" : vague);
+    Matcher m = QTY.matcher(amount);
+    if (!m.matches() || m.group(3) != null || m.group(1).matches("大半|.*[-~～至—].*")) {
+      loose.get(name).add(amount.startsWith("少") ? "适量" : amount);
       return;
     }
-    double v = number(token);
+    double v = number(m.group(1));
     if (v < 0) return;
+    String unit = m.group(2).toLowerCase(Locale.ROOT);
     double base = v;
     if (unit.equals("千克") || unit.equals("公斤") || unit.equals("kg")) base = v * 1000;
     else if (unit.equals("升") || unit.equals("l")) base = v * 1000;
@@ -118,47 +74,66 @@ final class Shopping {
     nums.get(name).put(k, nums.get(name).getOrDefault(k, 0.0) + base);
   }
 
-  private static void parseClause(String clause, boolean inFood, Map<String, LinkedHashMap<String, Double>> nums,
-      Map<String, LinkedHashSet<String>> loose) {
-    String raw = clause.trim();
-    boolean bullet = raw.matches("^[-*•·].*");
-    String line = raw.replaceAll("^(?:[-*•·]\\s*|[0-9①-⑳]{1,3}[.、)）｜|]?\\s*)", "").trim();
-    if (line.isEmpty()) return;
-    line = line.replaceAll("^[①-⑳]\\s*[^\\s]{2,12}\\s+(?=[^\\s])", "");
-    if (inFood || bullet) {
-      for (String piece : line.split("[，,；;、和与]+")) {
-        Matcher m = QTY.matcher(piece.trim());
-        if (m.find()) {
-          String nm = before(piece.substring(0, m.start()));
-          if (nm.isEmpty()) nm = after(piece.substring(m.end()));
-          add(nums, loose, nm, m.group(1), m.group(2), m.group(3));
-        } else if (piece.trim().matches("[一-龥]{1,8}(?:（可选）|\\(可选\\))?")) {
-          add(nums, loose, cleanName(piece.trim()), null, null, "适量");
-        }
-      }
+  private static void record(Map<String, List<String>> items, String raw, String amount) {
+    String name = cleanName(raw);
+    if (name.isEmpty()) return;
+    // 只有整段都是已知调料时才拆分，不把一个总量分摊给多种调料。
+    Matcher seasoning = SEASONING.matcher(name);
+    if (seasoning.replaceAll("").isEmpty() && !seasoning.matches()) {
+      seasoning.reset();
+      while (seasoning.find()) items.putIfAbsent(seasoning.group(), new ArrayList<>());
       return;
     }
-    Matcher m = QTY.matcher(line);
-    int last = 0;
-    while (m.find()) {
-      String afterPart = line.substring(m.end());
-      String name = nameFor(line, last, m.start(), afterPart);
-      add(nums, loose, name, m.group(1), m.group(2), m.group(3));
-      last = m.end();
-    }
+    items.putIfAbsent(name, new ArrayList<>());
+    // 做法重复提到某种原料不代表需要再买一份。
+    if (amount != null) items.get(name).add(amount.replaceAll("\\s+", ""));
   }
 
-  private static String nameFor(String line, int last, int start, String afterPart) {
-    String pre = line.substring(last, start).trim();
-    boolean separated = pre.isEmpty() || "、，,；;：:（(和与 \t".indexOf(pre.charAt(pre.length() - 1)) >= 0
-        || pre.matches(".*(?:加|放|入|倒|下|撒|淋|用|取)$");
-    if (!separated) {
-      String left = before(pre);
-      if (!left.isEmpty()) return left;
+  private static void parsePiece(String piece, boolean allowBare, Map<String, List<String>> items) {
+    Matcher m = QTY.matcher(piece);
+    if (!m.find()) {
+      if (allowBare) record(items, piece, null);
+      return;
     }
-    String right = after(afterPart);
-    if (!right.isEmpty()) return right;
-    return separated ? "" : before(pre);
+    // 取右侧名称后向前推进，下一组用量不能再借用同一个名称。
+    int last = 0;
+    boolean more;
+    do {
+      String amount = m.group();
+      String left = piece.substring(last, m.start()).trim();
+      last = m.end();
+      more = m.find();
+      if (!LEAD.matcher(left).replaceFirst("").isEmpty()) {
+        record(items, left, amount);
+      } else {
+        String right = piece.substring(last, more ? m.start() : piece.length());
+        String name = right.trim().split("[\\s蒸烤抓搅翻撒淋盛沥至后入开摊热铺取]", 2)[0];
+        record(items, name, amount);
+        last += right.indexOf(name) + name.length();
+      }
+    } while (more);
+  }
+
+  private static void parseClause(String line, boolean inFood, Map<String, List<String>> items) {
+    boolean bullet = line.matches("^[-*•·].*");
+    line = line.replaceFirst("^(?:[-*•·①-⑳]|[0-9]{1,3}(?:[.．](?![0-9])|[、)）｜|]))\\s*", "")
+        .replaceAll("[（(][^）)]*[）)]", "")
+        .replaceAll(NUM + "\\s*个\\s*小时", "");
+    for (String sentence : line.split("[，,。；;：:！!？?]+")) {
+      if (sentence.matches(".*(?:喝|吃|点赞|收藏|关注|推荐|#).*")) continue;
+      boolean list = inFood || bullet || sentence.matches(".*[+＋、和与].*");
+      for (String piece : sentence.split("[+＋、和与]+")) {
+        Matcher action = ACTION.matcher(piece);
+        int from = 0;
+        boolean ingredient = list;
+        while (action.find()) {
+          parsePiece(piece.substring(from, action.start()), from == 0 || ingredient, items);
+          from = action.end();
+          ingredient = action.group().matches("卷进|裹上?|加入?|放入?|倒入");
+        }
+        parsePiece(piece.substring(from), ingredient, items);
+      }
+    }
   }
 
   static List<String[]> build(List<String> texts) {
@@ -167,22 +142,33 @@ final class Shopping {
     if (texts == null) return new ArrayList<>();
     for (String text : texts) {
       if (text == null || text.trim().isEmpty()) continue;
+      Map<String, List<String>> foods = new LinkedHashMap<>(), steps = new LinkedHashMap<>();
       boolean inFood = false;
-      for (String raw : text.split("[\\r\\n]+")) {
-        String t = raw.trim();
+      for (String raw : text.split("[\\r\\n]+|[，,。;； ]+(?=(?:做法|制作步骤|步骤)\\s*[：:])")) {
+        String t = raw.replaceAll("[\\u00a0\\u3000]", " ").replace("\u200b", "").trim();
         if (t.isEmpty()) continue;
         boolean heading = t.matches("^(?:[一二三四五六七八九十0-9]+[、.．]\\s*)?(食材准备|准备食材|所需食材|食材|用料|材料|主料|配料|辅料|调料|调味料|腌料)\\s*(?:[：:](.*))?$");
         if (heading) {
           inFood = true;
-          String inline = t.replaceFirst(".*[：:]", "");
-          if (t.contains("：") || t.contains(":")) parseClause(inline, true, nums, loose);
+          if (t.contains("：") || t.contains(":")) parseClause(t.replaceFirst("^[^：:]*[：:]", ""), true, foods);
           continue;
         }
         if (t.matches("^(?:[一二三四五六七八九十0-9]+[、.．]\\s*)?(制作步骤|烹饪步骤|做法步骤|详细步骤|步骤|做法|制作方法|制作过程|小贴士|注意事项|温馨提示).*$")) {
           inFood = false;
-          continue;
+          if (!t.contains("：") && !t.contains(":")) continue;
+          t = t.replaceFirst("^[^：:]*[：:]", "");
         }
-        parseClause(t, inFood, nums, loose);
+        if (inFood && ACTION.matcher(t).find()) inFood = false;
+        parseClause(t, inFood, inFood ? foods : steps);
+      }
+      // 先在单道菜内以食材表为准，再跨菜累计。
+      for (Map.Entry<String, List<String>> e : steps.entrySet()) {
+        List<String> listed = foods.get(e.getKey());
+        if (listed == null || listed.isEmpty()) foods.put(e.getKey(), e.getValue());
+      }
+      for (Map.Entry<String, List<String>> e : foods.entrySet()) {
+        if (e.getValue().isEmpty()) add(nums, loose, e.getKey(), "适量");
+        for (String amount : e.getValue()) add(nums, loose, e.getKey(), amount);
       }
     }
     List<String[]> out = new ArrayList<>();
@@ -190,7 +176,7 @@ final class Shopping {
       List<String> parts = new ArrayList<>();
       for (Map.Entry<String, Double> en : e.getValue().entrySet()) {
         if (en.getValue() <= 0) continue;
-        String val = new java.math.BigDecimal(en.getValue()).stripTrailingZeros().toPlainString();
+        String val = java.math.BigDecimal.valueOf(en.getValue()).stripTrailingZeros().toPlainString();
         parts.add(val + en.getKey());
       }
       for (String s : loose.get(e.getKey())) {
