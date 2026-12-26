@@ -214,6 +214,8 @@ public class Main extends Activity {
     grow(label(head, "家常菜谱", 30, INK));
     action(head, "＋  导入", true, this::addPage);
     label(page, "我的厨房   /   " + book.size() + " 篇", 14, MUTED);
+    gap(page, 12);
+    action(page, "🛒  今天吃什么 · 选菜生成买菜清单", false, this::planDay);
     gap(page, 18);
     EditText search = input(page, "搜索菜名、食材、分类或合集里的菜", query, false);
     pair(
@@ -1063,5 +1065,245 @@ public class Main extends Activity {
                 if (r.images.size() - start != uris.size()) say("部分图片不可用或超过 12 MB");
               });
         });
+  }
+
+  // ===== 今日选菜与买菜清单：仅存 SharedPreferences，按自然日保存 =====
+  private static final String PREF_BUY = "today_shopping";
+  final java.util.LinkedHashSet<String> picked = new java.util.LinkedHashSet<>();
+  final java.util.LinkedHashSet<String> checkedItems = new java.util.LinkedHashSet<>();
+
+  private android.content.SharedPreferences buyPrefs() {
+    return getSharedPreferences(PREF_BUY, MODE_PRIVATE);
+  }
+
+  private String todayKey() {
+    return new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
+  }
+
+  private void loadPlan() {
+    android.content.SharedPreferences sp = buyPrefs();
+    picked.clear();
+    checkedItems.clear();
+    if (!todayKey().equals(sp.getString("date", ""))) {
+      savePlan();
+      return;
+    }
+    String saved = sp.getString("keys", "");
+    if (!saved.isEmpty()) for (String k : saved.split("\\n")) if (!k.isEmpty()) picked.add(k);
+    String done = sp.getString("checked", "");
+    if (!done.isEmpty()) for (String k : done.split("\\n")) if (!k.isEmpty()) checkedItems.add(k);
+  }
+
+  private void savePlan() {
+    StringBuilder k = new StringBuilder(), c = new StringBuilder();
+    for (String s : picked) { if (k.length() > 0) k.append('\n'); k.append(s); }
+    for (String s : checkedItems) { if (c.length() > 0) c.append('\n'); c.append(s); }
+    buyPrefs().edit().putString("date", todayKey()).putString("keys", k.toString())
+        .putString("checked", c.toString()).apply();
+  }
+
+  private java.util.LinkedHashMap<String, String[]> choices() {
+    java.util.LinkedHashMap<String, String[]> map = new java.util.LinkedHashMap<>();
+    for (Recipe r : book) {
+      List<String[]> ds = Import.dishes(r.title, r.text);
+      if (!ds.isEmpty()) {
+        int i = 1;
+        for (String[] d : ds) map.put(r.dir.getName() + "#" + i, new String[] {r.title + " · " + d[0], d[1], r.dir.getName()});
+        // 合集整体也提供快捷选择，方便整篇都要买时勾选。
+        map.put(r.dir.getName() + "#all", new String[] {r.title + "（整篇合集）", r.text, r.dir.getName()});
+      } else {
+        map.put(r.dir.getName(), new String[] {r.title, r.text, r.dir.getName()});
+      }
+    }
+    return map;
+  }
+
+  void planDay() {
+    loadPlan();
+    final java.util.LinkedHashMap<String, String[]> all = choices();
+    LinearLayout rootView = box(null, false);
+    pad(rootView, 17, 22);
+    page = rootView;
+    bar("今天吃什么", this::home);
+    LinearLayout bodyBox = box(rootView, false);
+    bodyBox.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
+    TextView count = label(bodyBox, "", 15, GREEN);
+    gap(bodyBox, 8);
+    EditText filter = input(bodyBox, "搜索菜名（搜索不影响已勾选）", "", false);
+    ScrollView listScroll = new ScrollView(this);
+    bodyBox.addView(listScroll, -1, 0);
+    ((LinearLayout.LayoutParams) listScroll.getLayoutParams()).weight = 1;
+    LinearLayout pickArea = box(null, false);
+    listScroll.addView(pickArea);
+    LinearLayout footer = box(rootView, false);
+    pad(footer, 0, 8);
+    action(footer, "生成买菜清单", true, () -> {
+      if (picked.isEmpty()) { say("请先勾选今天要做的菜"); return; }
+      shoppingPage();
+    });
+    show(rootView, this::home);
+    rootView.setFocusableInTouchMode(true);
+    rootView.requestFocus();
+    Runnable refreshCount = () -> count.setText("已选 " + picked.size() + " 道菜 · 点击勾选");
+    final String[] q = {""};
+    Runnable render = () -> {
+      pickArea.removeAllViews();
+      String needle = q[0].trim().toLowerCase(Locale.ROOT);
+      String lastGroup = null;
+      for (Map.Entry<String, String[]> e : all.entrySet()) {
+        String title = e.getValue()[0];
+        if (!title.toLowerCase(Locale.ROOT).contains(needle)) continue;
+        boolean child = title.contains(" · ");
+        String group = title.split(" · ")[0].replace("（整篇合集）", "");
+        if (child && !needle.isEmpty()) {
+          // 搜索时直接平铺子菜，不重复显示分节标题。
+        } else if (child && !group.equals(lastGroup)) {
+          lastGroup = group;
+          gap(pickArea, 6);
+          TextView head = label(pickArea, group, 15, MUTED);
+          head.setTypeface(Typeface.DEFAULT_BOLD);
+          gap(pickArea, 4);
+        }
+        final String key = e.getKey();
+        LinearLayout row = box(pickArea, true);
+        pad(row, 12, 6);
+        bg(row, WHITE, 12);
+        CheckBox cb = new CheckBox(this);
+        cb.setText(child ? title.substring(title.indexOf(" · ") + 3) : title);
+        cb.setTextColor(INK);
+        cb.setTextSize(16);
+        cb.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));
+        cb.setChecked(picked.contains(key));
+        grow(cb);
+        cb.setOnClickListener(v -> {
+          if (cb.isChecked()) picked.add(key); else picked.remove(key);
+          savePlan();
+          refreshCount.run();
+        });
+        row.setOnClickListener(v -> cb.toggle());
+        gap(pickArea, 8);
+      }
+      if (pickArea.getChildCount() == 0) label(pickArea, book.isEmpty() ? "还没有菜谱，先导入几道吧" : "没有匹配的菜", 16, MUTED);
+    };
+    filter.addTextChangedListener(new TextWatcher() {
+      public void beforeTextChanged(CharSequence s, int i, int j, int k) {}
+      public void onTextChanged(CharSequence s, int i, int j, int k) { q[0] = s.toString(); render.run(); }
+      public void afterTextChanged(Editable s) {}
+    });
+    picked.retainAll(all.keySet());
+    savePlan();
+    render.run();
+    refreshCount.run();
+  }
+
+  private List<String> planTexts(java.util.LinkedHashMap<String, String[]> all) {
+    List<String> texts = new ArrayList<>();
+    for (String k : picked) if (all.containsKey(k)) texts.add(all.get(k)[1]);
+    return texts;
+  }
+
+  void shoppingPage() {
+    final java.util.LinkedHashMap<String, String[]> all = choices();
+    final List<String[]> items = new ArrayList<>(Shopping.build(planTexts(all)));
+    List<String> unknown = new ArrayList<>();
+    for (String k : picked) {
+      if (!all.containsKey(k)) continue;
+      List<String[]> single = Shopping.build(Collections.singletonList(all.get(k)[1]));
+      if (single.isEmpty()) unknown.add(all.get(k)[0]);
+    }
+    LinearLayout outer = box(null, false);
+    pad(outer, 17, 22);
+    page = outer;
+    bar("今日买菜清单", this::planDay);
+    ScrollView sc = new ScrollView(this);
+    outer.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
+    LinearLayout foot = box(outer, false);
+    pad(foot, 0, 8);
+    page = box(null, false);
+    sc.addView(page);
+    show(outer, this::planDay);
+    label(page, "已选 " + picked.size() + " 道菜  ·  " + items.size() + " 项食材", 15, GREEN);
+    label(page, "买齐一项点一下，下面只保留还没买的。", 13, MUTED);
+    gap(page, 12);
+    LinearLayout listBox = box(page, false);
+    final Runnable[] redraw = new Runnable[1];
+    redraw[0] = () -> {
+      listBox.removeAllViews();
+      for (String[] item : items) {
+        final String key = "i:" + item[0] + "=" + item[1];
+        boolean done = checkedItems.contains(key);
+        LinearLayout row = box(listBox, true);
+        bg(row, done ? 0xffedf1ed : WHITE, 12);
+        pad(row, 12, 6);
+        TextView t = label(row, (done ? "✓  " : "○  ") + item[0], 17, done ? MUTED : INK);
+        grow(t);
+        if (done) t.setPaintFlags(t.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+        label(row, item[1], 16, done ? MUTED : ORANGE);
+        row.setOnClickListener(v -> {
+          if (checkedItems.contains(key)) checkedItems.remove(key); else checkedItems.add(key);
+          savePlan();
+          redraw[0].run();
+        });
+        gap(listBox, 8);
+      }
+      if (items.isEmpty()) label(listBox, "暂未从文字中识别出食材，可在下方手动添加。", 15, MUTED);
+    };
+    redraw[0].run();
+    gap(page, 10);
+    LinearLayout manualRow = box(page, true);
+    EditText addIn = new EditText(this);
+    addIn.setHint("手动补充食材，如 葱花1把");
+    addIn.setTextSize(15);
+    bg(addIn, WHITE, 12);
+    pad(addIn, 12, 10);
+    manualRow.addView(addIn, new LinearLayout.LayoutParams(0, -2, 1));
+    action(manualRow, " 添加", true, () -> {});
+    // 手动补充用独立存储键，保存后立即刷新。
+    final android.widget.TextView addBtn = (android.widget.TextView) manualRow.getChildAt(1);
+    addBtn.setOnClickListener(v -> {
+      String value = addIn.getText().toString().trim();
+      if (value.isEmpty()) { say("请输入要买的食材"); return; }
+      String name = value, amount = "";
+      Matcher m = Pattern.compile("^(.+?)\\s*([0-9半一二三四五六七八九十]+.*|适量|少许)$").matcher(value);
+      if (m.matches()) { name = m.group(1).trim(); amount = m.group(2).trim(); }
+      items.add(new String[] {name, amount});
+      addIn.setText("");
+      redraw[0].run();
+      // 手动项也写入持久化，下次打开保留。
+      android.content.SharedPreferences sp = buyPrefs();
+      String oldManual = todayKey().equals(sp.getString("date", "")) ? sp.getString("manual", "") : "";
+      sp.edit().putString("date", todayKey()).putString("manual", oldManual + (oldManual.isEmpty() ? "" : "\n") + name + "=" + amount).apply();
+    });
+    String savedManual = todayKey().equals(buyPrefs().getString("date", "")) ? buyPrefs().getString("manual", "") : "";
+    if (!savedManual.isEmpty()) {
+      for (String mLine : savedManual.split("\n")) {
+        String[] parts = mLine.split("=", 2);
+        if (parts.length == 2) items.add(new String[] {parts[0], parts[1]});
+      }
+      redraw[0].run();
+    }
+    gap(page, 16);
+    if (!unknown.isEmpty()) {
+      LinearLayout warn = card(foot);
+      label(warn, "以下菜谱未识别出食材，请核对图片或手动补充：", 14, ORANGE);
+      for (String name : unknown) label(warn, "· " + name, 14, MUTED);
+    }
+    pair(foot, "复制未买清单", () -> {
+      StringBuilder sb = new StringBuilder("🛒 今日买菜清单\n");
+      int n = 0;
+      for (String[] it : items) {
+        if (checkedItems.contains("i:" + it[0] + "=" + it[1])) continue;
+        sb.append("□ ").append(it[0]).append(it[1].isEmpty() ? "" : "  ").append(it[1]).append('\n');
+        n++;
+      }
+      if (n == 0) { say("食材都已买齐啦"); return; }
+      if (!unknown.isEmpty()) {
+        sb.append("\n注：以下菜谱需另核对图片食材：");
+        for (String name : unknown) sb.append("\n- ").append(name);
+      }
+      android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+      cm.setPrimaryClip(android.content.ClipData.newPlainText("买菜清单", sb.toString()));
+      say("已复制 " + n + " 项未买食材，可直接发到微信");
+    }, "重新选菜", this::planDay);
   }
 }
