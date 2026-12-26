@@ -34,7 +34,9 @@ public class Main extends Activity {
   boolean favorites, busy;
   Recipe draft;
   EditText name, body, tag;
-  LinearLayout pics;
+  LinearLayout pics, pictureBar;
+  final ArrayDeque<ArrayList<String>> imageHistory = new ArrayDeque<>();
+  final Set<String> selectedImages = new HashSet<>();
 
   int dp(int n) {
     return Math.round(n * getResources().getDisplayMetrics().density);
@@ -413,6 +415,7 @@ public class Main extends Activity {
     grow(name);
     name.setMaxLines(2);
     name.setEllipsize(TextUtils.TruncateAt.END);
+    action(head, title.equals(r.title) ? "编辑" : "编辑整篇", true, () -> editor(r));
     TextView heart = icon(head, "", "");
     TextView more = icon(head, "⋯", "更多");
     more.setOnClickListener(v -> menu(r, v));
@@ -480,7 +483,7 @@ public class Main extends Activity {
       pages.swipe = delta -> select(tabs, pages, pages.getDisplayedChild() + delta);
       select(tabs, pages, 0);
     } else if (!photos) {
-      label(card(content), "暂无做法，可在更多菜单中编辑补充。", 16, MUTED);
+      label(card(content), "暂无做法，点上方「编辑」补充正文或图片。", 16, MUTED);
       return;
     }
     LinearLayout footer = box(layout, false);
@@ -841,6 +844,7 @@ public class Main extends Activity {
 
   void editor(Recipe r) {
     draft = r;
+    imageHistory.clear();
     Runnable quit =
         () ->
             new AlertDialog.Builder(this)
@@ -849,6 +853,8 @@ public class Main extends Activity {
                 .setPositiveButton(
                     "放弃",
                     (d, w) -> {
+                      draft = null;
+                      imageHistory.clear();
                       try {
                         r.load();
                         r.clean(false);
@@ -859,53 +865,124 @@ public class Main extends Activity {
                       }
                     })
                 .show();
-    screen(quit);
-    bar("编辑菜谱", quit);
+    LinearLayout layout = box(null, false);
+    LinearLayout head = box(layout, true);
+    pad(head, 12, 6);
+    action(head, "取消", false, quit);
+    grow(label(head, "  编辑菜谱", 19, INK));
+    ScrollView scroll = new ScrollView(this);
+    layout.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    page = box(null, false);
+    scroll.addView(page);
+    pad(page, 17, 8);
+    page.setFocusableInTouchMode(true);
+    show(layout, quit);
+    page.requestFocus();
+    label(page, "菜名", 15, GREEN);
     name = input(page, "菜名或合集标题", r.title, false);
-    tag = input(page, "分类，例如：海鲜、快手菜", r.tag, false);
+    label(page, "分类", 15, GREEN);
+    tag = input(page, "例如：海鲜、快手菜", r.tag, false);
+    label(page, "正文", 15, GREEN);
     body = input(page, "食材、做法或原文", r.text, true);
+    body.setMaxLines(6);
+    body.setVerticalScrollBarEnabled(true);
+    body.setOnTouchListener((v, event) -> {
+      if (event.getActionMasked() == MotionEvent.ACTION_DOWN
+          && (v.canScrollVertically(-1) || v.canScrollVertically(1)))
+        v.getParent().requestDisallowInterceptTouchEvent(true);
+      return false;
+    });
     if (!r.url.isEmpty()) {
       label(page, "已保留来源链接", 14, MUTED);
       gap(page, 8);
     }
-    pair(
-        page,
-        "添加图片",
-        this::pick,
-        "保存菜谱",
-        () -> {
-          String t = name.getText().toString().trim();
-          if (t.isEmpty()) {
-            name.setError("请填写菜名");
-            return;
-          }
-          r.title = t;
-          r.text = body.getText().toString();
-          r.tag = tag.getText().toString();
-          try {
-            r.save();
-            draft = null;
-            detail(r);
-          } catch (Exception e) {
-            say("保存失败，请检查存储空间");
-          }
-        });
-    gap(page, 16);
-    label(page, "图片顺序  ·  首张为封面", 16, MUTED);
     pics = box(page, false);
+    pictureBar = box(layout, true);
+    pad(pictureBar, 12, 6);
+    action(head, "保存", true, () -> {
+      if (!selectedImages.isEmpty()) {
+        say("请先移除选中图片或取消勾选");
+        return;
+      }
+      String t = name.getText().toString().trim();
+      if (t.isEmpty()) {
+        name.requestFocus();
+        name.setError("请填写菜名");
+        scroll.smoothScrollTo(0, 0);
+        return;
+      }
+      r.title = t;
+      r.text = body.getText().toString();
+      r.tag = tag.getText().toString();
+      try {
+        r.save();
+      } catch (Exception e) {
+        say("保存失败，请检查存储空间后重试");
+        return;
+      }
+      draft = null;
+      imageHistory.clear();
+      detail(r);
+    });
     refresh();
   }
 
+  void pictureActions() {
+    pictureBar.removeAllViews();
+    if (!selectedImages.isEmpty()) {
+      pair(pictureBar, "取消勾选", this::refresh, "移除 " + selectedImages.size() + " 张", () -> {
+        imageHistory.push(new ArrayList<>(draft.images));
+        draft.images.removeAll(selectedImages);
+        refresh();
+      });
+      return;
+    }
+    grow(action(pictureBar, "配图 · " + draft.images.size(), false, () -> {
+      page.requestFocus();
+      ((ScrollView) page.getParent()).smoothScrollTo(0, pics.getTop());
+    }));
+    if (!imageHistory.isEmpty()) {
+      pictureBar.addView(new Space(this), dp(6), 1);
+      grow(action(pictureBar, "撤销上步", false, () -> {
+        draft.images = imageHistory.pop();
+        refresh();
+      }));
+    }
+    pictureBar.addView(new Space(this), dp(6), 1);
+    grow(action(pictureBar, "添加图片", true, this::pick));
+  }
+
   void refresh() {
+    selectedImages.clear();
+    pictureActions();
     pics.removeAllViews();
     Recipe r = draft;
+    if (r.images.isEmpty()) {
+      label(pics, "暂无配图，可直接保存或添加图片。", 15, MUTED);
+      return;
+    }
+    label(pics, "首张为封面 · 点图勾选，移除后保存生效", 14, MUTED);
     for (int i = 0; i < r.images.size(); i++) {
       int n = i;
+      String file = r.images.get(i);
       gap(pics, 9);
       LinearLayout row = box(pics, true);
+      pad(row, 6, 6);
+      bg(row, WHITE, 14);
       thumb(row, r, i);
-      label(row, "  " + (i + 1) + "  ", 14, INK);
-      grow(action(row, "排序 / 裁图", false, () -> options(r, n)));
+      CheckBox check = new CheckBox(this);
+      check.setText(i == 0 ? "封面" : String.valueOf(i + 1));
+      check.setTextColor(INK);
+      row.addView(check);
+      grow(check);
+      row.setOnClickListener(v -> check.toggle());
+      check.setOnCheckedChangeListener((v, checked) -> {
+        if (checked) selectedImages.add(file);
+        else selectedImages.remove(file);
+        bg(row, checked ? PALE : WHITE, 14);
+        pictureActions();
+      });
+      action(row, "排序 / 裁图", false, () -> options(r, n));
     }
   }
 
@@ -918,6 +995,7 @@ public class Main extends Activity {
                 crop(r, n);
                 return;
               }
+              ArrayList<String> before = new ArrayList<>(r.images);
               String file = r.images.remove(n);
               if (which != 4)
                 r.images.add(
@@ -925,6 +1003,7 @@ public class Main extends Activity {
                         ? 0
                         : which == 1 ? Math.max(0, n - 1) : Math.min(n + 1, r.images.size()),
                     file);
+              if (!before.equals(r.images)) imageHistory.push(before);
               refresh();
             })
         .show();
@@ -1004,7 +1083,9 @@ public class Main extends Activity {
             (d, w) -> {
               int k = choices.getSelectedItemPosition();
               try {
+                ArrayList<String> before = new ArrayList<>(r.images);
                 r.crop(n, b, b.getHeight() * bar.getProgress() / 100, COL[k], ROW[k]);
+                imageHistory.push(before);
                 refresh();
               } catch (Exception e) {
                 say("裁剪失败，保留原图");
@@ -1061,6 +1142,7 @@ public class Main extends Activity {
               () -> {
                 if (isDestroyed()) return;
                 p.dismiss();
+                if (r.images.size() > start) imageHistory.push(new ArrayList<>(r.images.subList(0, start)));
                 refresh();
                 if (r.images.size() - start != uris.size()) say("部分图片不可用或超过 12 MB");
               });
