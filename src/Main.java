@@ -18,12 +18,12 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public class Main extends Activity {
-  static final int INK = 0xff193d34,
-      GREEN = 0xff18624f,
-      CREAM = 0xfff8f6ef,
-      PALE = 0xffe3eee6,
+  static final int INK = 0xff233e32,
+      GREEN = 0xff427155,
+      CREAM = 0xfffaf8f1,
+      PALE = 0xffe4efdf,
       WHITE = 0xffffffff,
-      MUTED = 0xff566b60,
+      MUTED = 0xff66766a,
       ORANGE = 0xffa24421;
   final ArrayList<Recipe> book = new ArrayList<>();
   final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -114,7 +114,7 @@ public class Main extends Activity {
     pad(v, 14, 13);
     bg(v, WHITE, 14);
     p.addView(v, -1, -2);
-    gap(p, 10);
+    if (p.getOrientation() == LinearLayout.VERTICAL) gap(p, 10);
     return v;
   }
 
@@ -175,6 +175,10 @@ public class Main extends Activity {
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
+    getWindow().setStatusBarColor(CREAM);
+    getWindow().setNavigationBarColor(WHITE);
+    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     root = new File(getFilesDir(), "book");
     root.mkdirs();
     home();
@@ -195,8 +199,91 @@ public class Main extends Activity {
     return new Recipe(new File(root, UUID.randomUUID().toString()));
   }
 
+  // 统一使用 24 单位画布绘制菜谱、今日、买菜、做菜和搜索图标。
+  private View drawing(int type, int color) {
+    return new View(this) {
+      final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+      protected void onDraw(Canvas c) {
+        int size = Math.min(getWidth(), getHeight());
+        c.translate((getWidth() - size) / 2f, (getHeight() - size) / 2f);
+        c.scale(size / 24f, size / 24f);
+        pen.setStyle(Paint.Style.STROKE);
+        pen.setStrokeCap(Paint.Cap.ROUND);
+        pen.setStrokeJoin(Paint.Join.ROUND);
+        pen.setStrokeWidth(1.65f);
+        pen.setColor(color);
+        Path path = new Path();
+        switch (type) {
+          case 0:
+            path.moveTo(12, 6); path.quadTo(7, 3, 2, 5); path.lineTo(2, 19);
+            path.quadTo(7, 17, 12, 20); path.quadTo(17, 17, 22, 19);
+            path.lineTo(22, 5); path.quadTo(17, 3, 12, 6); path.close();
+            c.drawLine(12, 6, 12, 20, pen);
+            break;
+          case 1:
+            c.drawRoundRect(4, 4, 20, 21, 3, 3, pen);
+            c.drawLine(8, 2, 8, 6, pen); c.drawLine(16, 2, 16, 6, pen);
+            c.drawLine(4, 9, 20, 9, pen);
+            path.moveTo(9, 15); path.lineTo(11, 17); path.lineTo(15, 13);
+            break;
+          case 2:
+            path.moveTo(2, 9); path.lineTo(5, 20); path.lineTo(19, 20);
+            path.lineTo(22, 9); path.close();
+            c.drawLine(6, 9, 10, 3, pen); c.drawLine(18, 9, 14, 3, pen);
+            c.drawLine(9, 13, 9, 16, pen); c.drawLine(15, 13, 15, 16, pen);
+            break;
+          case 3:
+            c.drawRoundRect(4, 10, 20, 20, 3, 3, pen);
+            c.drawLine(2, 13, 4, 13, pen); c.drawLine(20, 13, 22, 13, pen);
+            c.drawLine(4, 7, 20, 7, pen); c.drawLine(10, 4, 14, 4, pen);
+            break;
+          case 4:
+            c.drawCircle(10, 10, 7, pen); c.drawLine(15, 15, 21, 21, pen);
+            break;
+        }
+        c.drawPath(path, pen);
+      }
+    };
+  }
+
+  private LinearLayout kitchen(int active, String title, Runnable prev) {
+    LinearLayout layout = box(null, false);
+    ScrollView scroll = new ScrollView(this);
+    layout.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    page = box(null, false);
+    scroll.addView(page);
+    pad(page, 16, 18);
+    LinearLayout head = box(page, true);
+    grow(label(head, title, 28, INK));
+    gap(page, 16);
+    LinearLayout nav = box(layout, true);
+    nav.setBackgroundColor(WHITE);
+    pad(nav, 8, 6);
+    String[] names = {"菜谱", "今日", "买菜", "做菜"};
+    for (int i = 0; i < names.length; i++) {
+      final int tab = i;
+      boolean on = tab == active;
+      LinearLayout link = box(nav, false);
+      grow(link);
+      link.setGravity(Gravity.CENTER);
+      pad(link, 0, 5);
+      link.setSelected(on);
+      if (on) bg(link, PALE, 18);
+      else link.setOnClickListener(v -> navigate(tab));
+      link.addView(drawing(tab, on ? GREEN : MUTED), dp(24), dp(24));
+      TextView text = label(link, names[tab], 13, on ? GREEN : MUTED);
+      text.setGravity(Gravity.CENTER);
+      if (on) text.setTypeface(Typeface.DEFAULT_BOLD);
+    }
+    show(layout, prev);
+    layout.setFocusableInTouchMode(true);
+    layout.requestFocus();
+    return head;
+  }
+
   void typeBar(LinearLayout parent, String first, String selected, java.util.function.Consumer<String> change) {
     HorizontalScrollView scroll = new HorizontalScrollView(this);
+    scroll.setHorizontalScrollBarEnabled(false);
     parent.addView(scroll, -1, -2);
     LinearLayout row = box(null, true);
     scroll.addView(row);
@@ -209,12 +296,15 @@ public class Main extends Activity {
           TextView v = (TextView) row.getChildAt(i);
           boolean on = type.contentEquals(v.getText());
           v.setSelected(on);
-          v.setTextColor(on ? WHITE : GREEN);
-          bg(v, on ? GREEN : PALE, 15);
+          v.setTextColor(on ? GREEN : MUTED);
+          bg(v, on ? PALE : WHITE, 20);
         }
         change.accept(type);
       });
       button.setSelected(active);
+      button.setMinHeight(dp(38));
+      button.setTextColor(active ? GREEN : MUTED);
+      bg(button, active ? PALE : WHITE, 20);
       ((LinearLayout.LayoutParams) button.getLayoutParams()).rightMargin = dp(6);
       if (active) scroll.post(() -> scroll.scrollTo(button.getLeft() - scroll.getWidth() / 2, 0));
     }
@@ -238,35 +328,38 @@ public class Main extends Activity {
         (a, b) ->
             Long.compare(
                 b.data().getBaseFile().lastModified(), a.data().getBaseFile().lastModified()));
-    screen(null);
-    LinearLayout head = box(page, true);
-    grow(label(head, "家常菜谱", 30, INK));
-    action(head, "＋  导入", true, this::addPage);
-    label(page, "我的厨房   /   " + book.size() + " 篇", 14, MUTED);
+    loadPlan();
+    if (picked.retainAll(choices().keySet())) savePlan();
+    LinearLayout head = kitchen(0, "我的菜谱", null);
+    TextView favorite = icon(head, favorites ? "♥" : "♡", favorites ? "查看全部" : "只看收藏");
+    favorite.setOnClickListener(v -> { favorites = !favorites; home(); });
+    TextView add = icon(head, "＋", "导入菜谱");
+    bg(add, GREEN, 24);
+    add.setTextColor(WHITE);
+    add.setOnClickListener(v -> addPage());
+    LinearLayout field = box(page, true);
+    bg(field, WHITE, 20);
+    pad(field, 14, 0);
+    field.addView(drawing(4, MUTED), dp(20), dp(20));
+    EditText search = input(field, "搜索菜名、食材或合集", query, false);
+    grow(search);
     gap(page, 12);
-    action(page, "🛒  今天吃什么 · 买菜清单与做菜顺序", false, this::planDay);
-    gap(page, 18);
-    EditText search = input(page, "搜索菜名、食材、分类或合集里的菜", query, false);
-    pair(
-        page,
-        favorites ? "全部菜谱" : "全部菜谱  ✓",
-        () -> {
-          favorites = false;
-          home();
-        },
-        favorites ? "我的收藏  ✓" : "我的收藏",
-        () -> {
-          favorites = true;
-          home();
-        });
-    gap(page, 10);
     LinearLayout results = box(null, false);
+    LinearLayout layout = (LinearLayout) page.getParent().getParent();
+    LinearLayout summary = box(null, true);
+    layout.addView(summary, 1, new LinearLayout.LayoutParams(-1, -2));
+    pad(summary, 16, 7);
+    TextView count = label(summary, "", 17, INK);
+    grow(count);
+    action(summary, "查看今日菜单  ›", true, this::planDay);
+    summary.setOnClickListener(v -> planDay());
+    count.setText("已选 " + picked.size() + " 道");
     typeBar(page, "全部", homeType, type -> {
       homeType = type;
-      showList(results);
+      showList(results, count);
     });
     page.addView(results, -1, -2);
-    showList(results);
+    showList(results, count);
     search.addTextChangedListener(
         new TextWatcher() {
           public void beforeTextChanged(CharSequence s, int i, int j, int k) {}
@@ -275,12 +368,13 @@ public class Main extends Activity {
 
           public void afterTextChanged(Editable s) {
             query = s.toString();
-            showList(results);
+            showList(results, count);
           }
         });
   }
 
-  void showList(LinearLayout p) {
+  void showList(LinearLayout p, TextView count) {
+    LinearLayout line = null;
     p.removeAllViews();
     String q = query.trim().toLowerCase(Locale.ROOT);
     for (Recipe r : book) {
@@ -303,24 +397,60 @@ public class Main extends Activity {
       }
       if (hits.isEmpty() && ((!all && !homeType.equals(type))
           || (!titleHit && !r.text.toLowerCase(Locale.ROOT).contains(q)))) continue;
-      LinearLayout row = box(p, true);
-      bg(row, WHITE, 18);
-      pad(row, 10, 10);
-      if (!r.images.isEmpty()) thumb(row, r, 0);
-      LinearLayout col = box(row, false);
-      grow(col);
-      pad(col, 10, 5);
-      TextView t = label(col, (r.star ? "★ " : "") + display, 19, INK);
-      t.setMaxLines(2);
-      t.setEllipsize(TextUtils.TruncateAt.END);
-      gap(col, 5);
-      String sub = ds.isEmpty() ? r.images.size() + " 张图片" : "合集 · " + ds.size() + " 道";
-      sub += "  /  " + (all ? TextUtils.join("、", types) : homeType);
+      if (line == null) {
+        line = box(p, true);
+        line.setGravity(Gravity.TOP);
+        gap(p, 12);
+      } else line.addView(new Space(this), dp(12), 1);
+      LinearLayout tile = box(line, false);
+      grow(tile);
+      bg(tile, WHITE, 18);
+      tile.setClipToOutline(true);
+      cover(tile, r, 0, true);
+      LinearLayout caption = box(tile, false);
+      pad(caption, 10, 9);
+      TextView title = label(caption, (r.star ? "★ " : "") + display, 16, INK);
+      title.setTypeface(Typeface.DEFAULT_BOLD);
+      title.setMaxLines(2);
+      title.setEllipsize(TextUtils.TruncateAt.END);
+      LinearLayout tools = box(caption, true);
+      String sub = ds.isEmpty() ? type : "合集 · " + ds.size() + " 道";
       if (!r.tag.isEmpty() && !types.contains(r.tag)) sub += "  " + r.tag;
-      label(col, sub, 13, MUTED);
-      if (!hits.isEmpty()) label(col, TextUtils.join("、", hits), 14, GREEN);
-      row.setOnClickListener(v -> detail(r));
-      gap(p, 12);
+      TextView category = label(tools, sub, 13, MUTED);
+      grow(category);
+      category.setMaxLines(2);
+      category.setEllipsize(TextUtils.TruncateAt.END);
+      TextView pick = icon(tools, "", "");
+      pick.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
+      pick.setTextSize(21);
+      String id = r.dir.getName();
+      Runnable update = () -> {
+        boolean on = picked.contains(id);
+        if (!ds.isEmpty()) for (String k : picked) if (k.startsWith(id + "#")) on = true;
+        bg(pick, on ? GREEN : PALE, 19);
+        pick.setTextColor(on ? WHITE : GREEN);
+        pick.setText(on ? "✓" : "＋");
+        pick.setContentDescription(!ds.isEmpty() ? "选择合集中的菜" : on ? "从今日移除" : "加入今日");
+        count.setText("已选 " + picked.size() + " 道");
+      };
+      update.run();
+      pick.setOnClickListener(v -> {
+        if (!ds.isEmpty()) { chooseDishes(r, update); return; }
+        if (!picked.remove(id)) picked.add(id);
+        savePlan();
+        update.run();
+      });
+      if (!hits.isEmpty()) {
+        TextView match = label(caption, TextUtils.join("、", hits), 13, GREEN);
+        match.setMaxLines(2);
+        match.setEllipsize(TextUtils.TruncateAt.END);
+      }
+      tile.setOnClickListener(v -> detail(r));
+      if (line.getChildCount() == 3) line = null;
+    }
+    if (line != null) {
+      line.addView(new Space(this), dp(12), 1);
+      line.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
     }
     if (p.getChildCount() == 0) {
       gap(p, 38);
@@ -328,7 +458,7 @@ public class Main extends Activity {
       gap(p, 10);
       label(
           p,
-          book.isEmpty() ? "在小红书复制分享文案，点右上角「导入」。也可以从系统分享面板发送给家常菜谱。" : "换个关键词，或查看全部菜谱。",
+          book.isEmpty() ? "在小红书复制分享文案，点右上角「＋」导入。也可以从系统分享面板发送给家常菜谱。" : "换个关键词，或查看全部菜谱。",
           16,
           MUTED);
       if (!book.isEmpty()) action(p, "清除筛选", false, () -> {
@@ -340,19 +470,75 @@ public class Main extends Activity {
     }
   }
 
+  private void chooseDishes(Recipe recipe, Runnable update) {
+    List<String> keys = new ArrayList<>(), names = new ArrayList<>();
+    for (Map.Entry<String, String[]> e : choices().entrySet()) {
+      String[] item = e.getValue();
+      if (!recipe.dir.getName().equals(item[2])) continue;
+      keys.add(e.getKey());
+      names.add(item.length > 3 ? item[3] : "整篇合集");
+    }
+    boolean[] selected = new boolean[keys.size()];
+    for (int i = 0; i < keys.size(); i++) selected[i] = picked.contains(keys.get(i));
+    new AlertDialog.Builder(this).setTitle(recipe.name())
+        .setMultiChoiceItems(names.toArray(new String[0]), selected, (dialog, index, on) -> {
+          String key = keys.get(index);
+          if (on) picked.add(key); else picked.remove(key);
+          savePlan();
+          update.run();
+        }).setPositiveButton("完成", null).show();
+  }
+
+  // 仅绘制到可见区域时才取缩略图，卡片本身不持有整库位图。
+  private void cover(LinearLayout parent, Recipe r, int index, boolean large) {
+    FrameLayout frame = new FrameLayout(this);
+    parent.addView(frame, large ? -1 : dp(64), dp(large ? 142 : 64));
+    bg(frame, 0xffe8eddd, large ? 0 : 13);
+    frame.setClipToOutline(true);
+    int size = dp(large ? 50 : 28);
+    frame.addView(drawing(3, 0xff859e7f), new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+    if (r.images.isEmpty()) return;
+    ImageView photo = new ImageView(this) {
+      final Rect bounds = new Rect();
+      boolean visible;
+      final ViewTreeObserver.OnPreDrawListener update = () -> {
+        boolean now = getLocalVisibleRect(bounds);
+        if (visible != now) {
+          visible = now;
+          setImageBitmap(now ? thumbnail(r, index) : null);
+        }
+        return true;
+      };
+      protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        getViewTreeObserver().addOnPreDrawListener(update);
+      }
+      protected void onDetachedFromWindow() {
+        getViewTreeObserver().removeOnPreDrawListener(update);
+        super.onDetachedFromWindow();
+      }
+    };
+    photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    frame.addView(photo, -1, -1);
+  }
+
   void thumb(LinearLayout row, Recipe r, int i) {
     ImageView v = new ImageView(this);
     v.setScaleType(ImageView.ScaleType.CENTER_CROP);
     bg(v, PALE, 12);
     v.setClipToOutline(true);
     row.addView(v, dp(86), dp(86));
+    v.setImageBitmap(thumbnail(r, i));
+  }
+
+  private Bitmap thumbnail(Recipe r, int i) {
     String key = r.images.get(i);
     Bitmap b = thumbs.get(key);
     if (b == null) {
       b = r.bitmap(i, 384);
       if (b != null) thumbs.put(key, b);
     }
-    v.setImageBitmap(b);
+    return b;
   }
 
   void addPage() {
@@ -517,6 +703,7 @@ public class Main extends Activity {
     int[] index = {firstImage};
     Runnable open = () -> view(r, index[0], restore);
     if (photos) gallery(content, r, index, open, raw.isEmpty());
+    if (photos) gap(content, 8);
     LinearLayout tabs = box(content, true);
     Swipe pages = new Swipe();
     int cookingPage = 0;
@@ -720,8 +907,7 @@ public class Main extends Activity {
       tab.setSelected(i == index);
       tab.setTypeface(i == index ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
       tab.setTextColor(i == index ? GREEN : MUTED);
-      tab.setPaintFlags(i == index ? tab.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG
-          : tab.getPaintFlags() & ~Paint.UNDERLINE_TEXT_FLAG);
+      bg(tab, i == index ? PALE : Color.TRANSPARENT, 16);
     }
   }
 
@@ -1276,6 +1462,7 @@ public class Main extends Activity {
     picked.clear();
     checkedItems.clear();
     if (!todayKey().equals(sp.getString("date", ""))) {
+      sp.edit().remove("manual").apply();
       savePlan();
       return;
     }
@@ -1321,152 +1508,81 @@ public class Main extends Activity {
     return recipes;
   }
 
-  private Runnable restorePage(View root) {
-    LinearLayout saved = page;
-    Runnable prev = back;
-    return () -> {
-      page = saved;
-      show(root, prev);
-    };
+  private void navigate(int tab) {
+    if (tab == 0) { home(); return; }
+    loadPlan();
+    if (tab == 1) today(this::home);
+    else if (tab == 2) shoppingPage();
+    else startCooking(choices());
   }
 
-  private void pickedMenu(View origin, Map<String, String[]> all, Map<String, Recipe> recipes) {
-    if (picked.isEmpty()) { say("请先勾选今天要做的菜"); return; }
-    Runnable prev = restorePage(origin);
-    screen(prev);
-    bar("今日已选菜谱", prev);
-    Runnable restore = restorePage((View) page.getParent());
+  private void planDay() {
+    navigate(1);
+  }
+
+  private void emptyDay() {
+    gap(page, 30);
+    page.addView(drawing(1, GREEN), -1, dp(64));
+    TextView tip = label(page, "今天还没选菜", 19, INK);
+    tip.setGravity(Gravity.CENTER);
+    gap(page, 18);
+    action(page, "去选菜", true, this::home);
+  }
+
+  private void today(Runnable prev) {
+    LinearLayout head = kitchen(1, "今日菜单", prev);
+    if (picked.isEmpty()) { emptyDay(); return; }
+    action(head, "清空", false, () -> new AlertDialog.Builder(this)
+        .setTitle("清空今天的选择？").setMessage("将移除今日菜单里的全部菜品，菜谱会保留。")
+        .setNegativeButton("取消", null).setPositiveButton("清空", (dialog, which) -> {
+          picked.clear();
+          savePlan();
+          today(prev);
+        }).show());
+    Map<String, String[]> all = choices();
+    Map<String, Recipe> recipes = recipesById();
+    label(page, "已选 " + picked.size() + " 道", 15, MUTED);
+    gap(page, 10);
     for (String key : picked) {
       String[] item = all.get(key);
       if (item == null) continue;
       Recipe r = recipes.get(item[2]);
-      TextView row = action(page, item[0] + "   ›", false, () -> {
-        if (item.length > 3)
-          detail(r, item[3], item[1], Collections.emptyList(), Integer.parseInt(item[4]), restore, true);
-        else
-          detail(r, r.name(), r.text, Import.dishes(r.title, r.text), 0, restore, true);
+      boolean child = item.length > 3;
+      String title = child ? item[3] : item[0];
+      int image = child ? Integer.parseInt(item[4]) : 0;
+      LinearLayout row = box(page, true);
+      bg(row, WHITE, 18);
+      pad(row, 10, 10);
+      cover(row, r, image, false);
+      LinearLayout info = box(row, false);
+      grow(info);
+      pad(info, 10, 0);
+      label(info, title, 17, INK).setTypeface(Typeface.DEFAULT_BOLD);
+      gap(info, 4);
+      label(info, child ? Import.type(title, item[1]) : key.endsWith("#all") ? "合集" : r.type(title), 13, MUTED);
+      TextView remove = label(row, "移除", 14, MUTED);
+      pad(remove, 8, 12);
+      remove.setOnClickListener(v -> {
+        picked.remove(key);
+        savePlan();
+        today(prev);
       });
-      row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-      gap(page, 8);
+      label(row, "›", 23, GREEN);
+      row.setOnClickListener(v -> detail(r, title, item[1], child ? Collections.emptyList()
+          : Import.dishes(r.title, r.text), image, () -> today(prev), true));
+      gap(page, 10);
     }
-  }
-
-  void planDay() {
-    loadPlan();
-    final java.util.LinkedHashMap<String, String[]> all = choices();
-    Map<String, Recipe> recipes = recipesById();
-    LinearLayout rootView = box(null, false);
-    page = box(rootView, false);
-    page.setLayoutParams(new LinearLayout.LayoutParams(-1, -1));
-    pad(page, 17, 8);
-    bar("今天吃什么", this::home);
-    LinearLayout bodyBox = box(page, false);
-    bodyBox.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
-    LinearLayout tools = box(bodyBox, false);
-    gap(bodyBox, 8);
-    TextView count = action(bodyBox, "", true, () -> pickedMenu(rootView, all, recipes));
-    gap(bodyBox, 8);
-    EditText filter = input(bodyBox, "搜索菜名（搜索不影响已勾选）", "", false);
-    LinearLayout typeRow = box(bodyBox, false);
-    final String[] selectedType = {"全部"};
-    ScrollView listScroll = new ScrollView(this);
-    bodyBox.addView(listScroll, -1, 0);
-    ((LinearLayout.LayoutParams) listScroll.getLayoutParams()).weight = 1;
-    LinearLayout pickArea = box(null, false);
-    listScroll.addView(pickArea);
-    LinearLayout footer = box(page, false);
-    pad(footer, 0, 8);
-    pair(footer, "生成买菜清单", () -> {
-      if (picked.isEmpty()) { say("请先勾选今天要做的菜"); return; }
-      shoppingPage();
-    }, "做菜顺序", () -> startCooking(all));
-    show(rootView, this::home);
-    rootView.setFocusableInTouchMode(true);
-    rootView.requestFocus();
-    Runnable refreshCount = () -> count.setText("今日已选菜谱 · " + picked.size() + " 道菜   ›");
-    final String[] q = {""};
-    Runnable render = () -> {
-      pickArea.removeAllViews();
-      String needle = q[0].trim().toLowerCase(Locale.ROOT);
-      String lastGroup = null;
-      for (Map.Entry<String, String[]> e : all.entrySet()) {
-        String[] item = e.getValue();
-        Recipe recipe = recipes.get(item[2]);
-        String title = item[0], original = recipe.searchableTitle();
-        if (!(title + " " + original).toLowerCase(Locale.ROOT).contains(needle)) continue;
-        boolean child = item.length > 3;
-        if (!selectedType[0].equals("全部")) {
-          if (e.getKey().endsWith("#all")) continue;
-          String type = child ? Import.type(item[3], item[1]) : recipe.type(title);
-          if (!selectedType[0].equals(type)) continue;
-        }
-        String group = child ? title.substring(0, title.length() - item[3].length() - 3) : "";
-        if (child && !needle.isEmpty()) {
-          // 搜索时直接平铺子菜，不重复显示分节标题。
-        } else if (child && !group.equals(lastGroup)) {
-          lastGroup = group;
-          gap(pickArea, 6);
-          TextView head = label(pickArea, group, 15, MUTED);
-          head.setTypeface(Typeface.DEFAULT_BOLD);
-          gap(pickArea, 4);
-        }
-        final String key = e.getKey();
-        LinearLayout row = box(pickArea, true);
-        pad(row, 12, 6);
-        bg(row, WHITE, 12);
-        CheckBox cb = new CheckBox(this);
-        cb.setText(child ? item[3] : title);
-        if (title.startsWith("待补菜名 · ") && !original.isEmpty())
-          cb.append("\n" + original.substring(0, Math.min(18, original.length())));
-        cb.setTextColor(INK);
-        cb.setTextSize(16);
-        cb.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));
-        cb.setChecked(picked.contains(key));
-        row.addView(cb);
-        grow(cb);
-        cb.setOnCheckedChangeListener((button, checked) -> {
-          if (checked) picked.add(key); else picked.remove(key);
-          savePlan();
-          refreshCount.run();
-        });
-        row.setOnClickListener(v -> cb.toggle());
-        gap(pickArea, 8);
-      }
-      if (pickArea.getChildCount() == 0) {
-        label(pickArea, book.isEmpty() ? "还没有菜谱，先导入几道吧" : "没有匹配的菜", 16, MUTED);
-        if (!book.isEmpty()) action(pickArea, "清除筛选", false, this::planDay);
-      }
-    };
-    typeBar(typeRow, "全部", selectedType[0], type -> {
-      selectedType[0] = type;
-      listScroll.scrollTo(0, 0);
-      render.run();
-    });
-    filter.addTextChangedListener(new TextWatcher() {
-      public void beforeTextChanged(CharSequence s, int i, int j, int k) {}
-      public void onTextChanged(CharSequence s, int i, int j, int k) { q[0] = s.toString(); render.run(); }
-      public void afterTextChanged(Editable s) {}
-    });
-    pair(tools, "清空已选", () -> {
-      if (picked.isEmpty()) { say("还没有选菜"); return; }
-      new AlertDialog.Builder(this).setTitle("清空今天的选择？")
-          .setMessage("将取消全部 " + picked.size() + " 道菜的勾选，包括搜索隐藏的菜。菜谱会保留。")
-          .setNegativeButton("取消", null)
-          .setPositiveButton("清空已选", (dialog, which) -> {
-            picked.clear();
-            savePlan();
-            render.run();
-            refreshCount.run();
-          }).show();
-    }, "新增菜谱", this::addPage);
-    picked.retainAll(all.keySet());
-    savePlan();
-    render.run();
-    refreshCount.run();
+    action(page, "＋  继续选菜", false, this::home);
+    gap(page, 18);
+    pair(page, "买菜清单", () -> navigate(2), "做菜顺序", () -> navigate(3));
   }
 
   private void startCooking(Map<String, String[]> all) {
-    if (picked.isEmpty()) { say("请先勾选今天要做的菜"); return; }
+    if (picked.isEmpty()) {
+      kitchen(3, "做菜顺序", this::planDay);
+      emptyDay();
+      return;
+    }
     List<List<Step>> dishes = new ArrayList<>();
     List<String> names = new ArrayList<>();
     // 按菜谱顺序只走一次子菜，整篇与单选命中同一行时只排一次。
@@ -1497,13 +1613,15 @@ public class Main extends Activity {
       total = Math.max(total, step.start + step.minutes);
       serial += step.minutes;
     }
-    screen(this::planDay);
-    bar("做菜顺序", this::planDay);
-    label(page, "一人双锅（汤锅＋炒锅） · 预计 " + total + " 分钟", 21, GREEN);
-    label(page, "逐道做需 " + serial + " 分钟，穿插安排节约 " + (serial - total) + " 分钟", 15, INK);
+    kitchen(3, "做菜顺序", this::planDay);
+    LinearLayout overview = card(page);
+    bg(overview, PALE, 20);
+    label(overview, "预计 " + total + " 分钟", 23, INK);
+    label(overview, "一人双锅（汤锅＋炒锅） · 比逐道做节约 " + (serial - total) + " 分钟", 15, GREEN);
+
     gap(page, 10);
     label(page, "从 0 分钟算起。动手步骤一次做一项。离锅等待不占锅；汤锅慢炖时可穿插炒菜，需留意火候和水量。", 14, MUTED);
-    label(page, "时间仅供参考，请核对步骤、火候和熟度。调整仅本次有效，返回选菜后不保留，不改原谱。", 14, ORANGE);
+    label(page, "时间仅供参考，请核对步骤、火候和熟度。调整仅本次有效，离开此页后不保留，不改原谱。", 14, ORANGE);
     Runnable redraw = () -> cookingPage(dishes, names);
     for (int i = 0; i < dishes.size(); i++) {
       List<Step> dish = dishes.get(i);
@@ -1515,8 +1633,21 @@ public class Main extends Activity {
     for (Step step : timeline) {
       List<Step> dish = owners.get(step);
       int index = dish.indexOf(step);
-      gap(page, 12);
-      LinearLayout card = box(page, false);
+      LinearLayout line = box(page, true);
+      line.setGravity(Gravity.TOP);
+      View rail = new View(this) {
+        protected void onDraw(Canvas c) {
+          Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+          paint.setColor(0xffccdbcc);
+          c.drawRect(dp(6), 0, dp(8), getHeight(), paint);
+          paint.setColor(step.waitOnly ? MUTED : GREEN);
+          c.drawCircle(dp(7), dp(34), dp(5), paint);
+        }
+      };
+      line.addView(rail, dp(22), -1);
+      LinearLayout card = box(line, false);
+      ((LinearLayout.LayoutParams) card.getLayoutParams()).topMargin = dp(10);
+
       bg(card, WHITE, 16);
       pad(card, 14, 12);
       LinearLayout head = box(card, true);
@@ -1590,7 +1721,47 @@ public class Main extends Activity {
     return texts;
   }
 
+  private static final String[] GROUPS = {"肉蛋", "蔬菜", "水产", "调味", "其他"};
+
+  private int group(String food) {
+    if (food.matches(".*(酱|醋|油$|盐|糖|味精|鸡精|料酒|生抽|老抽|胡椒|花椒|八角|桂皮|香叶|淀粉|辣椒粉|孜然|调料).*")) return 3;
+    if (food.matches(".*(鱼|虾|蟹|贝|蛤|蚝|鲍|海参|海带|紫菜|鱿|章鱼|海蜇|海鲜).*")) return 2;
+    if (food.matches(".*(菜|瓜|茄|椒|萝卜|土豆|番薯|红薯|豆角|豌豆|毛豆|芹|笋|菇|菌|木耳|葱|姜|蒜|藕|山药|玉米|西红柿|芋|豆芽|西兰花|香椿|秋葵|茭白).*")) return 1;
+    if (food.matches(".*(肉|鸡|鸭|鹅|牛(?!奶)|羊|猪|蛋(?!白粉)|排骨|里脊|五花|腊肠|火腿|培根|香肠|肥肠|大骨).*")) return 0;
+    return 4;
+  }
+
+  private String itemKey(String[] item) {
+    return "i:" + item[0] + "=" + item[1];
+  }
+
+  private void grocery(LinearLayout list, String[] item, boolean done, Runnable redraw) {
+    LinearLayout row = box(list, true);
+    row.setMinimumHeight(dp(46));
+    TextView mark = label(row, done ? "✓" : "", 14, WHITE);
+    mark.setGravity(Gravity.CENTER);
+    GradientDrawable circle = new GradientDrawable();
+    circle.setShape(GradientDrawable.OVAL);
+    circle.setColor(done ? GREEN : WHITE);
+    circle.setStroke(dp(1), done ? GREEN : 0xff95ac97);
+    mark.setBackground(circle);
+    mark.setLayoutParams(new LinearLayout.LayoutParams(dp(21), dp(21)));
+    TextView name = label(row, item[0], 16, done ? MUTED : INK);
+    grow(name);
+    pad(name, 10, 6);
+    if (done) name.setPaintFlags(name.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+    TextView amount = label(row, item[1], 15, MUTED);
+    amount.setMaxWidth(dp(110));
+    row.setOnClickListener(v -> {
+      if (done) checkedItems.remove(itemKey(item)); else checkedItems.add(itemKey(item));
+      savePlan();
+      redraw.run();
+    });
+  }
+
   void shoppingPage() {
+    LinearLayout head = kitchen(2, "买菜清单", this::planDay);
+    if (picked.isEmpty()) { emptyDay(); return; }
     final java.util.LinkedHashMap<String, String[]> all = choices();
     final List<String[]> items = new ArrayList<>(Shopping.build(planTexts(all)));
     List<String> unknown = new ArrayList<>();
@@ -1599,58 +1770,66 @@ public class Main extends Activity {
       List<String[]> single = Shopping.build(Collections.singletonList(all.get(k)[1]));
       if (single.isEmpty()) unknown.add(all.get(k)[0]);
     }
-    LinearLayout outer = box(null, false);
-    pad(outer, 17, 22);
-    page = outer;
-    bar("今日买菜清单", this::planDay);
-    action(outer, "今日已选菜谱   ›", true, () -> pickedMenu(outer, all, recipesById()));
-    gap(outer, 8);
-    ScrollView sc = new ScrollView(this);
-    outer.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
-    LinearLayout foot = box(outer, false);
-    pad(foot, 0, 8);
-    page = box(null, false);
-    sc.addView(page);
-    show(outer, this::planDay);
-    label(page, "已选 " + picked.size() + " 道菜  ·  " + items.size() + " 项食材", 15, GREEN);
-    label(page, "买齐一项点一下，下面只保留还没买的。", 13, MUTED);
-    gap(page, 12);
+    LinearLayout summary = card(page);
+    bg(summary, PALE, 20);
+    LinearLayout status = box(summary, true);
+    TextView count = label(status, "", 19, INK);
+    grow(count);
+    TextView menu = label(status, "查看今日菜单  ›", 14, GREEN);
+    pad(menu, 2, 10);
+    menu.setOnClickListener(v -> today(this::shoppingPage));
+    gap(summary, 6);
+    FrameLayout track = new FrameLayout(this);
+    bg(track, WHITE, 6);
+    summary.addView(track, -1, dp(8));
+    View fill = new View(this);
+    bg(fill, GREEN, 6);
+    track.addView(fill, -1, -1);
     LinearLayout listBox = box(page, false);
+    boolean[] expanded = {false};
     final Runnable[] redraw = new Runnable[1];
     redraw[0] = () -> {
       listBox.removeAllViews();
+      List<String[]> bought = new ArrayList<>();
+      List<List<String[]>> groups = new ArrayList<>();
+      for (String title : GROUPS) groups.add(new ArrayList<>());
       for (String[] item : items) {
-        final String key = "i:" + item[0] + "=" + item[1];
-        boolean done = checkedItems.contains(key);
-        LinearLayout row = box(listBox, true);
-        bg(row, done ? 0xffedf1ed : WHITE, 12);
-        pad(row, 12, 6);
-        TextView t = label(row, (done ? "✓  " : "○  ") + item[0], 17, done ? MUTED : INK);
-        grow(t);
-        if (done) t.setPaintFlags(t.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-        label(row, item[1], 16, done ? MUTED : ORANGE);
-        row.setOnClickListener(v -> {
-          if (checkedItems.contains(key)) checkedItems.remove(key); else checkedItems.add(key);
-          savePlan();
-          redraw[0].run();
-        });
-        gap(listBox, 8);
+        if (checkedItems.contains(itemKey(item))) bought.add(item);
+        else groups.get(group(item[0])).add(item);
+      }
+      count.setText("已买 " + bought.size() + "/" + items.size());
+      fill.setPivotX(0);
+      fill.setScaleX(items.isEmpty() ? 0 : (float) bought.size() / items.size());
+      for (int i = 0; i < GROUPS.length; i++) {
+        if (groups.get(i).isEmpty()) continue;
+        LinearLayout block = card(listBox);
+        pad(block, 14, 7);
+        TextView title = label(block, GROUPS[i] + "  ·  " + groups.get(i).size(), 15, GREEN);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        pad(title, 0, 6);
+        for (String[] item : groups.get(i)) grocery(block, item, false, redraw[0]);
+      }
+      if (!bought.isEmpty()) {
+        LinearLayout block = card(listBox);
+        TextView toggle = label(block, "已买  ·  " + bought.size() + (expanded[0] ? "     收起  ∧" : "     展开  ﹀"), 16, GREEN);
+        pad(toggle, 0, 8);
+        toggle.setOnClickListener(v -> { expanded[0] = !expanded[0]; redraw[0].run(); });
+        if (expanded[0]) for (String[] item : bought) grocery(block, item, true, redraw[0]);
       }
       if (items.isEmpty()) label(listBox, "暂未从文字中识别出食材，可在下方手动添加。", 15, MUTED);
     };
-    redraw[0].run();
+
     gap(page, 10);
     LinearLayout manualRow = box(page, true);
     EditText addIn = new EditText(this);
-    addIn.setHint("手动补充食材，如 葱花1把");
+    addIn.setSingleLine();
+    addIn.setHint("补充食材，如 葱花1把");
     addIn.setTextSize(15);
     bg(addIn, WHITE, 12);
     pad(addIn, 12, 10);
     manualRow.addView(addIn, new LinearLayout.LayoutParams(0, -2, 1));
-    action(manualRow, " 添加", true, () -> {});
-    // 手动补充用独立存储键，保存后立即刷新。
-    final android.widget.TextView addBtn = (android.widget.TextView) manualRow.getChildAt(1);
-    addBtn.setOnClickListener(v -> {
+    manualRow.addView(new Space(this), dp(8), 1);
+    action(manualRow, "添加", true, () -> {
       String value = addIn.getText().toString().trim();
       if (value.isEmpty()) { say("请输入要买的食材"); return; }
       String name = value, amount = "";
@@ -1670,23 +1849,24 @@ public class Main extends Activity {
         String[] parts = mLine.split("=", 2);
         if (parts.length == 2) items.add(new String[] {parts[0], parts[1]});
       }
-      redraw[0].run();
     }
+    redraw[0].run();
     gap(page, 16);
+
     if (!unknown.isEmpty()) {
-      LinearLayout warn = card(foot);
+      LinearLayout warn = card(page);
       label(warn, "以下菜谱未识别出食材，请核对图片或手动补充：", 14, ORANGE);
       for (String name : unknown) label(warn, "· " + name, 14, MUTED);
     }
-    pair(foot, "复制未买清单", () -> {
-      StringBuilder sb = new StringBuilder("🛒 今日买菜清单\n");
+    action(head, "复制未买", false, () -> {
+      StringBuilder sb = new StringBuilder("今日买菜清单\n");
       int n = 0;
       for (String[] it : items) {
-        if (checkedItems.contains("i:" + it[0] + "=" + it[1])) continue;
+        if (checkedItems.contains(itemKey(it))) continue;
         sb.append("□ ").append(it[0]).append(it[1].isEmpty() ? "" : "  ").append(it[1]).append('\n');
         n++;
       }
-      if (n == 0) { say("食材都已买齐啦"); return; }
+      if (n == 0) { say(items.isEmpty() ? "暂无食材可复制" : "没有未买的清单项"); return; }
       if (!unknown.isEmpty()) {
         sb.append("\n注：以下菜谱需另核对图片食材：");
         for (String name : unknown) sb.append("\n- ").append(name);
@@ -1694,6 +1874,6 @@ public class Main extends Activity {
       android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
       cm.setPrimaryClip(android.content.ClipData.newPlainText("买菜清单", sb.toString()));
       say("已复制 " + n + " 项未买食材，可直接发到微信");
-    }, "重新选菜", this::planDay);
+    });
   }
 }
