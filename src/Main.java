@@ -827,8 +827,12 @@ public class Main extends Activity {
       say("无法读取这张图片");
       return;
     }
-    page.addView(new ZoomImage(b), new LinearLayout.LayoutParams(-1, 0, 1));
-    TextView hint = label(page, "双指缩放或移动，放大后可单指拖动，双击放大或还原", 13, MUTED);
+    ZoomImage image = new ZoomImage(b,
+        i > 0 ? () -> view(r, i - 1, exit) : null,
+        i + 1 < r.images.size() ? () -> view(r, i + 1, exit) : null);
+    page.addView(image, new LinearLayout.LayoutParams(-1, 0, 1));
+    String swipeHint = r.images.size() > 1 ? "原图左右滑动切换，" : "";
+    TextView hint = label(page, swipeHint + "双指缩放或移动，放大后可单指拖动，双击放大或还原", 13, MUTED);
     hint.setGravity(Gravity.CENTER);
     pad(hint, 4, 6);
   }
@@ -839,14 +843,21 @@ public class Main extends Activity {
     float fit, zoom = 1, offsetX, offsetY;
     float lastX, lastY, lastSpan;
 
-    ZoomImage(Bitmap bitmap) {
+    final Runnable previous, next;
+    float downX, downY;
+    boolean canSwipe;
+
+    ZoomImage(Bitmap bitmap, Runnable previous, Runnable next) {
       super(Main.this);
+      this.previous = previous;
+      this.next = next;
       setScaleType(ScaleType.MATRIX);
       setImageBitmap(bitmap);
       taps = new GestureDetector(Main.this, new GestureDetector.SimpleOnGestureListener() {
         @Override public boolean onDown(MotionEvent e) { return true; }
 
         @Override public boolean onDoubleTap(MotionEvent e) {
+          canSwipe = false;
           transform(zoom > 1 ? 1 : 2, e.getX(), e.getY(), e.getX(), e.getY());
           return true;
         }
@@ -881,10 +892,24 @@ public class Main extends Activity {
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
-      taps.onTouchEvent(e);
       int action = e.getActionMasked();
+      if (action == MotionEvent.ACTION_DOWN) {
+        canSwipe = zoom == 1;
+        downX = e.getX();
+        downY = e.getY();
+      } else if (e.getPointerCount() > 1) {
+        canSwipe = false;
+      }
+      taps.onTouchEvent(e);
       if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
         lastSpan = 0;
+        if (action == MotionEvent.ACTION_UP && canSwipe && zoom == 1) {
+          float dx = e.getX() - downX, dy = e.getY() - downY;
+          Runnable turn = dx < 0 ? next : previous;
+          if (turn != null && Math.abs(dx) >= dp(48) && Math.abs(dx) > 1.5f * Math.abs(dy))
+            turn.run();
+        }
+        canSwipe = false;
         return true;
       }
       // 增减触点只更新基准，抬起的手指仍在事件中，需要跳过。
