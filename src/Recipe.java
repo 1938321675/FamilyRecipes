@@ -1,0 +1,118 @@
+package cn.family.cookbook;
+
+import android.graphics.*;
+import android.util.AtomicFile;
+import java.io.*;
+import java.util.*;
+import org.json.*;
+
+final class Recipe {
+  final File dir;
+  String title = "", text = "", url = "", id = "", tag = "";
+  boolean star;
+  ArrayList<String> images = new ArrayList<>();
+
+  Recipe(File f) {
+    dir = f;
+  }
+
+  AtomicFile data() {
+    return new AtomicFile(new File(dir, "recipe.json"));
+  }
+
+  void load() throws Exception {
+    JSONObject o = new JSONObject(new String(data().readFully(), "UTF-8"));
+    title = o.getString("title");
+    text = o.getString("text");
+    url = o.getString("url");
+    id = o.getString("id");
+    tag = o.optString("tag");
+    star = o.optBoolean("star");
+    images.clear();
+    JSONArray a = o.getJSONArray("images");
+    for (int i = 0; i < a.length(); i++) images.add(a.getString(i));
+  }
+
+  void save() throws Exception {
+    dir.mkdirs();
+    JSONObject o =
+        new JSONObject()
+            .put("title", title)
+            .put("text", text)
+            .put("tag", tag)
+            .put("star", star)
+            .put("url", url)
+            .put("id", id)
+            .put("images", new JSONArray(images));
+    AtomicFile file = data();
+    FileOutputStream out = file.startWrite();
+    try {
+      out.write(o.toString().getBytes("UTF-8"));
+      file.finishWrite(out);
+    } catch (Exception e) {
+      file.failWrite(out);
+      throw e;
+    }
+    clean(false);
+  }
+
+  void clean(boolean all) {
+    File[] files = dir.listFiles();
+    if (files != null)
+      for (File f : files)
+        if (all || (f.getName().endsWith(".pic") && !images.contains(f.getName()))) f.delete();
+    if (all) dir.delete();
+  }
+
+  File fresh() {
+    dir.mkdirs();
+    return new File(dir, UUID.randomUUID() + ".pic");
+  }
+
+  void add(byte[] bytes) throws IOException {
+    BitmapFactory.Options opts = new BitmapFactory.Options();
+    opts.inJustDecodeBounds = true;
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+    if (opts.outWidth < 1 || opts.outHeight < 1) throw new IOException();
+    File f = fresh();
+    try (FileOutputStream out = new FileOutputStream(f)) {
+      out.write(bytes);
+    }
+    images.add(f.getName());
+  }
+
+  Bitmap bitmap(int index, int max) {
+    String path = new File(dir, images.get(index)).getPath();
+    BitmapFactory.Options opts = new BitmapFactory.Options();
+    opts.inJustDecodeBounds = true;
+    BitmapFactory.decodeFile(path, opts);
+    opts.inSampleSize = 1;
+    while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > max)
+      opts.inSampleSize *= 2;
+    opts.inJustDecodeBounds = false;
+    return BitmapFactory.decodeFile(path, opts);
+  }
+
+  void crop(int pos, Bitmap src, int top, int cols, int rows) throws Exception {
+    ArrayList<String> names = new ArrayList<>();
+    int w = src.getWidth(), h = src.getHeight() - top;
+    for (int y = 0; y < rows; y++)
+      for (int x = 0; x < cols; x++) {
+        Bitmap part =
+            Bitmap.createBitmap(
+                src,
+                x * w / cols,
+                top + y * h / rows,
+                (x + 1) * w / cols - x * w / cols,
+                (y + 1) * h / rows - y * h / rows);
+        File file = fresh();
+        try (FileOutputStream out = new FileOutputStream(file)) {
+          if (!part.compress(Bitmap.CompressFormat.JPEG, 94, out)) throw new IOException();
+        }
+        if (part != src) part.recycle();
+        names.add(file.getName());
+      }
+    images.remove(pos);
+    images.addAll(pos, names);
+  }
+}
