@@ -10,11 +10,11 @@ final class Shopping {
   private static final String NUM = "(?:[0-9]+(?:\\.[0-9]+)?|大半|半|两|[一二三四五六七八九十]+)";
   private static final Pattern QTY = Pattern.compile(
       "(" + NUM + "(?:\\s*[-~～至—]\\s*" + NUM + ")?)\\s*(" + UNIT + ")"
-          + "|(适量|少许|少量|若干)", Pattern.CASE_INSENSITIVE);
+          + "|(适量|少许|少量|若干|一点点)", Pattern.CASE_INSENSITIVE);
   private static final Pattern LEAD = Pattern.compile(
-      "^(?:加入|放进|放入|倒入|淋入|淋|撒入|撒|调入|调|下入|下|加|倒|放|取|用|备|再|把|将|后|和|与|及|大约|约|剩下|剩余|剁碎|切碎|洗净|沥干|去皮|去虾线|的)+");
+      "^(?:加入|放进|放入|倒入|淋入|淋|撒入|撒|调入|调|下入|下|加|倒|放|取|用|备|再|把|将|后|和|与|及|大约|约|剩下|剩余|剁碎|切碎|洗净|沥干|去皮|去虾线|准备好的|准备的|要么|的)+");
   private static final Pattern ACTION = Pattern.compile(
-      "卷进|裹上?|撕条|爆香|煎|一起炒|翻炒|炒|煸|焯水|泡软|泡(?=\\s*\\d)|洗净|切[片丝块丁条段]|过筛|腌制?|炸香|收汁|拌匀|泼油|加入?|放入?|倒入|倒回|打散|煮|炖|焖");
+      "卷进|裹上?|撕条|爆香|煎|一起炒|翻炒|炒|煸|焯水|泡软|泡(?=\\s*\\d)|洗净|切[片丝块丁条段]|过筛|腌制?|炸香|收汁|拌匀|抓匀|泼油|加入?|放入?|倒入|倒回|打散|煮|炖|焖");
   private static final Pattern SEASONING = Pattern.compile("蒜末|葱花|姜末|葱|姜|蒜|辣酱|生抽|老抽|蚝油|盐|糖|鸡精|味精|淀粉");
   private static final Pattern NON = Pattern.compile(
       "^(?:水|开水|清水|温水|食用油|油|热油|热锅|锅中|锅里|锅内|一起|最后|然后|再|汁|料汁|调味汁)?$"
@@ -77,6 +77,9 @@ final class Shopping {
   private static void record(Map<String, List<String>> items, String raw, String amount) {
     String name = cleanName(raw);
     if (name.isEmpty()) return;
+    // 蒜水有明确用量时保留原名，避免把液体用量算成蒜的用量。
+    if (name.matches("鲜?蒜片") || (name.equals("蒜水") && amount == null)) name = "蒜";
+    if (name.matches("洋葱碎|红椒碎|排骨里")) name = name.substring(0, name.length() - 1);
     // 只有整段都是已知调料时才拆分，不把一个总量分摊给多种调料。
     Matcher seasoning = SEASONING.matcher(name);
     if (seasoning.replaceAll("").isEmpty() && !seasoning.matches()) {
@@ -121,6 +124,8 @@ final class Shopping {
         .replaceAll(NUM + "\\s*个\\s*小时", "");
     for (String sentence : line.split("[，,。；;：:！!？?]+")) {
       if (sentence.matches(".*(?:喝|吃|点赞|收藏|关注|推荐|#).*")) continue;
+      // 在按“和”拆分前，先把口语中的选料提示归为已有的加料动作。
+      sentence = sentence.replaceFirst("^\\s*(?:要么(?:[跟和]我一样)?|[跟和]我一样)用", "加入");
       boolean list = inFood || bullet || sentence.matches(".*[+＋、和与].*");
       for (String piece : sentence.split("[+＋、和与]+")) {
         Matcher action = ACTION.matcher(piece);

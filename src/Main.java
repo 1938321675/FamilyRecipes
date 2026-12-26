@@ -454,20 +454,10 @@ public class Main extends Activity {
   }
 
   void detail(Recipe r) {
-    detail(r, r.name(), r.text, Import.dishes(r.title, r.text), 0, this::home);
+    detail(r, r.name(), r.text, Import.dishes(r.title, r.text), 0, this::home, false);
   }
 
-  void detail(Recipe r, String title, String text, List<String[]> dishes, int firstImage, Runnable prev) {
-    LinearLayout layout = box(null, false);
-    LinearLayout head = box(layout, true);
-    pad(head, 6, 2);
-    TextView arrow = icon(head, "‹", "返回");
-    arrow.setOnClickListener(v -> prev.run());
-    TextView name = label(head, title, 19, INK);
-    grow(name);
-    name.setMaxLines(2);
-    name.setEllipsize(TextUtils.TruncateAt.END);
-    boolean whole = text.equals(r.text);
+  private Runnable detailActions(LinearLayout head, Recipe r, boolean whole) {
     action(head, whole ? "编辑" : "编辑整篇", true, () -> editor(r));
     TextView heart = icon(head, "", "");
     TextView more = icon(head, "⋯", "更多");
@@ -487,6 +477,25 @@ public class Main extends Activity {
         say("保存失败");
       }
     });
+    return star;
+  }
+
+  private int dishImage(Recipe r, int count, int number) {
+    return r.images.size() == count + 1 ? number : 0;
+  }
+
+  void detail(Recipe r, String title, String text, List<String[]> dishes, int firstImage, Runnable prev, boolean readOnly) {
+    LinearLayout layout = box(null, false);
+    LinearLayout head = box(layout, true);
+    pad(head, 6, 2);
+    TextView arrow = icon(head, "‹", "返回");
+    arrow.setOnClickListener(v -> prev.run());
+    TextView name = label(head, title, 19, INK);
+    grow(name);
+    name.setMaxLines(2);
+    name.setEllipsize(TextUtils.TruncateAt.END);
+    boolean whole = text.equals(r.text);
+    Runnable star = readOnly ? () -> {} : detailActions(head, r, whole);
     // 返回时复用原视图，保留勾选、页签及各自滚动位置。
     Runnable restore = () -> {
       star.run();
@@ -518,9 +527,9 @@ public class Main extends Activity {
         int n = 1;
         for (String[] dish : dishes) {
           boolean hit = !query.trim().isEmpty() && dish[0].contains(query.trim());
-          int image = r.images.size() == dishes.size() + 1 ? n : 0;
+          int image = dishImage(r, dishes.size(), n);
           TextView item = action(list, n++ + "    " + dish[0] + "   ›", hit,
-              () -> detail(r, dish[0], dish[1], Collections.emptyList(), image, restore));
+              () -> detail(r, dish[0], dish[1], Collections.emptyList(), image, restore, readOnly));
           if (!hit) bg(item, WHITE, 14);
           item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
           gap(list, 8);
@@ -536,7 +545,7 @@ public class Main extends Activity {
       pages.swipe = delta -> select(tabs, pages, pages.getDisplayedChild() + delta);
       select(tabs, pages, 0);
     } else if (!photos) {
-      label(card(content), "暂无做法，点上方「编辑」补充正文或图片。", 16, MUTED);
+      label(card(content), readOnly ? "暂无做法或图片。" : "暂无做法，点上方「编辑」补充正文或图片。", 16, MUTED);
       return;
     }
     LinearLayout footer = box(layout, false);
@@ -1294,7 +1303,8 @@ public class Main extends Activity {
         for (int i = 0; i < ds.size(); i++) {
           String[] d = ds.get(i);
           int key = i == ds.size() - 1 ? 1 : i + 2;
-          map.put(r.dir.getName() + "#" + key, new String[] {display + " · " + d[0], d[1], r.dir.getName(), d[0]});
+          map.put(r.dir.getName() + "#" + key, new String[] {display + " · " + d[0], d[1], r.dir.getName(),
+              d[0], String.valueOf(dishImage(r, ds.size(), i + 1))});
         }
         // 合集整体也提供快捷选择，方便整篇都要买时勾选。
         map.put(r.dir.getName() + "#all", new String[] {display + "（整篇合集）", r.text, r.dir.getName()});
@@ -1305,11 +1315,46 @@ public class Main extends Activity {
     return map;
   }
 
+  private Map<String, Recipe> recipesById() {
+    Map<String, Recipe> recipes = new HashMap<>();
+    for (Recipe r : book) recipes.put(r.dir.getName(), r);
+    return recipes;
+  }
+
+  private Runnable restorePage(View root) {
+    LinearLayout saved = page;
+    Runnable prev = back;
+    return () -> {
+      page = saved;
+      show(root, prev);
+    };
+  }
+
+  private void pickedMenu(View origin, Map<String, String[]> all, Map<String, Recipe> recipes) {
+    if (picked.isEmpty()) { say("请先勾选今天要做的菜"); return; }
+    Runnable prev = restorePage(origin);
+    screen(prev);
+    bar("今日已选菜谱", prev);
+    Runnable restore = restorePage((View) page.getParent());
+    for (String key : picked) {
+      String[] item = all.get(key);
+      if (item == null) continue;
+      Recipe r = recipes.get(item[2]);
+      TextView row = action(page, item[0] + "   ›", false, () -> {
+        if (item.length > 3)
+          detail(r, item[3], item[1], Collections.emptyList(), Integer.parseInt(item[4]), restore, true);
+        else
+          detail(r, r.name(), r.text, Import.dishes(r.title, r.text), 0, restore, true);
+      });
+      row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+      gap(page, 8);
+    }
+  }
+
   void planDay() {
     loadPlan();
     final java.util.LinkedHashMap<String, String[]> all = choices();
-    Map<String, Recipe> recipes = new HashMap<>();
-    for (Recipe r : book) recipes.put(r.dir.getName(), r);
+    Map<String, Recipe> recipes = recipesById();
     LinearLayout rootView = box(null, false);
     page = box(rootView, false);
     page.setLayoutParams(new LinearLayout.LayoutParams(-1, -1));
@@ -1319,7 +1364,7 @@ public class Main extends Activity {
     bodyBox.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
     LinearLayout tools = box(bodyBox, false);
     gap(bodyBox, 8);
-    TextView count = label(bodyBox, "", 15, GREEN);
+    TextView count = action(bodyBox, "", true, () -> pickedMenu(rootView, all, recipes));
     gap(bodyBox, 8);
     EditText filter = input(bodyBox, "搜索菜名（搜索不影响已勾选）", "", false);
     LinearLayout typeRow = box(bodyBox, false);
@@ -1338,7 +1383,7 @@ public class Main extends Activity {
     show(rootView, this::home);
     rootView.setFocusableInTouchMode(true);
     rootView.requestFocus();
-    Runnable refreshCount = () -> count.setText("已选 " + picked.size() + " 道菜 · 点击勾选");
+    Runnable refreshCount = () -> count.setText("今日已选菜谱 · " + picked.size() + " 道菜   ›");
     final String[] q = {""};
     Runnable render = () -> {
       pickArea.removeAllViews();
@@ -1558,6 +1603,8 @@ public class Main extends Activity {
     pad(outer, 17, 22);
     page = outer;
     bar("今日买菜清单", this::planDay);
+    action(outer, "今日已选菜谱   ›", true, () -> pickedMenu(outer, all, recipesById()));
+    gap(outer, 8);
     ScrollView sc = new ScrollView(this);
     outer.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
     LinearLayout foot = box(outer, false);
