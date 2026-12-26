@@ -253,8 +253,9 @@ public class Main extends Activity {
     p.removeAllViews();
     String q = query.trim().toLowerCase(Locale.ROOT);
     for (Recipe r : book) {
+      String display = r.name();
       if (favorites && !r.star
-          || !(r.title + " " + r.text + " " + r.tag).toLowerCase(Locale.ROOT).contains(q)) continue;
+          || !(display + " " + r.searchableTitle() + " " + r.text + " " + r.tag).toLowerCase(Locale.ROOT).contains(q)) continue;
       LinearLayout row = box(p, true);
       bg(row, WHITE, 18);
       pad(row, 10, 10);
@@ -262,7 +263,7 @@ public class Main extends Activity {
       LinearLayout col = box(row, false);
       grow(col);
       pad(col, 10, 5);
-      TextView t = label(col, (r.star ? "★ " : "") + r.title, 19, INK);
+      TextView t = label(col, (r.star ? "★ " : "") + display, 19, INK);
       t.setMaxLines(2);
       t.setEllipsize(TextUtils.TruncateAt.END);
       gap(col, 5);
@@ -403,7 +404,7 @@ public class Main extends Activity {
   }
 
   void detail(Recipe r) {
-    detail(r, r.title, r.text, Import.dishes(r.title, r.text), 0, this::home);
+    detail(r, r.name(), r.text, Import.dishes(r.title, r.text), 0, this::home);
   }
 
   void detail(Recipe r, String title, String text, List<String[]> dishes, int firstImage, Runnable prev) {
@@ -416,7 +417,8 @@ public class Main extends Activity {
     grow(name);
     name.setMaxLines(2);
     name.setEllipsize(TextUtils.TruncateAt.END);
-    action(head, title.equals(r.title) ? "编辑" : "编辑整篇", true, () -> editor(r));
+    boolean whole = text.equals(r.text);
+    action(head, whole ? "编辑" : "编辑整篇", true, () -> editor(r));
     TextView heart = icon(head, "", "");
     TextView more = icon(head, "⋯", "更多");
     more.setOnClickListener(v -> menu(r, v));
@@ -473,7 +475,7 @@ public class Main extends Activity {
           item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
           gap(list, 8);
         }
-      } else if (!title.matches(".*[0-9]+\\s*[道种款].*")) {
+      } else if (!whole || Import.dishCount(r.title) < 2) {
         List<String[]> ingredients = Import.ingredients(text);
         List<String[]> steps = Import.cooking(text);
         if (!ingredients.isEmpty()) checklist(section(tabs, pages, "食材清单"), ingredients);
@@ -521,10 +523,26 @@ public class Main extends Activity {
           break;
         case 2:
           new AlertDialog.Builder(this).setTitle("原始链接").setMessage(r.url)
-              .setPositiveButton("关闭", null).show();
+              .setNeutralButton("复制链接", (d, w) -> {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("原始链接", r.url));
+                say("已复制链接");
+              })
+              .setPositiveButton("打开原文", (d, w) -> {
+                try {
+                  Uri uri = Uri.parse(r.url).normalizeScheme();
+                  if (("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
+                      && !TextUtils.isEmpty(uri.getHost())) {
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    return;
+                  }
+                } catch (RuntimeException ignored) {}
+                say("无法打开原文，可复制链接后在浏览器打开");
+              })
+              .setNegativeButton("关闭", null).show();
           break;
         case 3:
-          new AlertDialog.Builder(this).setMessage("删除整篇《" + r.title + "》及本地配图？")
+          new AlertDialog.Builder(this).setMessage("删除整篇《" + r.name() + "》及本地配图？")
               .setNegativeButton("取消", null)
               .setPositiveButton("删除", (d, w) -> {
                 r.clean(true);
@@ -880,7 +898,9 @@ public class Main extends Activity {
     show(layout, quit);
     page.requestFocus();
     label(page, "菜名", 15, GREEN);
-    name = input(page, "菜名或合集标题", r.title, false);
+    String initialName = r.name();
+    name = input(page, "菜名或合集标题", initialName, false);
+    if (!r.url.isEmpty() && !r.title.isEmpty()) label(page, "原题：" + r.title, 14, MUTED);
     label(page, "分类", 15, GREEN);
     tag = input(page, "例如：海鲜、快手菜", r.tag, false);
     label(page, "正文", 15, GREEN);
@@ -912,7 +932,8 @@ public class Main extends Activity {
         scroll.smoothScrollTo(0, 0);
         return;
       }
-      r.title = t;
+      if (r.url.isEmpty()) r.title = t;
+      else if (!t.equals(initialName)) r.alias = t;
       r.text = body.getText().toString();
       r.tag = tag.getText().toString();
       try {
@@ -1188,18 +1209,19 @@ public class Main extends Activity {
   private java.util.LinkedHashMap<String, String[]> choices() {
     java.util.LinkedHashMap<String, String[]> map = new java.util.LinkedHashMap<>();
     for (Recipe r : book) {
+      String display = r.name();
       List<String[]> ds = Import.dishes(r.title, r.text);
       if (!ds.isEmpty()) {
         // 旧版所有子菜覆盖同一个 #1，已保存的 #1 实际选的是最后一道。
         for (int i = 0; i < ds.size(); i++) {
           String[] d = ds.get(i);
           int key = i == ds.size() - 1 ? 1 : i + 2;
-          map.put(r.dir.getName() + "#" + key, new String[] {r.title + " · " + d[0], d[1], r.dir.getName(), d[0]});
+          map.put(r.dir.getName() + "#" + key, new String[] {display + " · " + d[0], d[1], r.dir.getName(), d[0]});
         }
         // 合集整体也提供快捷选择，方便整篇都要买时勾选。
-        map.put(r.dir.getName() + "#all", new String[] {r.title + "（整篇合集）", r.text, r.dir.getName()});
+        map.put(r.dir.getName() + "#all", new String[] {display + "（整篇合集）", r.text, r.dir.getName()});
       } else {
-        map.put(r.dir.getName(), new String[] {r.title, r.text, r.dir.getName()});
+        map.put(r.dir.getName(), new String[] {display, r.text, r.dir.getName()});
       }
     }
     return map;
@@ -1208,6 +1230,8 @@ public class Main extends Activity {
   void planDay() {
     loadPlan();
     final java.util.LinkedHashMap<String, String[]> all = choices();
+    Map<String, String> originals = new HashMap<>();
+    for (Recipe r : book) originals.put(r.dir.getName(), r.searchableTitle());
     LinearLayout rootView = box(null, false);
     page = box(rootView, false);
     page.setLayoutParams(new LinearLayout.LayoutParams(-1, -1));
@@ -1241,10 +1265,11 @@ public class Main extends Activity {
       String needle = q[0].trim().toLowerCase(Locale.ROOT);
       String lastGroup = null;
       for (Map.Entry<String, String[]> e : all.entrySet()) {
-        String title = e.getValue()[0];
-        if (!title.toLowerCase(Locale.ROOT).contains(needle)) continue;
-        boolean child = title.contains(" · ");
-        String group = title.split(" · ")[0].replace("（整篇合集）", "");
+        String[] item = e.getValue();
+        String title = item[0], original = originals.get(item[2]);
+        if (!(title + " " + original).toLowerCase(Locale.ROOT).contains(needle)) continue;
+        boolean child = item.length > 3;
+        String group = child ? title.substring(0, title.length() - item[3].length() - 3) : "";
         if (child && !needle.isEmpty()) {
           // 搜索时直接平铺子菜，不重复显示分节标题。
         } else if (child && !group.equals(lastGroup)) {
@@ -1259,7 +1284,9 @@ public class Main extends Activity {
         pad(row, 12, 6);
         bg(row, WHITE, 12);
         CheckBox cb = new CheckBox(this);
-        cb.setText(child ? title.substring(title.indexOf(" · ") + 3) : title);
+        cb.setText(child ? item[3] : title);
+        if (title.startsWith("待补菜名 · ") && !original.isEmpty())
+          cb.append("\n" + original.substring(0, Math.min(18, original.length())));
         cb.setTextColor(INK);
         cb.setTextSize(16);
         cb.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));
@@ -1315,6 +1342,13 @@ public class Main extends Activity {
     cookingPage(dishes, names);
   }
 
+  private static final String[] STEP_KINDS = {"动手", "汤锅动手", "汤锅慢炖", "离锅等待"};
+
+  private int stepKind(Step step) {
+    if (step.waitOnly) return step.soupPot ? 2 : 3;
+    return step.soupPot ? 1 : 0;
+  }
+
   private void cookingPage(List<List<Step>> dishes, List<String> names) {
     List<Step> timeline = CookPlan.schedule(dishes);
     int total = 0, serial = 0;
@@ -1326,10 +1360,10 @@ public class Main extends Activity {
     }
     screen(this::planDay);
     bar("做菜顺序", this::planDay);
-    label(page, "一人一锅  ·  预计 " + total + " 分钟", 21, GREEN);
+    label(page, "一人双锅（汤锅＋炒锅） · 预计 " + total + " 分钟", 21, GREEN);
     label(page, "逐道做需 " + serial + " 分钟，穿插安排节约 " + (serial - total) + " 分钟", 15, INK);
     gap(page, 10);
-    label(page, "从开做时的 0 分钟算起。离锅等待时可做别的菜；占锅或需看火都算动手。", 14, MUTED);
+    label(page, "从 0 分钟算起。动手步骤一次做一项。离锅等待不占锅；汤锅慢炖时可穿插炒菜，需留意火候和水量。", 14, MUTED);
     label(page, "时间仅供参考，请核对步骤、火候和熟度。调整仅本次有效，返回选菜后不保留，不改原谱。", 14, ORANGE);
     Runnable redraw = () -> cookingPage(dishes, names);
     for (int i = 0; i < dishes.size(); i++) {
@@ -1348,7 +1382,7 @@ public class Main extends Activity {
       pad(card, 14, 12);
       LinearLayout head = box(card, true);
       grow(label(head, step.start + "–" + (step.start + step.minutes) + " 分钟", 19, GREEN));
-      TextView kind = label(head, step.waitOnly ? "离锅等待" : "动手", 14, step.waitOnly ? GREEN : WHITE);
+      TextView kind = label(head, STEP_KINDS[stepKind(step)], 14, step.waitOnly ? GREEN : WHITE);
       bg(kind, step.waitOnly ? PALE : GREEN, 10);
       pad(kind, 10, 5);
       gap(card, 6);
@@ -1370,10 +1404,16 @@ public class Main extends Activity {
     label(form, "时长（分钟）", 15, GREEN);
     EditText minutes = input(form, "正整数", old == null ? "" : String.valueOf(old.minutes), false);
     minutes.setInputType(InputType.TYPE_CLASS_NUMBER);
-    CheckBox wait = new CheckBox(this);
-    wait.setText("离锅等待（不占锅、不用看管）");
-    wait.setChecked(old != null && old.waitOnly);
-    form.addView(wait);
+    label(form, "步骤类型", 15, GREEN);
+    RadioGroup kinds = new RadioGroup(this);
+    form.addView(kinds);
+    for (String kind : STEP_KINDS) {
+      RadioButton option = new RadioButton(this);
+      option.setId(View.generateViewId());
+      option.setText(kind);
+      kinds.addView(option);
+    }
+    kinds.check(kinds.getChildAt(old == null ? 0 : stepKind(old)).getId());
     CheckBox before = new CheckBox(this);
     if (old == null && !dish.isEmpty()) {
       before.setText("插到第 " + (index + 1) + " 步之前（默认之后）");
@@ -1395,7 +1435,9 @@ public class Main extends Activity {
       catch (NumberFormatException ex) { duration = 0; }
       if (duration < 1 || duration > 10080) { minutes.setError("请输入 1 至 10080 分钟"); return; }
       boolean estimated = old != null && old.estimated && duration == old.minutes;
-      Step step = new Step(name, content, duration, wait.isChecked(), estimated);
+      int kind = kinds.indexOfChild(kinds.findViewById(kinds.getCheckedRadioButtonId()));
+      Step step = new Step(name, content, duration, kind >= 2, estimated);
+      step.soupPot = kind == 1 || kind == 2;
       if (old == null) dish.add(dish.isEmpty() || before.isChecked() ? index : index + 1, step);
       else dish.set(index, step);
       dialog.dismiss();

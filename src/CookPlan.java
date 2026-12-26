@@ -7,7 +7,7 @@ final class CookPlan {
   static class Step {
     String dish, text;
     int minutes, start;
-    boolean waitOnly, estimated;
+    boolean waitOnly, estimated, soupPot;
 
     Step(String dish, String text, int minutes, boolean waitOnly, boolean estimated) {
       this.dish = dish;
@@ -28,9 +28,18 @@ final class CookPlan {
     return WAIT.matcher(line).find() && !NO_WAIT.matcher(line).find();
   }
 
-  private static final Pattern HOT = Pattern.compile("[焯煮炒炖煎炸烤蒸焖烫煸烧]|锅中|锅内|开火|加热");
-  private static final Pattern ACTION = Pattern.compile("[洗切剁拍拌搅揉抓捞沥倒淋撒捣煮焯炒煎煸炖炸烤蒸焖烫烧腌浸泡]"
+  private static final Pattern HOT = Pattern.compile("[焯煮炒炖煎炸烤蒸焖烫煸烧撇熬煲]|收汁|锅中|锅内|开火|加热");
+  private static final Pattern ACTION = Pattern.compile("[洗切剁拍拌搅揉抓捞沥倒淋撒捣煮焯炒煎煸炖炸烤蒸焖烫烧腌浸泡撇熬煲]|水开|沸腾|^加|转小火"
       + "|备料|备菜|准备|去皮|打散|打发|加盐|加水|加入|放入|下入|入锅|下锅|热锅|热油|开火|关火|调味|收汁|出锅|装盘|盛出|盛入");
+
+  private static final Pattern SIMMER = Pattern.compile("[炖煲]|慢煮|小火(?:熬|煮)|熬汤|煮汤");
+  private static final Pattern HANDS = Pattern.compile("[焯炒煎炸搅翻撇]|收汁|大火|烧开|煮开|煮沸|沸腾|看火|看守|不停|不断");
+  private static final Pattern START_POT = Pattern.compile("[锅焯煮炖煲烧熬烫撇]|开火|加热|[加倒注].*水|放入|倒入|下入|加入|水开|沸腾");
+
+  private static boolean simmer(String dish, String line) {
+    return !HANDS.matcher(line).find() && (SIMMER.matcher(line).find()
+        || (dish.contains("汤") && line.matches(".*[煮熬].*")));
+  }
 
   static List<Step> parse(String dish, String text) {
     List<Step> steps = new ArrayList<>();
@@ -56,6 +65,11 @@ final class CookPlan {
           }
           target = steps.get(i);
         } else if (TIME.matcher(body).find()) continue;
+        if (minutes > 0 && simmer(dish, title) && !body.matches("(?s).*(?:搅|翻|收汁|不停|不断).*")
+            && !simmer(dish, target.text)) {
+          steps.add(new Step(dish, title, minutes, false, false));
+          continue;
+        }
         if (target.estimated && minutes > 0) {
           target.minutes = minutes;
           target.estimated = false;
@@ -63,17 +77,42 @@ final class CookPlan {
       }
     }
     if (steps.isEmpty()) steps.add(new Step(dish, "请参照原菜谱补充做法", 10, false, true));
+    boolean soup = dish.contains("汤");
+    for (Step step : steps) soup |= SIMMER.matcher(step.text).find();
+    if (soup) {
+      boolean inPot = false;
+      for (int i = 0; i < steps.size(); i++) {
+        Step step = steps.get(i);
+        if (step.waitOnly) continue;
+        inPot |= START_POT.matcher(step.text).find();
+        step.soupPot = inPot;
+        if (step.estimated || !simmer(dish, step.text)) continue;
+        if (i + 1 < steps.size() && steps.get(i + 1).text.matches(
+            ".*(?:期间|中途|不时|不断|不停|需|每隔|随时|全程).*[搅翻].*")) continue;
+        // 单独写“炖50分钟”也必须先有人上锅、调火，不能在另一道菜动手时自行启动。
+        String prep = TIME.matcher(step.text).replaceAll("").trim();
+        Step start = new Step(dish, "准备并开始：" + prep, 2, false, true);
+        start.soupPot = true;
+        steps.add(i++, start);
+        step.waitOnly = true;
+        step.text = "等待：" + step.text;
+      }
+    }
     return steps;
   }
 
   private static void split(List<Step> steps, String dish, String body, boolean numbered) {
     // 连写的“腌制20分钟后焯水30秒”也要分开，保留“1小时30分钟”等连续时长。
-    String[] clauses = body.split("[，,。；;！!\\r\\n]+|然后|接着|[后再](?=[将把放加倒切洗焯煮炒腌捞下浸取蒸煎烤])"
-        + "|(?<=分钟|小时|秒钟|秒)\\s*(?:之?后)?\\s*(?=[捞取倒放加焯煮炒煎蒸烤切洗拌下入装出关盛焖炖腌浸泡翻转])");
+    if (!numbered) body = body.replaceAll("(?m)^[ \\t]*【?(?:食材准备|准备食材|所需食材|食材|用料|材料|主料|配料|辅料|调料|调味料|腌料)】?[ \\t]*[:：][^。；;\\r\\n]*?(?=做法|步骤|[。；;]|$)", "");
+    String[] clauses = body.split("[，,。；;！!\\r\\n]+|然后|接着|[后再](?=[将把放加倒切洗焯煮炒腌捞下浸取蒸煎烤撇])"
+        + "|(?<=烧开|煮开|煮沸|沸腾|浮沫|水开)后?(?=转|改|小火|慢炖|炖|煲|撇)"
+        + "|(?<=分钟|小时|秒钟|秒)\\s*(?:之?后)?\\s*(?=[捞取倒放加焯煮炒煎蒸烤切洗拌下入装出关盛焖炖腌浸泡翻转撇])");
     for (String raw : clauses) {
       String line = raw.trim().replaceFirst("^(?:做法|步骤|制作步骤)[:：]\\s*", "");
       if (line.isEmpty() || line.startsWith("#") || NO_WAIT.matcher(line).matches()) continue;
       if (line.matches("^(小贴士|提示|注意事项|小技巧)([:：].*)?")) break;
+      if (line.equals(dish) || line.matches(".*(?:点赞|收藏|关注|转发|强烈推荐|赶紧学|太好吃|超好吃|一学就会|这样做|这样炒|这样煮|这样炖|分享一道).*")) continue;
+      if (line.matches("【?(?:腌料|食材|准备食材|食材准备)】?|(?:泡椒|泡菜|炒菜油|烧烤料|蒸鱼豉油)\\s*(?:适量|少许|[0-9.一二三四五六七八九十半]+(?:克|勺|个|g|ml))?")) continue;
       boolean idle = isWait(line) && !HOT.matcher(line).find();
       int minutes = duration(line);
       boolean estimated = minutes == 0;
@@ -113,23 +152,35 @@ final class CookPlan {
     List<Step> plan = new ArrayList<>();
     int n = dishes.size();
     int[] next = new int[n], ready = new int[n], priority = new int[n];
-    for (int i = 0; i < n; i++) priority[i] = nextWait(dishes.get(i), 0);
-    int now = 0;
+    int[] potEnd = new int[n], simmerTime = new int[n];
+    for (int i = 0; i < n; i++) {
+      List<Step> dish = dishes.get(i);
+      priority[i] = nextWait(dish, 0);
+      for (int j = 0; j < dish.size(); j++) {
+        Step step = dish.get(j);
+        if (step.soupPot) potEnd[i] = j + 1;
+        if (step.soupPot && step.waitOnly) simmerTime[i] += step.minutes;
+      }
+    }
+    int now = 0, owner = -1, potFree = 0;
     while (true) {
       int choice = -1, earliest = Integer.MAX_VALUE;
       for (int i = 0; i < n; i++) {
         List<Step> dish = dishes.get(i);
-        // 离锅等待紧跟前一步启动，不占用人和锅。
-        while (next[i] < dish.size() && dish.get(next[i]).waitOnly) {
-          Step wait = dish.get(next[i]++);
-          wait.start = ready[i];
-          ready[i] += wait.minutes;
-          plan.add(wait);
-          priority[i] = nextWait(dish, next[i]);
-        }
         if (next[i] == dish.size()) continue;
-        if (ready[i] > now) earliest = Math.min(earliest, ready[i]);
-        else if (choice < 0 || priority[i] > priority[choice]) choice = i;
+        Step candidate = dish.get(next[i]);
+        if (candidate.soupPot && owner != -1 && owner != i) continue;
+        int available = candidate.soupPot ? Math.max(ready[i], potFree) : ready[i];
+        if (available > now) {
+          earliest = Math.min(earliest, available);
+          continue;
+        }
+        // 等待在前一步结束时立即开始，不推进人的时钟。
+        if (candidate.waitOnly) { choice = i; break; }
+        // 不把一个不可拆的动手操作排到汤锅需要加料或出锅的时间点上。
+        if (owner >= 0 && owner != i && now + candidate.minutes > ready[owner]) continue;
+        if (choice < 0 || simmerTime[i] > simmerTime[choice]
+            || (simmerTime[i] == simmerTime[choice] && priority[i] > priority[choice])) choice = i;
       }
       if (choice < 0) {
         if (earliest == Integer.MAX_VALUE) break;
@@ -138,8 +189,14 @@ final class CookPlan {
       }
       Step step = dishes.get(choice).get(next[choice]++);
       step.start = now;
-      now += step.minutes;
-      ready[choice] = now;
+      ready[choice] = now + step.minutes;
+      if (step.soupPot) {
+        // 加料、续炖直到最后一次用锅，均由同一道菜占锅。
+        owner = next[choice] < potEnd[choice] ? choice : -1;
+        potFree = ready[choice];
+      }
+      if (step.waitOnly) priority[choice] = nextWait(dishes.get(choice), next[choice]);
+      else now = ready[choice];
       plan.add(step);
     }
     plan.sort(Comparator.comparingInt(step -> step.start));

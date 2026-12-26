@@ -240,26 +240,101 @@ final class Import {
     else if (!title.isEmpty()) out.add(new String[] {"", title});
   }
 
+  private static final Pattern COUNT = Pattern.compile(
+      "([0-9]{1,2}|[一二两三四五六七八九十]{1,3})\\s*[道种款](?!食材|调料|材料|配料|调味|工序|步骤|酱料)");
+
+  static int dishCount(String title) {
+    Matcher m = COUNT.matcher(title);
+    return m.find() ? number(m.group(1).replace('两', '二')) : 0;
+  }
+
+  private static int number(String n) {
+    if (n.matches("[0-9]{1,2}")) return Integer.parseInt(n);
+    if (!n.matches("[一二三四五六七八九]?十?[一二三四五六七八九]?")) return -1;
+    String digits = "零一二三四五六七八九";
+    int ten = n.indexOf('十');
+    if (ten < 0) return digits.indexOf(n);
+    return (ten == 0 ? 1 : digits.indexOf(n.charAt(0))) * 10
+        + (ten == n.length() - 1 ? 0 : digits.indexOf(n.charAt(ten + 1)));
+  }
+
+  private static final Pattern DISH = Pattern.compile(
+      ".*(?:[炒煎蒸煮炖焖烤炸烧拌煲卤炝烩煨涮焗腌].+|[汤羹粥面饭粉饼糕包饺卷丸酥挞派堡奶茶汁露冻肉鱼虾蟹贝鸡鸭鹅排翅腿蛋肝肚腩蹄肠笋藕菇瓜茄]|豆腐|土豆|沙拉|排骨|肉丝|肉片|鸡丁|丸子|饺子|包子|馄饨|抄手|面包|甜品|冰淇淋)$");
+  private static final Pattern NOISE = Pattern.compile(
+      ".*(?:正值|肥美季|终于|吃上了|网友|配方|真的|原来|好吃|好了|太香|下饭了|安排|舒服|浓郁|鲜香|分享|教程|收藏|秘诀|学会|这样|怎么|厨房|日常|挑战|推荐|图文菜谱|食材|步骤|准备|加入|放入|切成|洗净|适量|出锅|分钟|即可|[了呀啊吧吗呢哦]$).*"
+          + "|(?:家常|快手|下饭|懒人|减脂|宝宝|一人食)?(?:菜谱|食谱|美食|早餐|午餐|晚餐|家常菜|快手菜|下饭菜|做饭|做菜|美食教程|减脂餐|一日三餐|一人食|吃饭|甜品|菜|饭)");
+  private static final Pattern BODY_NAME = Pattern.compile(
+      "(?:菜名|菜品|今日菜单|今天做的是|今天做|今天吃)\\s*[：:]?\\s*【?([\\p{IsHan}a-zA-Z0-9]{2,16})|【([^】\\n]{2,16})】");
+
+  private static String cleanName(String part) {
+    return part.replaceFirst("^(?:.{0,8}(?:这[道锅碗盘份款个]|就馋|最爱吃|教你做)|[\\p{IsHan}]{2,4}版|超好吃的)", "")
+        .replaceFirst("(?:必须|赶紧|快来|安排|荤素搭配|软嫩|鲜掉|超级|真的|太好吃|巨好吃|好吃到|简单又|做法分享|的做法|的家常做法|教程).*$", "")
+        .replaceFirst("(?:的)?(?:做法|食谱)$", "");
+  }
+
+  // 标题先挑有烹饪方式或食物特征的片段；正文只认明确标注、独立菜名和话题。
+  static String shortName(String title, String text) {
+    String fallback = "";
+    for (String part : title.split("[^\\p{IsHan}a-zA-Z0-9]+")) {
+      int n = dishCount(part);
+      if (n > 1) {
+        String topic = COUNT.matcher(part).replaceFirst("").replaceFirst("的?(?:吃法|做法|合集|大全|系列|推荐|安排).*$", "");
+        topic = cleanName(topic).replaceFirst("的$", "");
+        return (topic.length() > 12 ? "" : topic) + "合集（" + n + "道）";
+      }
+      String s = cleanName(part);
+      if (s.length() < 2 || s.length() > 16 || NOISE.matcher(s).matches()) continue;
+      if (DISH.matcher(s).matches()) return s;
+      if (fallback.isEmpty() && s.length() <= 10 && !s.matches(".*(?:不知道|吃什么|这么|这个|早餐|午餐|晚餐|[我你他]|[0-9]+).*")) fallback = s;
+    }
+    Matcher m = BODY_NAME.matcher(text);
+    while (m.find()) {
+      String s = cleanName(m.group(1) == null ? m.group(2) : m.group(1));
+      if (s.length() >= 2 && !NOISE.matcher(s).matches() && (m.group(1) != null || DISH.matcher(s).matches())) return s;
+    }
+    Matcher names = Pattern.compile("(?m)(?:^[ \\t]*|[#＃])([\\p{IsHan}a-zA-Z]{2,16})(?=[ \\t]*$|[：:#＃\\[]|\\s+#)").matcher(text);
+    while (names.find()) {
+      String s = cleanName(names.group(1));
+      if (s.length() >= 2 && !NOISE.matcher(s).matches() && DISH.matcher(s).matches()) return s;
+    }
+    return fallback;
+  }
+
   // 编号连续、标题和菜名都有合集特征时才按菜拆，避免把一道菜的步骤误判为多道菜。
   static List<String[]> dishes(String title, String text) {
     List<String[]> out = new ArrayList<>();
-    Matcher count = Pattern.compile("(\\d{1,2})\\s*(?:种|道|款)").matcher(title);
-    if (!count.find()) return out;
-    Matcher m =
-        Pattern.compile(
-                "(?m)^[ \\t]*([①-⑳]|\\d{1,2}[、.．)])[ \\t]*([^\\s，。；：:]{2,16})[ \\t：:]+([^\\r\\n]{6,})")
-            .matcher(text);
-    while (m.find()) {
-      String n = m.group(1);
-      int k =
-          n.charAt(0) >= '①'
-              ? n.charAt(0) - '①' + 1
-              : Integer.parseInt(n.substring(0, n.length() - 1));
-      if (k != out.size() + 1) return Collections.emptyList();
-      out.add(new String[] {m.group(2), m.group(3)});
+    int count = dishCount(title);
+    if (count < 2) return out;
+    Pattern ordinal = Pattern.compile("^(?:([①-⑳])|([0-9]{1,2}|[一二三四五六七八九十]{1,3})(?:[.．](?![0-9])|[、:：)）]|\\uFE0F?\\u20E3|(?=\\s*[|｜])))\\s*[|｜:：]?\\s*(.*)$");
+    Pattern heading = Pattern.compile("^【?([^\\s，。；：:｜|】]{2,16})】?(?:[\\s：:｜|]+(.*))?$");
+    String name = "";
+    StringBuilder body = new StringBuilder();
+    for (String raw : text.replace('\u00a0', ' ').replace('\u3000', ' ').replace("\u200b", "").split("[\\r\\n]+")) {
+      String line = raw.trim();
+      if (line.isEmpty()) continue;
+      if (out.size() == count && body.length() > 0
+          && line.matches("(?:[#＃]|关注我|喜欢的|记得关注|更多美食|.*多吃[一二两半]碗饭).*$")) break;
+      Matcher m = ordinal.matcher(line);
+      if (m.matches()) {
+        int k = m.group(1) == null ? number(m.group(2)) : m.group(1).charAt(0) - '①' + 1;
+        if (k != out.size() + 1) return Collections.emptyList();
+        if (!name.isEmpty()) out.get(out.size() - 1)[1] = body.toString().trim();
+        Matcher h = heading.matcher(m.group(3));
+        if (!h.matches()) return Collections.emptyList();
+        name = h.group(1);
+        if (NOISE.matcher(name).matches() || name.matches("(?:备料|调汁|热锅|起锅|倒入|翻炒|装盘|收汁|切菜|处理食材).*"))
+          return Collections.emptyList();
+        out.add(new String[] {name, ""});
+        body.setLength(0);
+        if (h.group(2) != null) body.append(h.group(2));
+      } else if (!name.isEmpty()) {
+        if (body.length() > 0) body.append('\n');
+        body.append(line);
+      }
     }
-    return out.size() > 1 && out.size() == Integer.parseInt(count.group(1))
-        ? out
-        : Collections.emptyList();
+    if (out.size() != count) return Collections.emptyList();
+    out.get(out.size() - 1)[1] = body.toString().trim();
+    for (String[] dish : out) if (dish[1].isEmpty()) return Collections.emptyList();
+    return out;
   }
 }

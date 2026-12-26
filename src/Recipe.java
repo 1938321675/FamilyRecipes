@@ -9,7 +9,20 @@ import org.json.*;
 final class Recipe {
   final File dir;
   String title = "", text = "", url = "", id = "", tag = "";
+  String alias = "";
   boolean star;
+
+  String searchableTitle() {
+    return alias.isEmpty() ? title : title + " " + Import.shortName(title, text);
+  }
+
+  String name() {
+    if (url.isEmpty()) return title;
+    if (!alias.isEmpty()) return alias;
+    if (title.isEmpty() && text.isEmpty()) return "";
+    String s = Import.shortName(title, text);
+    return s.isEmpty() ? "待补菜名 · " + dir.getName().substring(0, Math.min(4, dir.getName().length())) : s;
+  }
   ArrayList<String> images = new ArrayList<>();
 
   Recipe(File f) {
@@ -23,6 +36,7 @@ final class Recipe {
   void load() throws Exception {
     JSONObject o = new JSONObject(new String(data().readFully(), "UTF-8"));
     title = o.getString("title");
+    alias = o.optString("alias");
     text = o.getString("text");
     url = o.getString("url");
     id = o.getString("id");
@@ -38,6 +52,7 @@ final class Recipe {
     JSONObject o =
         new JSONObject()
             .put("title", title)
+            .put("alias", alias)
             .put("text", text)
             .put("tag", tag)
             .put("star", star)
