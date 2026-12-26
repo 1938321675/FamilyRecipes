@@ -1209,11 +1209,14 @@ public class Main extends Activity {
     loadPlan();
     final java.util.LinkedHashMap<String, String[]> all = choices();
     LinearLayout rootView = box(null, false);
-    pad(rootView, 17, 22);
-    page = rootView;
+    page = box(rootView, false);
+    page.setLayoutParams(new LinearLayout.LayoutParams(-1, -1));
+    pad(page, 17, 8);
     bar("今天吃什么", this::home);
-    LinearLayout bodyBox = box(rootView, false);
+    LinearLayout bodyBox = box(page, false);
     bodyBox.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
+    LinearLayout tools = box(bodyBox, false);
+    gap(bodyBox, 8);
     TextView count = label(bodyBox, "", 15, GREEN);
     gap(bodyBox, 8);
     EditText filter = input(bodyBox, "搜索菜名（搜索不影响已勾选）", "", false);
@@ -1222,7 +1225,7 @@ public class Main extends Activity {
     ((LinearLayout.LayoutParams) listScroll.getLayoutParams()).weight = 1;
     LinearLayout pickArea = box(null, false);
     listScroll.addView(pickArea);
-    LinearLayout footer = box(rootView, false);
+    LinearLayout footer = box(page, false);
     pad(footer, 0, 8);
     pair(footer, "生成买菜清单", () -> {
       if (picked.isEmpty()) { say("请先勾选今天要做的菜"); return; }
@@ -1261,6 +1264,7 @@ public class Main extends Activity {
         cb.setTextSize(16);
         cb.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));
         cb.setChecked(picked.contains(key));
+        row.addView(cb);
         grow(cb);
         cb.setOnCheckedChangeListener((button, checked) -> {
           if (checked) picked.add(key); else picked.remove(key);
@@ -1277,6 +1281,18 @@ public class Main extends Activity {
       public void onTextChanged(CharSequence s, int i, int j, int k) { q[0] = s.toString(); render.run(); }
       public void afterTextChanged(Editable s) {}
     });
+    pair(tools, "清空已选", () -> {
+      if (picked.isEmpty()) { say("还没有选菜"); return; }
+      new AlertDialog.Builder(this).setTitle("清空今天的选择？")
+          .setMessage("将取消全部 " + picked.size() + " 道菜的勾选，包括搜索隐藏的菜。菜谱会保留。")
+          .setNegativeButton("取消", null)
+          .setPositiveButton("清空已选", (dialog, which) -> {
+            picked.clear();
+            savePlan();
+            render.run();
+            refreshCount.run();
+          }).show();
+    }, "新增菜谱", this::addPage);
     picked.retainAll(all.keySet());
     savePlan();
     render.run();
