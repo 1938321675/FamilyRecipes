@@ -50,7 +50,7 @@ final class VideoFrames {
         }
       }
       try (LocalOcr reader = engine) {
-        int savedBucket = -1;
+        int savedBucket = -1, captionBucket = -1;
         for (int i = 0; i < count; i++) {
           check(cancelled);
           if (failed && !screenshots) break;
@@ -61,30 +61,36 @@ final class VideoFrames {
           try {
             check(cancelled);
             decoded++;
-            int bucket = i * MAX_IMAGES / count;
-            if (screenshots && bucket != savedBucket) {
-              int[] sample = sample(frame);
-              if (!similar(pictures, sample)) {
-                File image = r.fresh();
-                try (FileOutputStream out = new FileOutputStream(image)) {
-                  if (!frame.compress(Bitmap.CompressFormat.JPEG, 88, out))
-                    throw new IOException("截图保存失败");
-                }
-                r.images.add(image.getName());
-                pictures.add(sample);
-                savedBucket = bucket;
-              }
-            }
-            // 同一场景也会换字幕，画面去重只用于选图。
+            int before = lines.size();
+            boolean caption = false;
             if (reader != null && !failed) {
               try {
-                collect(lines, reader.read(frame));
+                caption = collect(lines, reader.read(frame));
               } catch (CancellationException e) {
                 throw e;
               } catch (Exception | LinkageError e) {
                 failed = true;
               }
             }
+            // 每段先留代表图；首次出现新字幕时替换无字图，重复字幕不再截图。
+            int bucket = i * MAX_IMAGES / count;
+            if (!screenshots || bucket == captionBucket) continue;
+            if (caption ? lines.size() == before : bucket == savedBucket) continue;
+            int[] pixels = sample(frame);
+            if (!caption && similar(pictures, pixels)) continue;
+            boolean replace = bucket == savedBucket;
+            File image = replace ? new File(r.dir, r.images.get(r.images.size() - 1)) : r.fresh();
+            try (FileOutputStream out = new FileOutputStream(image)) {
+              if (!frame.compress(Bitmap.CompressFormat.JPEG, 88, out))
+                throw new IOException("截图保存失败");
+            }
+            if (replace) pictures.set(pictures.size() - 1, pixels);
+            else {
+              r.images.add(image.getName());
+              pictures.add(pixels);
+            }
+            savedBucket = bucket;
+            if (caption) captionBucket = bucket;
           } finally {
             frame.recycle();
           }
@@ -145,15 +151,37 @@ final class VideoFrames {
     return line.toLowerCase(Locale.ROOT).replaceAll("[\\s，,。！!；;：:、]", "");
   }
 
-  private static void collect(Map<String, String> lines, String text) {
+  private static final Pattern INGREDIENT = Pattern.compile(
+      "生抽|老抽|味精|鸡精|料酒|蚝油|酱油|香油|食用油|淀粉|生粉|[黑白]?胡椒粉?|花椒粉?|辣椒粉?|"
+          + "白糖|白砂糖|冰糖|陈醋|白醋|香醋|食盐|鸡蛋|豆腐|葱姜水|蒜水|蒜末|葱花|姜末|[葱姜蒜盐糖醋油水]");
+
+  private static boolean collect(Map<String, String> lines, String text) {
+    boolean caption = false;
     for (String raw : text.split("[\\r\\n]+")) {
-      String line = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKC)
-          .replaceAll("\\s+", "").replaceFirst("[#@].*$", "");
+      String spaced = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKC)
+          .replaceFirst("[#@].*$", "").trim();
+      String line = spaced.replaceAll("\\s+", "");
       String k = key(line);
-      if (k.length() < 2 || k.length() > 120 || NOISE.matcher(line).find()
-          || !CONTENT.matcher(line).find() || lines.containsKey(k)) continue;
-      lines.put(k, line);
+      if (k.isEmpty() || k.length() > 120 || NOISE.matcher(line).find()) continue;
+      // 仅在短食材词组成的列表里把空格转成顿号，不能拆开“排骨 500 克”。
+      String[] words = spaced.split("[\\s、,+;]+");
+      boolean list = words.length > 0;
+      for (String word : words) {
+        if (INGREDIENT.matcher(word).matches()) continue;
+        if (words.length == 1 || !word.matches("[一-龥]{1,4}[粉油醋酱糖盐酒椒汁肉蛋菜菇葱姜蒜]")) {
+          list = false;
+          break;
+        }
+      }
+      if (list && words.length > 1) line = String.join("、", words);
+      else if (k.length() < 2 || !CONTENT.matcher(line).find()) {
+        if (list && k.length() >= 2) line = "• " + line;
+        else if (!line.matches("调(?:个|制)?料汁:?")) continue;
+      }
+      caption = true;
+      lines.putIfAbsent(k, line);
     }
+    return caption;
   }
 
   private static String merge(String original, Map<String, String> lines) {

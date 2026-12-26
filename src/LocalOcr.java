@@ -40,61 +40,129 @@ final class LocalOcr implements AutoCloseable {
 
   String read(Bitmap frame) throws Exception {
     int fw = frame.getWidth(), fh = frame.getHeight();
-    int top = fh * (fw < fh ? 52 : 65) / 100;
-    int w = 960, h = Math.min(1200, Math.round((fh - top) * 960f / fw));
-    if (h < 12) return "";
-    Bitmap crop = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+    int w = fw < fh ? 720 : 960, h = Math.min(1600, Math.round(fh * (float) w / fw));
+    if (h < 24) return "";
     int[] pixels = new int[w * h];
+    Bitmap scaled = frame;
     try {
-      new Canvas(crop).drawBitmap(frame, new Rect(0, top, fw, fh), new Rect(0, 0, w, h),
-          new Paint(Paint.FILTER_BITMAP_FLAG));
-      crop.getPixels(pixels, 0, w, 0, 0, w, h);
+      if (fw != w || fh != h) {
+        scaled = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        new Canvas(scaled).drawBitmap(frame, null, new Rect(0, 0, w, h),
+            new Paint(Paint.FILTER_BITMAP_FLAG));
+      }
+      scaled.getPixels(pixels, 0, w, 0, 0, w, h);
     } finally {
-      crop.recycle();
+      if (scaled != frame) scaled.recycle();
     }
 
-    // 白色或黄色字幕常有深色描边。按行统计明暗交界，排除大块高光背景。
+    // 用深色描边定位字幕，不把高光或整块黄色食物当作字形。
+    byte[] mask = new byte[w * h];
+    for (int y = Math.max(4, h * 8 / 100); y < Math.min(h - 4, h * 94 / 100); y++) {
+      for (int i = y * w + 4; i < (y + 1) * w - 4; i++) {
+        int p = pixels[i], r = Color.red(p), g = Color.green(p), b = Color.blue(p);
+        boolean yellow = r > 170 && g > 150 && g - b > 65 && r - g < 65;
+        if (!yellow && !(y >= h / 2 && r > 185 && g > 185 && b > 185)) continue;
+        for (int d = 1; d <= 4; d++) {
+          if (dark(pixels[i - d]) || dark(pixels[i + d])
+              || dark(pixels[i - w * d]) || dark(pixels[i + w * d])) {
+            mask[i] = (byte) (yellow ? 1 : 2);
+            break;
+          }
+        }
+      }
+    }
+    String text = lines(pixels, mask, w, h, 1);
+    return text.isEmpty() ? lines(pixels, mask, w, h, 2) : text;
+  }
+
+  private static boolean dark(int p) {
+    return Color.red(p) < 115 && Color.green(p) < 115 && Color.blue(p) < 115;
+  }
+
+  private String lines(int[] pixels, byte[] mask, int w, int h, int color) {
     int[] scores = new int[h];
-    for (int i = 0; i < pixels.length; i++) {
-      int p = pixels[i];
-      pixels[i] = Math.min(Color.red(p), Color.green(p));
-    }
+    for (int i = 0; i < mask.length; i++) if (mask[i] == color) scores[i / w]++;
+    StringBuilder result = new StringBuilder();
     for (int y = 0; y < h; y++) {
-      for (int x = 4, i = y * w + x; x < w - 4; x++, i++) {
-        if (pixels[i] >= 185 && (pixels[i - 4] < 120 || pixels[i + 4] < 120)) scores[y]++;
+      if (scores[y] < 14) continue;
+      int first = y, last = y;
+      while (y < h && y - last <= 3) {
+        if (scores[y] >= 14) last = y;
+        y++;
       }
-    }
-    int best = 0, first = 0, last = 0;
-    for (int y = 0; y < h; y++) {
-      if (scores[y] < 16) continue;
-      int start = y, end = y, sum = 0;
-      while (y < h && y - end <= 4) {
-        if (scores[y] >= 16) end = y;
-        sum += scores[y++];
-      }
-      if (end - start >= 11 && end - start <= 100 && sum > best) {
-        best = sum;
-        first = Math.max(0, start - 3);
-        last = Math.min(h, end + 4);
-      }
-    }
-    if (best == 0) return "";
+      int height = last - first + 1;
+      if (height < 12 || height > 104) continue;
 
-    // 黑字白底，留白避免字形贴边。
-    int stride = w + 20, rows = last - first + 20;
-    byte[] image = new byte[stride * rows];
-    Arrays.fill(image, (byte) 255);
-    for (int y = first; y < last; y++)
-      for (int x = 0; x < w; x++)
-        if (pixels[y * w + x] >= 185) image[(y - first + 10) * stride + x + 10] = 0;
-    try {
-      api.setImage(image, stride, rows, 1, stride);
-      String text = api.getUTF8Text();
-      if (text == null || api.meanConfidence() < 45) return "";
-      return text.replaceAll("\\s+", "");
-    } finally {
-      api.clear();
+      // 按列找连续字组，保留词间距，剔除两侧孤立的杂色。
+      int left = 0, right = 0, start = 0, end = -w;
+      for (int x = 0; x < w; x++) {
+        int count = 0;
+        for (int row = first - 3; row <= last + 3; row++)
+          if (mask[row * w + x] == color) count++;
+        if (count < 2) continue;
+        if (x - end > 25) start = x;
+        end = x;
+        if (start < w * 64 / 100 && end >= w * 36 / 100 && end + 1 - start > right - left) {
+          left = start;
+          right = end + 1;
+        }
+      }
+      if (right - left < height * 1.6) continue;
+      String line = recognize(pixels, w, left - 2, first - 4, right - left + 4, height + 8, color == 1);
+      if (!line.isEmpty()) {
+        if (result.length() > 0) result.append('\n');
+        result.append(line);
+      }
     }
+    return result.toString();
+  }
+
+  private String recognize(int[] pixels, int w, int left, int top, int width, int height, boolean yellow) {
+    // 黄色食材也可能通过描边筛选，黄字使用更高的置信度门槛。
+    int best = yellow ? 59 : 44;
+    String line = "";
+    // 先分离鲜亮的黄字；置信度低时降低阈值，补回较暗的细笔画。
+    for (int pass = 0; pass < (yellow ? 2 : 1) && best < 75; pass++) {
+      int threshold = pass == 0 ? 205 : 160;
+      byte[] binary = new byte[width * height];
+      for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+          int p = pixels[(top + y) * w + left + x];
+          int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
+          boolean ink = yellow ? r >= threshold && g >= threshold && g - b > 85 && r - g < 50
+              : r > 185 && g > 185 && b > 185;
+          if (!ink) binary[y * width + x] = 1;
+        }
+      }
+      double scale = pass == 0 ? 0.8 : 0.65;
+      int cols = (int) (width * scale), rows = (int) (height * scale);
+      int stride = cols + 20;
+      byte[] image = new byte[stride * (rows + 20)];
+      Arrays.fill(image, (byte) 255);
+      // 双线性缩小二值字形以平滑锯齿，周围留白，避免首尾文字贴边。
+      for (int y = 0; y < rows; y++) {
+        double sy = (y + 0.5) * height / rows - 0.5, dy = sy - (int) sy;
+        for (int x = 0; x < cols; x++) {
+          double sx = (x + 0.5) * width / cols - 0.5, dx = sx - (int) sx;
+          int i = (int) sy * width + (int) sx;
+          double a = binary[i] * (1 - dx) + binary[i + 1] * dx;
+          double b = binary[i + width] * (1 - dx) + binary[i + width + 1] * dx;
+          image[(y + 10) * stride + x + 10] = (byte) (255 * (a * (1 - dy) + b * dy));
+        }
+      }
+      try {
+        api.setImage(image, stride, rows + 20, 1, stride);
+        String text = api.getUTF8Text();
+        int confidence = api.meanConfidence();
+        if (text != null && confidence > best && text.matches(".*[一-龥].*[一-龥].*")) {
+          best = confidence;
+          line = text.trim().replaceAll("\\s+", " ");
+        }
+      } finally {
+        api.clear();
+      }
+    }
+    return line;
   }
 
   @Override
