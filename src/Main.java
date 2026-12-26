@@ -1,5 +1,6 @@
 package cn.family.cookbook;
 
+import cn.family.cookbook.CookPlan.Step;
 import android.app.*;
 import android.content.*;
 import android.graphics.*;
@@ -217,7 +218,7 @@ public class Main extends Activity {
     action(head, "＋  导入", true, this::addPage);
     label(page, "我的厨房   /   " + book.size() + " 篇", 14, MUTED);
     gap(page, 12);
-    action(page, "🛒  今天吃什么 · 选菜生成买菜清单", false, this::planDay);
+    action(page, "🛒  今天吃什么 · 买菜清单与做菜顺序", false, this::planDay);
     gap(page, 18);
     EditText search = input(page, "搜索菜名、食材、分类或合集里的菜", query, false);
     pair(
@@ -1189,8 +1190,12 @@ public class Main extends Activity {
     for (Recipe r : book) {
       List<String[]> ds = Import.dishes(r.title, r.text);
       if (!ds.isEmpty()) {
-        int i = 1;
-        for (String[] d : ds) map.put(r.dir.getName() + "#" + i, new String[] {r.title + " · " + d[0], d[1], r.dir.getName()});
+        // 旧版所有子菜覆盖同一个 #1，已保存的 #1 实际选的是最后一道。
+        for (int i = 0; i < ds.size(); i++) {
+          String[] d = ds.get(i);
+          int key = i == ds.size() - 1 ? 1 : i + 2;
+          map.put(r.dir.getName() + "#" + key, new String[] {r.title + " · " + d[0], d[1], r.dir.getName(), d[0]});
+        }
         // 合集整体也提供快捷选择，方便整篇都要买时勾选。
         map.put(r.dir.getName() + "#all", new String[] {r.title + "（整篇合集）", r.text, r.dir.getName()});
       } else {
@@ -1219,10 +1224,10 @@ public class Main extends Activity {
     listScroll.addView(pickArea);
     LinearLayout footer = box(rootView, false);
     pad(footer, 0, 8);
-    action(footer, "生成买菜清单", true, () -> {
+    pair(footer, "生成买菜清单", () -> {
       if (picked.isEmpty()) { say("请先勾选今天要做的菜"); return; }
       shoppingPage();
-    });
+    }, "做菜顺序", () -> startCooking(all));
     show(rootView, this::home);
     rootView.setFocusableInTouchMode(true);
     rootView.requestFocus();
@@ -1257,8 +1262,8 @@ public class Main extends Activity {
         cb.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));
         cb.setChecked(picked.contains(key));
         grow(cb);
-        cb.setOnClickListener(v -> {
-          if (cb.isChecked()) picked.add(key); else picked.remove(key);
+        cb.setOnCheckedChangeListener((button, checked) -> {
+          if (checked) picked.add(key); else picked.remove(key);
           savePlan();
           refreshCount.run();
         });
@@ -1276,6 +1281,110 @@ public class Main extends Activity {
     savePlan();
     render.run();
     refreshCount.run();
+  }
+
+  private void startCooking(Map<String, String[]> all) {
+    if (picked.isEmpty()) { say("请先勾选今天要做的菜"); return; }
+    List<List<Step>> dishes = new ArrayList<>();
+    List<String> names = new ArrayList<>();
+    // 按菜谱顺序只走一次子菜，整篇与单选命中同一行时只排一次。
+    for (Map.Entry<String, String[]> e : all.entrySet()) {
+      String[] item = e.getValue();
+      if (e.getKey().equals(item[2] + "#all")) continue;
+      if (!picked.contains(e.getKey()) && !picked.contains(item[2] + "#all")) continue;
+      String dish = item.length > 3 ? item[3] : item[0];
+      names.add(dish);
+      dishes.add(new ArrayList<>(CookPlan.parse(dish, item[1])));
+    }
+    cookingPage(dishes, names);
+  }
+
+  private void cookingPage(List<List<Step>> dishes, List<String> names) {
+    List<Step> timeline = CookPlan.schedule(dishes);
+    int total = 0, serial = 0;
+    Map<Step, List<Step>> owners = new IdentityHashMap<>();
+    for (List<Step> dish : dishes) for (Step step : dish) {
+      owners.put(step, dish);
+      total = Math.max(total, step.start + step.minutes);
+      serial += step.minutes;
+    }
+    screen(this::planDay);
+    bar("做菜顺序", this::planDay);
+    label(page, "一人一锅  ·  预计 " + total + " 分钟", 21, GREEN);
+    label(page, "逐道做需 " + serial + " 分钟，穿插安排节约 " + (serial - total) + " 分钟", 15, INK);
+    gap(page, 10);
+    label(page, "从开做时的 0 分钟算起。离锅等待时可做别的菜；占锅或需看火都算动手。", 14, MUTED);
+    label(page, "时间仅供参考，请核对步骤、火候和熟度。调整仅本次有效，返回选菜后不保留，不改原谱。", 14, ORANGE);
+    Runnable redraw = () -> cookingPage(dishes, names);
+    for (int i = 0; i < dishes.size(); i++) {
+      List<Step> dish = dishes.get(i);
+      if (!dish.isEmpty()) continue;
+      String name = names.get(i);
+      gap(page, 12);
+      action(page, "＋ 为「" + name + "」添加步骤", false, () -> editStep(dish, name, 0, null, redraw));
+    }
+    for (Step step : timeline) {
+      List<Step> dish = owners.get(step);
+      int index = dish.indexOf(step);
+      gap(page, 12);
+      LinearLayout card = box(page, false);
+      bg(card, WHITE, 16);
+      pad(card, 14, 12);
+      LinearLayout head = box(card, true);
+      grow(label(head, step.start + "–" + (step.start + step.minutes) + " 分钟", 19, GREEN));
+      TextView kind = label(head, step.waitOnly ? "离锅等待" : "动手", 14, step.waitOnly ? GREEN : WHITE);
+      bg(kind, step.waitOnly ? PALE : GREEN, 10);
+      pad(kind, 10, 5);
+      gap(card, 6);
+      label(card, step.dish + "  ·  第 " + (index + 1) + " 步", 16, INK).setTypeface(Typeface.DEFAULT_BOLD);
+      label(card, step.text, 17, INK);
+      label(card, step.minutes + " 分钟" + (step.estimated ? "（估算）" : ""), 14, step.estimated ? ORANGE : MUTED);
+      gap(card, 8);
+      pair(card, "＋ 添加步骤", () -> editStep(dish, step.dish, index, null, redraw),
+          "修改步骤", () -> editStep(dish, step.dish, index, step, redraw));
+    }
+  }
+
+  private void editStep(List<Step> dish, String name, int index, Step old, Runnable redraw) {
+    ScrollView scroll = new ScrollView(this);
+    LinearLayout form = box(null, false);
+    scroll.addView(form);
+    pad(form, 20, 10);
+    EditText text = input(form, "填写具体做法", old == null ? "" : old.text, true);
+    label(form, "时长（分钟）", 15, GREEN);
+    EditText minutes = input(form, "正整数", old == null ? "" : String.valueOf(old.minutes), false);
+    minutes.setInputType(InputType.TYPE_CLASS_NUMBER);
+    CheckBox wait = new CheckBox(this);
+    wait.setText("离锅等待（不占锅、不用看管）");
+    wait.setChecked(old != null && old.waitOnly);
+    form.addView(wait);
+    CheckBox before = new CheckBox(this);
+    if (old == null && !dish.isEmpty()) {
+      before.setText("插到第 " + (index + 1) + " 步之前（默认之后）");
+      form.addView(before);
+    }
+    AlertDialog.Builder builder = new AlertDialog.Builder(this)
+        .setTitle((old == null ? "添加步骤 · " : "修改步骤 · ") + name)
+        .setView(scroll).setNegativeButton("取消", null).setPositiveButton("保存并重排", null);
+    if (old != null) builder.setNeutralButton("删除步骤", (d, which) -> {
+      dish.remove(index);
+      redraw.run();
+    });
+    AlertDialog dialog = builder.show();
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+      String content = text.getText().toString().trim();
+      if (content.isEmpty()) { text.setError("请填写做法"); return; }
+      int duration;
+      try { duration = Integer.parseInt(minutes.getText().toString()); }
+      catch (NumberFormatException ex) { duration = 0; }
+      if (duration < 1 || duration > 10080) { minutes.setError("请输入 1 至 10080 分钟"); return; }
+      boolean estimated = old != null && old.estimated && duration == old.minutes;
+      Step step = new Step(name, content, duration, wait.isChecked(), estimated);
+      if (old == null) dish.add(dish.isEmpty() || before.isChecked() ? index : index + 1, step);
+      else dish.set(index, step);
+      dialog.dismiss();
+      redraw.run();
+    });
   }
 
   private List<String> planTexts(java.util.LinkedHashMap<String, String[]> all) {

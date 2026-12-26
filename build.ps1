@@ -11,7 +11,7 @@ Copy-Item "$PSScriptRoot\res" "$out\res" -Recurse
 Copy-Item "$PSScriptRoot\AndroidManifest.xml" $out
 run "$bt\aapt2.exe" compile --dir "$out\res" -o "$out\res.zip"
 run "$bt\aapt2.exe" link -I $android --manifest "$out\AndroidManifest.xml" -o "$out\base.apk" "$out\res.zip"
-run "$java\javac.exe" -encoding UTF-8 --release 8 -cp $android -d "$out\classes" "$PSScriptRoot\src\Main.java" "$PSScriptRoot\src\Recipe.java" "$PSScriptRoot\src\Import.java" "$PSScriptRoot\src\Shopping.java"
+run "$java\javac.exe" -encoding UTF-8 --release 8 -cp $android -d "$out\classes" "$PSScriptRoot\src\Main.java" "$PSScriptRoot\src\Recipe.java" "$PSScriptRoot\src\Import.java" "$PSScriptRoot\src\Shopping.java" "$PSScriptRoot\src\CookPlan.java"
 run "$java\jar.exe" cf "$out\app.jar" -C "$out\classes" .
 run "$java\java.exe" -cp "$bt\lib\d8.jar" com.android.tools.r8.D8 --lib $android --min-api 26 --output $out "$out\app.jar"
 run "$java\jar.exe" uf "$out\base.apk" -C $out classes.dex
