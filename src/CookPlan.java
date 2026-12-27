@@ -6,15 +6,25 @@ import java.util.regex.*;
 final class CookPlan {
   static class Step {
     String dish, text;
-    int minutes, start;
+    int minutes, seconds, start;
     boolean waitOnly, estimated, soupPot;
 
     Step(String dish, String text, int minutes, boolean waitOnly, boolean estimated) {
       this.dish = dish;
       this.text = text;
       this.minutes = minutes;
+      this.seconds = minutes * 60;
       this.waitOnly = waitOnly;
       this.estimated = estimated;
+    }
+
+    Step timed(int seconds) {
+      if (seconds > 0) {
+        this.seconds = seconds;
+        minutes = (int) Math.ceil(seconds / 60.0);
+        estimated = false;
+      }
+      return this;
     }
   }
 
@@ -29,7 +39,7 @@ final class CookPlan {
   }
 
   private static final Pattern HOT = Pattern.compile("[焯煮炒炖煎炸烤蒸焖烫煸烧撇熬煲]|收汁|锅中|锅内|开火|加热");
-  private static final Pattern ACTION = Pattern.compile("[洗切剁拍拌搅揉抓捞沥倒淋撒捣煮焯炒煎煸炖炸烤蒸焖烫烧腌浸泡撇熬煲]|水开|沸腾|^加|转小火"
+  private static final Pattern ACTION = Pattern.compile("[洗切剁拍拌搅揉抓捞沥倒淋撒捣煮焯炒煎煸炖炸烤蒸焖烫烧腌浸泡撇熬煲]|水开|沸腾|^加|^下(?!面|次|一步)|^放盐|转小火"
       + "|备料|备菜|准备|去皮|打散|打发|加盐|加水|加入|放入|下入|入锅|下锅|热锅|热油|开火|关火|调味|收汁|出锅|装盘|盛出|盛入"
       + "|翻面|裹粉|抹匀|码放|摆盘|盖盖|盖上|取出|挤干|控水|调匀|调汁|调酱");
 
@@ -40,6 +50,44 @@ final class CookPlan {
   private static boolean simmer(String dish, String line) {
     return !HANDS.matcher(line).find() && (SIMMER.matcher(line).find()
         || (dish.contains("汤") && line.matches(".*[煮熬].*")));
+  }
+
+  // 做菜入口独用：允许子菜内部重新编号，但不把目录、食材清单当作做法。
+  static List<String[]> collection(String title, String text) {
+    if (title == null || text == null) return Collections.emptyList();
+    int count = Import.dishCount(title);
+    if (count < 2 && !title.matches(".*(?:合集|大全|系列).*")) return Collections.emptyList();
+    List<String[]> dishes = Import.dishes(title, text);
+    if (dishes.isEmpty()) {
+      dishes = new ArrayList<>();
+      Pattern heading = Pattern.compile("^(?:第?[一二三四五六七八九十0-9]{1,3}(?:道|款|[、.．)）:：]|\\uFE0F?\\u20E3|(?=[\\s|｜]))|[①-⑳])?"
+          + "[\\s:：|｜\\p{So}\\uFE0F]*(?:菜名[:：]\\s*)?【?([\\p{IsHan}]{2,16})】?(?:[：:｜| \\t]+(.*))?$");
+      StringBuilder body = new StringBuilder();
+      for (String raw : text.split("[\\r\\n]+")) {
+        String line = raw.trim();
+        Matcher m = heading.matcher(line);
+        if (m.matches() && dishHeading(m.group(1))) {
+          if (!dishes.isEmpty()) dishes.get(dishes.size() - 1)[1] = body.toString().trim();
+          dishes.add(new String[] {m.group(1), ""});
+          body.setLength(0);
+          if (m.group(2) != null) body.append(m.group(2));
+        } else if (!dishes.isEmpty()) body.append('\n').append(line);
+      }
+      if (!dishes.isEmpty()) dishes.get(dishes.size() - 1)[1] = body.toString().trim();
+    }
+    if (dishes.size() < 2 || count > 1 && dishes.size() != count) return Collections.emptyList();
+    Set<String> names = new HashSet<>();
+    for (String[] d : dishes) {
+      if (!names.add(d[0]) || !dishHeading(d[0])) return Collections.emptyList();
+      String method = d[1].replaceAll("(?m)^【?(?:食材|用料|材料|配料|调料)】?[:：].*$", "");
+      if (!ACTION.matcher(method).find() && !HOT.matcher(method).find()) return Collections.emptyList();
+    }
+    return dishes;
+  }
+
+  private static boolean dishHeading(String name) {
+    return !name.matches("(?:大火|小火|中火|切|加|放|下|倒|热锅|锅中|翻炒|煮开|焯水|洗|捞|撒|装盘|收汁|关火|调味|做法|步骤|食材|备料|炖至|炒至).*|.*(?:秒|炒匀|炒熟|备用|烧开|煮沸|变软|变色|入锅)$")
+        && name.equals(Import.shortName("", name));
   }
 
   static List<Step> parse(String dish, String text) {
@@ -55,7 +103,7 @@ final class CookPlan {
         int first = steps.size();
         splitActions(steps, dish, body, title);
         if (title.isEmpty() || first == steps.size()) continue;
-        int minutes = duration(title);
+        int seconds = durationSeconds(title);
         Step target = steps.get(steps.size() - 1);
         if (isWait(title) && !HOT.matcher(title).find()) {
           if (NO_WAIT.matcher(body).find()) continue;
@@ -63,20 +111,20 @@ final class CookPlan {
           while (i < steps.size() && !steps.get(i).waitOnly) i++;
           if (i == steps.size()) {
             // 标题说明等待，正文已包含抓匀、加水等准备动作。
-            steps.add(new Step(dish, "等待：" + title, minutes > 0 ? minutes : 20, true, minutes == 0));
+            steps.add(new Step(dish, "等待：" + title, 20, true, true).timed(seconds));
             continue;
           }
           target = steps.get(i);
         } else if (TIME.matcher(body).find()) continue;
-        if (minutes > 0 && simmer(dish, title) && !body.matches("(?s).*(?:搅|翻|收汁|不停|不断).*")
+        if (seconds > 0 && simmer(dish, title) && !body.matches("(?s).*(?:搅|翻|收汁|不停|不断).*")
             && !simmer(dish, target.text)) {
-          steps.add(new Step(dish, title, minutes, false, false));
+          steps.add(new Step(dish, title, 0, false, false).timed(seconds));
           continue;
         }
-        if (target.estimated && minutes > 0) {
-          target.minutes = minutes;
-          target.estimated = false;
+        if (target.estimated && seconds > 0) {
+          target.timed(seconds);
           if (target.waitOnly) target.text = "等待：" + title;
+          else if (title.contains("炒") && !target.text.contains(title)) target.text = title + "，" + target.text;
         }
       }
       if (!steps.isEmpty()) break;
@@ -105,7 +153,7 @@ final class CookPlan {
         start.soupPot = true;
         steps.add(i++, start);
         step.waitOnly = true;
-        step.text = waiting(step.text, step.minutes);
+        step.text = waiting(step.text, step.seconds);
       }
     }
     return steps;
@@ -128,9 +176,9 @@ final class CookPlan {
     return WAIT_TIME.matcher(line).replaceAll("").trim();
   }
 
-  private static String waiting(String line, int minutes) {
+  private static String waiting(String line, int seconds) {
     Matcher time = WAIT_TIME.matcher(line);
-    return "等待：" + (time.find() ? time.group() : minutes + "分钟");
+    return "等待：" + (time.find() ? time.group() : seconds % 60 == 0 ? seconds / 60 + "分钟" : seconds + "秒");
   }
 
   private static void splitActions(List<Step> steps, String dish, String group, String title) {
@@ -146,9 +194,18 @@ final class CookPlan {
       if (line.isEmpty() || line.startsWith("#") || line.equals(dish)) continue;
       if (line.matches(".*(?:点赞|收藏|关注|转发|强烈推荐|赶紧学|太好吃|超好吃|一学就会|这样做|这样炒|这样煮|这样炖|分享一道).*")) continue;
       if (pending.isEmpty() && line.matches("(?:泡椒|泡菜|炒菜油|烧烤料|蒸鱼豉油)\\s*(?:适量|少许|[0-9.一二三四五六七八九十半]+(?:克|勺|个|g|ml))?")) continue;
+      // 相邻编号也可能只是在描述上一步快炒的终点，不再启动一次计时。
+      if (pending.isEmpty() && !steps.isEmpty() && (title == null || title.isEmpty())
+          && line.matches("(?:翻?炒)?[到至](?:包菜|菜叶|食材)?(?:稍微|微微|略微|略|微)?(?:变软|发软|变色|断生|透明|金黄|软)(?:即可)?")) {
+        Step last = steps.get(steps.size() - 1);
+        if (!last.waitOnly && last.text.contains("炒")) {
+          last.text += "，" + line;
+          continue;
+        }
+      }
       boolean idle = isWait(line) && !HOT.matcher(line).find();
-      int minutes = NO_WAIT.matcher(line).find() && !HOT.matcher(line).find() ? 0 : duration(line);
-      if (!idle && minutes == 0) {
+      int seconds = durationSeconds(line);
+      if (!idle && seconds == 0) {
         // 动作后的调料、分量及换行说明属于同一步，不逐项计时。
         if (pending.isEmpty() && title == null && !ACTION.matcher(line).find() && !NO_WAIT.matcher(line).find()) continue;
         pending = pending.isEmpty() ? line : pending + "，" + line;
@@ -158,14 +215,14 @@ final class CookPlan {
         String prep = preparation(line);
         if (!pending.isEmpty()) prep = pending + "，" + prep;
         steps.add(new Step(dish, "准备并开始：" + prep, 2, false, true));
-        String wait = minutes > 0 ? waiting(line, minutes) : "等待完成";
-        steps.add(new Step(dish, wait, minutes > 0 ? minutes : 20, true, minutes == 0));
+        String wait = seconds > 0 ? waiting(line, seconds) : "等待完成";
+        steps.add(new Step(dish, wait, 20, true, true).timed(seconds));
       } else {
         if (pending.isEmpty() && title == null && !ACTION.matcher(line).find() && !HOT.matcher(line).find()) continue;
-        if (!pending.isEmpty() && !simmer(dish, line) && pending.matches("(?:加入|放入|加盐|倒入|撒入|淋入).*"))
+        if (!pending.isEmpty() && !simmer(dish, line) && pending.matches("(?:加入|放入|加盐|倒入|撒入|淋入|下(?!锅|面|次|一步)).*"))
           line = pending + "，" + line;
         else addAction(steps, dish, pending, title);
-        steps.add(new Step(dish, line, minutes, false, false));
+        steps.add(new Step(dish, line, 0, false, false).timed(seconds));
       }
       pending = "";
     }
@@ -176,10 +233,17 @@ final class CookPlan {
     if (text.isEmpty() || NO_WAIT.matcher(text).matches()) return;
     // 空标题仍是编号步骤，只有无编号散文才用动作词筛选。
     if (title == null && !ACTION.matcher(text).find() && !HOT.matcher(text).find()) return;
-    steps.add(new Step(dish, text, text.contains("焯") ? 2 : 3, false, true));
+    Step action = new Step(dish, text, text.contains("焯") ? 2 : 3, false, true);
+    String seasoning = "(?:最后|再)?(?:[加放]入?|[撒淋][入上]?)(?:少许|适量|一点)?"
+        + "(?:食?盐|糖|味精|鸡精|胡椒粉|生抽|老抽|酱油|醋|香油|葱花)(?:调味|提鲜)?";
+    if (text.matches(seasoning + "|关火|翻面")) action.seconds = 10;
+    else if (text.matches("(?:" + seasoning + "，?)?(?:翻炒均匀|炒匀|拌匀|出锅|装盘|盛出|调味)")) action.seconds = 30;
+    if (action.seconds < 60) action.minutes = 1;
+    steps.add(action);
   }
 
-  private static int duration(String line) {
+  private static int durationSeconds(String line) {
+    if (NO_WAIT.matcher(line).find() && !HOT.matcher(line).find()) return 0;
     Matcher time = TIME.matcher(line);
     double seconds = 0;
     while (time.find()) {
@@ -187,7 +251,7 @@ final class CookPlan {
       double n = number(time.group(1)) + (unit.contains("半") ? 0.5 : 0);
       seconds += n * (unit.contains("小时") ? 3600 : unit.startsWith("分") ? 60 : 1);
     }
-    return (int) Math.ceil(seconds / 60);
+    return (int) Math.ceil(seconds);
   }
 
   private static double number(String s) {

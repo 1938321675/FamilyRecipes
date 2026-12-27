@@ -247,22 +247,24 @@ public class Main extends Activity {
     };
   }
 
-  private LinearLayout kitchen(int active, String title, Runnable prev) {
+  LinearLayout kitchen(int active, String title, Runnable prev) {
     LinearLayout layout = box(null, false);
     page = box(null, false);
     LinearLayout.LayoutParams content = new LinearLayout.LayoutParams(-1, 0, 1);
-    if (active == 0) {
+    boolean shopping = active == 2 && !picked.isEmpty();
+    boolean cooking = active == 3 && !picked.isEmpty();
+    if (active == 0 || shopping || cooking) {
       layout.addView(page, content);
-      page.setPadding(dp(16), dp(18), dp(16), 0);
+      page.setPadding(dp(16), dp(shopping || cooking ? 4 : 18), dp(16), 0);
     } else {
       ScrollView scroll = new ScrollView(this);
       layout.addView(scroll, content);
       scroll.addView(page);
       pad(page, 16, 18);
     }
-    LinearLayout head = box(page, true);
-    grow(label(head, title, 28, INK));
-    gap(page, 16);
+    LinearLayout head = box(shopping ? box(page, false) : page, true);
+    grow(label(head, title, shopping || cooking ? 22 : 28, INK));
+    if (!shopping) gap(page, cooking ? 5 : 16);
     LinearLayout nav = box(layout, true);
     nav.setBackgroundColor(WHITE);
     pad(nav, 8, 6);
@@ -282,6 +284,10 @@ public class Main extends Activity {
       text.setGravity(Gravity.CENTER);
       if (on) text.setTypeface(Typeface.DEFAULT_BOLD);
     }
+    if (shopping) layout.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+      int height = b - t - v.getPaddingTop() - v.getPaddingBottom();
+      nav.setVisibility(height < dp(245) ? View.GONE : View.VISIBLE);
+    });
     show(layout, prev);
     layout.setFocusableInTouchMode(true);
     layout.requestFocus();
@@ -505,14 +511,14 @@ public class Main extends Activity {
   }
 
   // 仅绘制到可见区域时才取缩略图，卡片本身不持有整库位图。
-  private void cover(LinearLayout parent, Recipe r, int index, boolean large) {
+  void cover(LinearLayout parent, Recipe r, int index, boolean large) {
     FrameLayout frame = new FrameLayout(this);
     parent.addView(frame, large ? -1 : dp(64), dp(large ? 142 : 64));
     bg(frame, 0xffe8eddd, large ? 0 : 13);
     frame.setClipToOutline(true);
     int size = dp(large ? 50 : 28);
     frame.addView(drawing(3, 0xff859e7f), new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
-    if (r.images.isEmpty()) return;
+    if (index < 0 || index >= r.images.size()) return;
     ImageView photo = new ImageView(this) {
       final Rect bounds = new Rect();
       boolean visible;
@@ -1826,7 +1832,7 @@ public class Main extends Activity {
     else startCooking(choices());
   }
 
-  private void planDay() {
+  void planDay() {
     navigate(1);
   }
 
@@ -1896,17 +1902,45 @@ public class Main extends Activity {
     List<List<Step>> dishes = new ArrayList<>();
     Map<String, Recipe> recipes = recipesById();
     List<String> names = new ArrayList<>();
+    List<Recipe> sources = new ArrayList<>();
+    List<Integer> images = new ArrayList<>();
     // 按菜谱顺序只走一次子菜，整篇与单选命中同一行时只排一次。
     for (Map.Entry<String, String[]> e : all.entrySet()) {
       String[] item = e.getValue();
       if (e.getKey().equals(item[2] + "#all")) continue;
       if (!picked.contains(e.getKey()) && !picked.contains(item[2] + "#all")) continue;
-      String dish = item.length > 3 ? item[3] : item[0];
-      names.add(dish);
-      Recipe recipe = recipes.get(e.getKey());
-      dishes.add(new ArrayList<>(CookPlan.parse(dish, item[1], recipe == null ? "" : recipe.photoText())));
+      Recipe recipe = recipes.get(item[2]);
+      boolean child = item.length > 3;
+      String dish = child ? item[3] : item[0];
+      // 子菜不能回退到整篇图片文字，否则可能把相邻菜的步骤拼进来。
+      String photos = child ? "" : recipe.photoText();
+      List<String[]> parts = child ? Collections.emptyList() : CookPlan.collection(dish, item[1]);
+      if (parts.isEmpty() && !photos.isEmpty()) parts = CookPlan.collection(dish, photos);
+      if (parts.isEmpty()) {
+        names.add(dish);
+        sources.add(recipe);
+        int image = child ? Integer.parseInt(item[4]) : 0;
+        images.add(recipe.images.isEmpty() ? -1 : image);
+        dishes.add(new ArrayList<>(CookPlan.parse(dish, item[1], photos)));
+      } else {
+        for (int i = 0; i < parts.size(); i++) {
+          String[] part = parts.get(i);
+          names.add(part[0]);
+          sources.add(recipe);
+          images.add(recipe.images.isEmpty() ? -1 : dishImage(recipe, parts.size(), i + 1));
+          dishes.add(new ArrayList<>(CookPlan.parse(part[0], part[1])));
+        }
+      }
     }
-    cookingPage(dishes, names);
+    org.json.JSONArray signature = new org.json.JSONArray(new TreeSet<>(picked));
+    for (int i = 0; i < dishes.size(); i++) {
+      signature.put(sources.get(i).dir.getName()).put(names.get(i)).put(dishes.get(i).size());
+      for (Step step : dishes.get(i))
+        signature.put(step.text).put(step.seconds).put(stepKind(step)).put(step.estimated);
+    }
+    String planKey = todayKey() + ":" + UUID.nameUUIDFromBytes(
+        signature.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    new CookAssistant(this, dishes, names, sources, images, planKey).show();
   }
 
   private static final String[] STEP_KINDS = {"动手", "汤锅动手", "汤锅慢炖", "离锅等待"};
@@ -1916,76 +1950,23 @@ public class Main extends Activity {
     return step.soupPot ? 1 : 0;
   }
 
-  private void cookingPage(List<List<Step>> dishes, List<String> names) {
-    List<Step> timeline = CookPlan.schedule(dishes);
-    int total = 0, serial = 0;
-    Map<Step, List<Step>> owners = new IdentityHashMap<>();
-    for (List<Step> dish : dishes) for (Step step : dish) {
-      owners.put(step, dish);
-      total = Math.max(total, step.start + step.minutes);
-      serial += step.minutes;
-    }
-    kitchen(3, "做菜顺序", this::planDay);
-    LinearLayout overview = card(page);
-    bg(overview, PALE, 20);
-    label(overview, "预计 " + total + " 分钟", 23, INK);
-    label(overview, "一人双锅（汤锅＋炒锅） · 比逐道做节约 " + (serial - total) + " 分钟", 15, GREEN);
-
-    gap(page, 10);
-    label(page, "从 0 分钟算起。动手步骤一次做一项。离锅等待不占锅；汤锅慢炖时可穿插炒菜，需留意火候和水量。", 14, MUTED);
-    label(page, "时间仅供参考，请核对步骤、火候和熟度。调整仅本次有效，离开此页后不保留，不改原谱。", 14, ORANGE);
-    Runnable redraw = () -> cookingPage(dishes, names);
-    for (int i = 0; i < dishes.size(); i++) {
-      List<Step> dish = dishes.get(i);
-      if (!dish.isEmpty()) continue;
-      String name = names.get(i);
-      gap(page, 12);
-      action(page, "＋ 为「" + name + "」添加步骤", false, () -> editStep(dish, name, 0, null, redraw));
-    }
-    for (Step step : timeline) {
-      List<Step> dish = owners.get(step);
-      int index = dish.indexOf(step);
-      LinearLayout line = box(page, true);
-      line.setGravity(Gravity.TOP);
-      View rail = new View(this) {
-        protected void onDraw(Canvas c) {
-          Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-          paint.setColor(0xffccdbcc);
-          c.drawRect(dp(6), 0, dp(8), getHeight(), paint);
-          paint.setColor(step.waitOnly ? MUTED : GREEN);
-          c.drawCircle(dp(7), dp(34), dp(5), paint);
-        }
-      };
-      line.addView(rail, dp(22), -1);
-      LinearLayout card = box(line, false);
-      ((LinearLayout.LayoutParams) card.getLayoutParams()).topMargin = dp(10);
-
-      bg(card, WHITE, 16);
-      pad(card, 14, 12);
-      LinearLayout head = box(card, true);
-      grow(label(head, step.start + "–" + (step.start + step.minutes) + " 分钟", 19, GREEN));
-      TextView kind = label(head, STEP_KINDS[stepKind(step)], 14, step.waitOnly ? GREEN : WHITE);
-      bg(kind, step.waitOnly ? PALE : GREEN, 10);
-      pad(kind, 10, 5);
-      gap(card, 6);
-      label(card, step.dish + "  ·  第 " + (index + 1) + " 步", 16, INK).setTypeface(Typeface.DEFAULT_BOLD);
-      label(card, step.text, 17, INK);
-      label(card, step.minutes + " 分钟" + (step.estimated ? "（估算）" : ""), 14, step.estimated ? ORANGE : MUTED);
-      gap(card, 8);
-      pair(card, "＋ 添加步骤", () -> editStep(dish, step.dish, index, null, redraw),
-          "修改步骤", () -> editStep(dish, step.dish, index, step, redraw));
-    }
-  }
-
-  private void editStep(List<Step> dish, String name, int index, Step old, Runnable redraw) {
+  void editStep(List<Step> dish, String name, int index, Step old, Runnable redraw) {
     ScrollView scroll = new ScrollView(this);
     LinearLayout form = box(null, false);
     scroll.addView(form);
     pad(form, 20, 10);
     EditText text = input(form, "填写具体做法", old == null ? "" : old.text, true);
-    label(form, "时长（分钟）", 15, GREEN);
-    EditText minutes = input(form, "正整数", old == null ? "" : String.valueOf(old.minutes), false);
+    label(form, "时长", 15, GREEN);
+    LinearLayout time = box(form, true);
+    EditText minutes = input(time, "0", old == null ? "" : String.valueOf(old.seconds / 60), false);
+    grow(minutes);
     minutes.setInputType(InputType.TYPE_CLASS_NUMBER);
+    pad(label(time, "分", 15, GREEN), 6, 0);
+    EditText seconds = input(time, "0", old == null ? "" : String.valueOf(old.seconds % 60), false);
+    grow(seconds);
+    seconds.setInputType(InputType.TYPE_CLASS_NUMBER);
+    pad(label(time, "秒", 15, GREEN), 6, 0);
+    gap(form, 10);
     label(form, "步骤类型", 15, GREEN);
     RadioGroup kinds = new RadioGroup(this);
     form.addView(kinds);
@@ -2012,13 +1993,20 @@ public class Main extends Activity {
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
       String content = text.getText().toString().trim();
       if (content.isEmpty()) { text.setError("请填写做法"); return; }
-      int duration;
-      try { duration = Integer.parseInt(minutes.getText().toString()); }
-      catch (NumberFormatException ex) { duration = 0; }
-      if (duration < 1 || duration > 10080) { minutes.setError("请输入 1 至 10080 分钟"); return; }
-      boolean estimated = old != null && old.estimated && duration == old.minutes;
+      int min, sec;
+      try {
+        min = minutes.length() == 0 ? 0 : Integer.parseInt(minutes.getText().toString());
+        sec = seconds.length() == 0 ? 0 : Integer.parseInt(seconds.getText().toString());
+      } catch (NumberFormatException ex) { minutes.setError("请输入有效时长"); return; }
+      if (sec < 0 || sec > 59) { seconds.setError("请输入 0 至 59 秒"); return; }
+      if (min < 0 || min > 10080 || (min == 0 && sec == 0) || (min == 10080 && sec > 0)) {
+        minutes.setError("时长应为 1 秒至 7 天"); return;
+      }
+      int duration = min * 60 + sec;
+      boolean estimated = old != null && old.estimated && duration == old.seconds;
       int kind = kinds.indexOfChild(kinds.findViewById(kinds.getCheckedRadioButtonId()));
-      Step step = new Step(name, content, duration, kind >= 2, estimated);
+      Step step = new Step(name, content, (duration + 59) / 60, kind >= 2, estimated);
+      step.seconds = duration;
       step.soupPot = kind == 1 || kind == 2;
       if (old == null) dish.add(dish.isEmpty() || before.isChecked() ? index : index + 1, step);
       else dish.set(index, step);
@@ -2049,7 +2037,10 @@ public class Main extends Activity {
 
   private void grocery(LinearLayout list, String[] item, boolean done, Runnable redraw) {
     LinearLayout row = box(list, true);
-    row.setMinimumHeight(dp(46));
+    grow(row);
+    row.setMinimumHeight(dp(58));
+    bg(row, WHITE, 14);
+    pad(row, 9, 7);
     TextView mark = label(row, done ? "✓" : "", 14, WHITE);
     mark.setGravity(Gravity.CENTER);
     GradientDrawable circle = new GradientDrawable();
@@ -2058,12 +2049,13 @@ public class Main extends Activity {
     circle.setStroke(dp(1), done ? GREEN : 0xff95ac97);
     mark.setBackground(circle);
     mark.setLayoutParams(new LinearLayout.LayoutParams(dp(21), dp(21)));
-    TextView name = label(row, item[0], 16, done ? MUTED : INK);
-    grow(name);
-    pad(name, 10, 6);
+    row.addView(new Space(this), dp(8), 1);
+    LinearLayout detail = box(row, false);
+    grow(detail);
+    TextView name = label(detail, item[0], 16, done ? MUTED : INK);
+    name.setTypeface(Typeface.DEFAULT_BOLD);
     if (done) name.setPaintFlags(name.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-    TextView amount = label(row, item[1], 15, MUTED);
-    amount.setMaxWidth(dp(110));
+    if (!item[1].isEmpty()) label(detail, item[1], 14, done ? MUTED : GREEN);
     row.setOnClickListener(v -> {
       if (done) checkedItems.remove(itemKey(item)); else checkedItems.add(itemKey(item));
       savePlan();
@@ -2082,24 +2074,65 @@ public class Main extends Activity {
       List<String[]> single = Shopping.build(Collections.singletonList(all.get(k)[1]));
       if (single.isEmpty()) unknown.add(all.get(k)[0]);
     }
-    LinearLayout summary = card(page);
-    bg(summary, PALE, 20);
+    LinearLayout top = (LinearLayout) head.getParent();
+    LinearLayout summary = box(top, false);
     LinearLayout status = box(summary, true);
-    TextView count = label(status, "", 19, INK);
+    TextView count = label(status, "", 16, INK);
     grow(count);
     TextView menu = label(status, "查看今日菜单  ›", 14, GREEN);
     pad(menu, 2, 10);
     menu.setOnClickListener(v -> today(this::shoppingPage));
-    gap(summary, 6);
     FrameLayout track = new FrameLayout(this);
-    bg(track, WHITE, 6);
-    summary.addView(track, -1, dp(8));
+    bg(track, PALE, 6);
+    summary.addView(track, -1, dp(4));
     View fill = new View(this);
     bg(fill, GREEN, 6);
     track.addView(fill, -1, -1);
-    LinearLayout listBox = box(page, false);
-    boolean[] expanded = {false};
+    HorizontalScrollView filters = new HorizontalScrollView(this);
+    filters.setHorizontalScrollBarEnabled(false);
+    pad(filters, 0, 6);
+    page.addView(filters, -1, -2);
+    LinearLayout tabs = box(null, true);
+    filters.addView(tabs);
+    ScrollView scroll = new ScrollView(this);
+    page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    LinearLayout body = box(null, false);
+    scroll.addView(body);
+    LinearLayout listBox = box(body, false);
     final Runnable[] redraw = new Runnable[1];
+    int[] selected = {0};
+    int doneTab = GROUPS.length + 1;
+    for (int i = 0; i <= doneTab; i++) {
+      int index = i;
+      TextView tab = action(tabs, "", false, () -> {
+        selected[0] = index;
+        redraw[0].run();
+        scroll.scrollTo(0, 0);
+      });
+      tab.setMinHeight(dp(40));
+      pad(tab, 10, 5);
+      ((LinearLayout.LayoutParams) tab.getLayoutParams()).rightMargin = dp(6);
+    }
+    boolean[] narrow = {getResources().getConfiguration().screenWidthDp < 320};
+    // 横屏或键盘压缩高度时优先留出输入行和可滚动区域。
+    page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+      int height = b - t;
+      boolean wide = r - l >= dp(540);
+      if (wide != (top.getOrientation() == LinearLayout.HORIZONTAL)) {
+        top.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        if (wide) grow(head);
+        else head.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        summary.setLayoutParams(new LinearLayout.LayoutParams(wide ? dp(250) : -1, -2));
+        pad(summary, wide ? 8 : 0, 0);
+      }
+      top.setVisibility(height < dp(195) ? View.GONE : View.VISIBLE);
+      summary.setVisibility(!wide && height < dp(265) ? View.GONE : View.VISIBLE);
+      filters.setVisibility(height < dp(155) ? View.GONE : View.VISIBLE);
+      if (narrow[0] != (r - l < dp(320))) {
+        narrow[0] = r - l < dp(320);
+        redraw[0].run();
+      }
+    });
     redraw[0] = () -> {
       listBox.removeAllViews();
       List<String[]> bought = new ArrayList<>();
@@ -2112,27 +2145,41 @@ public class Main extends Activity {
       count.setText("已买 " + bought.size() + "/" + items.size());
       fill.setPivotX(0);
       fill.setScaleX(items.isEmpty() ? 0 : (float) bought.size() / items.size());
-      for (int i = 0; i < GROUPS.length; i++) {
-        if (groups.get(i).isEmpty()) continue;
-        LinearLayout block = card(listBox);
-        pad(block, 14, 7);
-        TextView title = label(block, GROUPS[i] + "  ·  " + groups.get(i).size(), 15, GREEN);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        pad(title, 0, 6);
-        for (String[] item : groups.get(i)) grocery(block, item, false, redraw[0]);
+      List<String[]> remaining = new ArrayList<>();
+      for (List<String[]> group : groups) remaining.addAll(group);
+      groups.add(0, remaining);
+      groups.add(bought);
+      for (int i = 0; i <= doneTab; i++) {
+        TextView tab = (TextView) tabs.getChildAt(i);
+        String title = i == 0 ? "全部未买" : i == doneTab ? "已买" : GROUPS[i - 1];
+        tab.setText(title + " " + groups.get(i).size());
+        boolean on = selected[0] == i;
+        tab.setSelected(on);
+        tab.setTextColor(on ? WHITE : GREEN);
+        bg(tab, on ? GREEN : PALE, 16);
       }
-      if (!bought.isEmpty()) {
-        LinearLayout block = card(listBox);
-        TextView toggle = label(block, "已买  ·  " + bought.size() + (expanded[0] ? "     收起  ∧" : "     展开  ﹀"), 16, GREEN);
-        pad(toggle, 0, 8);
-        toggle.setOnClickListener(v -> { expanded[0] = !expanded[0]; redraw[0].run(); });
-        if (expanded[0]) for (String[] item : bought) grocery(block, item, true, redraw[0]);
+      boolean done = selected[0] == doneTab;
+      List<String[]> visible = groups.get(selected[0]);
+      if (visible.isEmpty()) {
+        String tip = items.isEmpty() ? "暂未从文字中识别出食材，可在下方手动添加。"
+            : done ? "还没有已买食材。" : remaining.isEmpty() ? "全部买齐了，可在「已买」中查看或撤销。"
+            : "该分类暂无未买食材。";
+        pad(label(listBox, tip, 15, MUTED), 4, 12);
       }
-      if (items.isEmpty()) label(listBox, "暂未从文字中识别出食材，可在下方手动添加。", 15, MUTED);
+      for (int i = 0; i < visible.size();) {
+        LinearLayout row = box(listBox, true);
+        grocery(row, visible.get(i++), done, redraw[0]);
+        if (!narrow[0]) {
+          row.addView(new Space(this), dp(8), 1);
+          if (i < visible.size()) grocery(row, visible.get(i++), done, redraw[0]);
+          else row.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
+        }
+        gap(listBox, 7);
+      }
     };
 
-    gap(page, 10);
     LinearLayout manualRow = box(page, true);
+    pad(manualRow, 0, 5);
     EditText addIn = new EditText(this);
     addIn.setSingleLine();
     addIn.setHint("补充食材，如 葱花1把");
@@ -2163,10 +2210,9 @@ public class Main extends Activity {
       }
     }
     redraw[0].run();
-    gap(page, 16);
 
     if (!unknown.isEmpty()) {
-      LinearLayout warn = card(page);
+      LinearLayout warn = card(body);
       label(warn, "以下菜谱未识别出食材，请核对图片或手动补充：", 14, ORANGE);
       for (String name : unknown) label(warn, "· " + name, 14, MUTED);
     }

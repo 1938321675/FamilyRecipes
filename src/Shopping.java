@@ -21,6 +21,9 @@ final class Shopping {
   private static final Pattern ACTION = Pattern.compile(
       "卷进|裹上?|撕条|爆香|煎|一起炒|翻炒|炒|煸|焯水|泡软|泡(?=\\s*\\d)|洗净|切[片丝块丁条段]|过筛|腌制?|炸香|收汁|拌匀|抓匀|泼油|加入?|放入?|倒入|倒回|打散|打入|煮|炖|焖");
   private static final Pattern SEASONING = Pattern.compile("蒜末|葱花|姜末|葱|姜|蒜|辣酱|生抽|老抽|蚝油|盐|糖|鸡精|味精|淀粉");
+  private static final String FOOD_LABEL = "(?:食材准备|准备食材|所需食材|食材|用料|材料|主料|配料|辅料|调料|调味料|腌料)";
+  private static final Pattern COMMENT = Pattern.compile(
+      "避免|不要|不必|无需|刮油|解腻|减脂|真香|太香|炫(?=\\s*" + NUM + ")|(?:我|你|全家)(?:能|可以|都爱)");
   private static final Pattern NON = Pattern.compile(
       "^(?:水|开水|清水|温水|食用油|油|热油|热锅|锅中|锅里|锅内|一起|最后|然后|再|汁|料汁|调味汁)?$"
           + "|.*(?:出锅|即可|备用|断生|金黄|熟透|表面|两面|火候|颜色|焖煮|大火|小火|中火|方法|步骤|做法|时间|浮沫|油温|浓稠|分钟|小时|秒|计时|下饭|好做|舒服|美味|简单|好香|一定|今天|每道|不知道).*" );
@@ -56,7 +59,14 @@ final class Shopping {
   private static String cleanName(String raw) {
     if (DESCRIPTION.matcher(raw).find()) return "";
     String s = LEAD.matcher(raw.trim()).replaceFirst("");
-    if (!s.matches("[一-龥]{1,8}") || NON.matcher(s).matches()) return "";
+    if (s.endsWith("调味")) {
+      // 只剥离明确调料后的动作，不从含混的文字中猜食材。
+      s = s.substring(0, s.length() - 2);
+      if (!s.matches(".*(?:调味料|酱|粉|醋|油)") && !SEASONING.matcher(s).matches()) return "";
+    }
+    // 数量不能把标题、数词、分配词或孤立的加工残片变成食材。
+    if (!s.matches("[一-龥]{1,8}") || NON.matcher(s).matches()
+        || s.matches(FOOD_LABEL) || s.matches(NUM + "|.*每.*|[籽芯蒂壳皮核]")) return "";
     return s;
   }
 
@@ -101,7 +111,7 @@ final class Shopping {
   private static void parsePiece(String piece, boolean allowBare, Map<String, List<String>> items) {
     Matcher m = QTY.matcher(piece);
     if (!m.find()) {
-      if (allowBare) record(items, piece, null);
+      if (allowBare || piece.trim().endsWith("调味")) record(items, piece, null);
       return;
     }
     // 取右侧名称后向前推进，下一组用量不能再借用同一个名称。
@@ -136,6 +146,8 @@ final class Shopping {
       sentence = sentence.replaceFirst("^\\s*(?:要么(?:[跟和]我一样)?|[跟和]我一样)用", "加入");
       boolean list = inFood || bullet || sentence.matches(".*[+＋、和与].*");
       for (String piece : sentence.split("[+＋、和与]+")) {
+        // 先排除提示或宣传，避免把“不要加入…”拆成一次真实加料。
+        if (COMMENT.matcher(piece).find()) continue;
         Matcher action = ACTION.matcher(piece);
         int from = 0;
         boolean ingredient = list;
@@ -162,7 +174,7 @@ final class Shopping {
         // 先去掉加工定语，避免误判为步骤或在动作切分后留下“水分的…”等残片。
         t = PREPARED.matcher(t).replaceAll("");
         if (t.isEmpty()) continue;
-        boolean heading = t.matches("^(?:[一二三四五六七八九十0-9]+[、.．]\\s*)?(食材准备|准备食材|所需食材|食材|用料|材料|主料|配料|辅料|调料|调味料|腌料)\\s*(?:[：:](.*))?$");
+        boolean heading = t.matches("^(?:[一二三四五六七八九十0-9]+[、.．]\\s*)?" + FOOD_LABEL + "\\s*(?:[：:](.*))?$");
         if (heading) {
           inFood = true;
           if (t.contains("：") || t.contains(":")) parseClause(t.replaceFirst("^[^：:]*[：:]", ""), true, foods);
