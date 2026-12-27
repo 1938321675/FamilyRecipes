@@ -1100,30 +1100,47 @@ public class Main extends Activity {
     }
     boolean photos = !pictures.images.isEmpty();
     String raw = compact(text);
-    boolean hasReadings = whole && !r.photoText().isEmpty();
+    List<String> readings = new ArrayList<>();
+    if (whole || !child[4].startsWith("photo:")) {
+      for (String image : pictures.images) {
+        String value = r.readings.get(image);
+        if (value != null && !value.trim().isEmpty()) readings.add(value);
+      }
+    }
+    boolean hasReadings = whole && !readings.isEmpty();
     boolean photoCollection = !dishes.isEmpty() && dishes.get(0)[4].startsWith("photo:");
     int[] index = {0};
     Runnable open = () -> view(pictures, index[0], restore);
     if (photos) gallery(content, pictures, index, open, raw.isEmpty() && !hasReadings && dishes.isEmpty());
     if (photos) gap(content, 8);
-    if (whole && !readOnly) {
-      if (!result.isEmpty()) label(content, result, 14, MUTED);
-      if (needsReading(r)) {
-        int missing = 0;
-        for (String image : r.images) if (!r.readings.containsKey(image)) missing++;
-        if (!hasReadings && result.isEmpty()) label(content, "暂无图片文字，可离线识别本机已保存的图片", 14, MUTED);
-        action(content, hasReadings ? "补识别剩余 " + missing + " 张图（保留已有文字）" : "识别图片文字",
-            false, () -> supplement(r));
-      }
-    }
+    if (whole && !readOnly && !result.isEmpty()) say(result);
     LinearLayout tabs = box(content, true);
     Swipe pages = new Swipe();
-    int cookingPage = 0;
+    TextView method = null;
     if (!raw.isEmpty() || hasReadings || !dishes.isEmpty()) {
       content.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
-      List<TextView> photoTitles = new ArrayList<>();
-      if (!dishes.isEmpty()) {
-        LinearLayout list = section(tabs, pages, "合集目录 · " + dishes.size() + " 道");
+      if (dishes.isEmpty()) {
+        Import.Detail recipe = Import.detail(whole ? r.title : title, text, readings);
+        if (!recipe.empty()) {
+          LinearLayout list = section(tabs, pages, "菜谱");
+          if (recipe.fromImage || !whole && child[4].startsWith("photo:"))
+            label(list, "图片识别内容，请对照原图核实用量和时间。", 13, MUTED);
+          if (!recipe.foods.isEmpty()) {
+            label(list, recipe.portion.isEmpty() ? "食材" : "食材 · " + recipe.portion, 19, GREEN);
+            checklist(list, recipe.foods);
+          }
+          if (!recipe.steps.isEmpty()) {
+            method = label(list, "做法", 19, GREEN);
+            instructions(list, recipe.steps);
+          }
+          if (!recipe.tips.isEmpty()) {
+            label(list, "技巧", 19, GREEN);
+            prose(card(list), recipe.tips);
+          }
+        }
+      } else {
+        LinearLayout list = section(tabs, pages, "合集目录");
+        label(list, "共 " + dishes.size() + " 道", 14, MUTED);
         int n = 1;
         for (String[] dish : dishes) {
           Runnable showDish = () -> detail(r, dish, restore, readOnly, "");
@@ -1133,7 +1150,6 @@ public class Main extends Activity {
           if (photoCollection) {
             int image = Integer.parseInt(dish[2]);
             item = action(row, dish[0] + " · 图 " + (image + 1), hit, () -> view(r, image, restore));
-            photoTitles.add(item);
             action(row, "详情 ›", false, showDish);
           } else item = action(row, n++ + "    " + dish[0] + "   ›", hit, showDish);
           grow(item);
@@ -1142,6 +1158,7 @@ public class Main extends Activity {
           gap(list, 8);
         }
       }
+      if (!raw.isEmpty()) prose(card(section(tabs, pages, "原文")), raw);
       if (hasReadings) {
         LinearLayout list = section(tabs, pages, "图片文字");
         label(list, "本机识别，食材用量和时间请核对原图。", 14, MUTED);
@@ -1151,17 +1168,17 @@ public class Main extends Activity {
           if (value == null || value.isEmpty()) continue;
           gap(list, 8);
           LinearLayout block = card(list), row = box(block, true);
-          grow(action(row, "图 " + (i + 1) + " · 看原图", false, () -> view(r, pos, restore)));
+          imageTool(row, "原图 " + (i + 1), () -> view(r, pos, restore));
           TextView words = label(block, "", 17, BODY);
           words.setTextIsSelectable(true);
           words.setText(highlight(value));
           if (readOnly) continue;
-          action(block, "重新识别图 " + (pos + 1), false, () ->
+          imageTool(row, "重新识别", () ->
               new AlertDialog.Builder(this).setTitle("重新识别图 " + (pos + 1) + "？")
                   .setMessage("识别成功后会替换这张图的现有文字，包括手动校对的内容。其他图片不变。")
                   .setNegativeButton("取消", null)
                   .setPositiveButton("重新识别", (d, w) -> supplement(r, image)).show());
-          action(row, "校对", false, () -> {
+          imageTool(row, "校对", () -> {
             LinearLayout form = box(null, false);
             EditText edit = input(form, "图片文字", r.readings.get(image), true);
             edit.setMaxLines(10);
@@ -1176,33 +1193,13 @@ public class Main extends Activity {
                     say("保存失败");
                     return;
                   }
-                  words.setText(highlight(updated));
-                  if (photoCollection) {
-                    List<String[]> fresh = r.children();
-                    if (fresh.isEmpty()) { detail(r); return; }
-                    for (int j = 0; j < fresh.size(); j++) {
-                      String[] dish = dishes.get(j);
-                      dish[0] = fresh.get(j)[0];
-                      dish[1] = fresh.get(j)[1];
-                      photoTitles.get(j).setText(dish[0] + " · 图 " + (j + 2));
-                    }
-                  }
+                  detail(r, null, prev, false, "");
                 }).show();
           });
         }
       }
-      boolean structured = false;
-      if (dishes.isEmpty() && (!whole || Import.dishCount(r.title) < 2)) {
-        List<String[]> ingredients = Import.ingredients(text);
-        List<String[]> steps = Import.cooking(text);
-        if (!ingredients.isEmpty()) checklist(section(tabs, pages, "食材清单"), ingredients);
-        cookingPage = pages.getChildCount();
-        structured = !steps.isEmpty();
-        if (structured) instructions(section(tabs, pages, "制作步骤"), steps);
-      }
-      if (!raw.isEmpty()) prose(card(section(tabs, pages, "原文")), raw);
       pages.swipe = delta -> select(tabs, pages, pages.getDisplayedChild() + delta);
-      select(tabs, pages, hasReadings && structured ? 1 : 0);
+      select(tabs, pages, 0);
     } else if (!photos) {
       label(card(content), readOnly ? "暂无做法或图片。" : "暂无做法，点上方「编辑」补充正文或图片。", 16, MUTED);
       return;
@@ -1211,14 +1208,25 @@ public class Main extends Activity {
     pad(footer, 14, 10);
     TextView start = action(footer, "开始做菜  ·  " + (photos ? "大图" : "文字") + "常亮", true, open);
     if (!photos) {
-      int target = cookingPage;
+      TextView target = method;
       start.setOnClickListener(v -> {
         boolean on = !layout.getKeepScreenOn();
         layout.setKeepScreenOn(on);
         start.setText(on ? "结束做菜  ·  屏幕常亮中" : "开始做菜  ·  文字常亮");
-        if (on) select(tabs, pages, target);
+        if (on) {
+          select(tabs, pages, 0);
+          if (target != null) ((ScrollView) pages.getChildAt(0)).smoothScrollTo(0, target.getTop());
+        }
       });
     }
+  }
+
+  private void imageTool(LinearLayout row, String title, Runnable click) {
+    TextView tool = label(row, title, 14, GREEN);
+    grow(tool);
+    tool.setGravity(Gravity.CENTER);
+    tool.setMinHeight(dp(42));
+    tool.setOnClickListener(v -> click.run());
   }
 
   TextView icon(LinearLayout parent, String symbol, String description) {

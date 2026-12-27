@@ -331,6 +331,159 @@ final class Import {
     else if (!title.isEmpty()) out.add(new String[] {"", title});
   }
 
+  // 只整理详情展示，不改导入原文，也不把做菜助手的估时、等待动作写成步骤。
+  static final class Detail {
+    List<String[]> foods = new ArrayList<>(), steps = new ArrayList<>();
+    String tips = "", portion = "";
+    boolean fromImage;
+
+    boolean empty() { return foods.isEmpty() && steps.isEmpty() && tips.isEmpty(); }
+  }
+
+  private static final Pattern PORTION = Pattern.compile(
+      "^[【（(]?\\s*([0-9一二两三四五六七八九十~～至-]+\\s*人份?\\s*配餐量)\\s*[】）)]?\\s*[:：]?\\s*(.*)$");
+  private static final Pattern TIP = Pattern.compile(HEADING
+      + "(?:小贴士|小技巧|技巧|烹饪技巧|注意事项|温馨提示|提示|小窍门|Tips)】?\\s*(?:[:：]\\s*(.*))?$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern OPERATION = Pattern.compile(
+      "洗净|泡发|浸泡|切[薄厚细大小]?[成块片段丁丝碎开]|打散|抓匀|拌匀|搅拌|焯水|腌制|热锅|锅中|入锅|下锅|放入|加入|倒入|加水|加盐|"
+          + "翻炒|炒至|煎至|煮开|烧开|炖煮|盖上|[大中小]火|收汁|关火|出锅|装盘|盛出|[蒸煮焖炖烤腌]\\s*[0-9一二三四五六七八九十半]");
+
+  private static boolean multiple(String source) {
+    return dishCount(source) > 1 || source.contains("合集");
+  }
+
+  static Detail detail(String title, String text, List<String> photos) {
+    if (multiple(title) || multiple(text)) return new Detail();
+    Detail result = organize(text);
+    Detail image = organizePhotos(title, text, photos);
+    if (result.foods.isEmpty() && !image.foods.isEmpty()) {
+      result.foods = image.foods;
+      result.portion = image.portion;
+      result.fromImage = true;
+    }
+    if (result.steps.isEmpty() && !image.steps.isEmpty()) {
+      result.steps = image.steps;
+      result.fromImage = true;
+    }
+    if (result.tips.isEmpty() && !image.tips.isEmpty()) {
+      result.tips = image.tips;
+      result.fromImage = true;
+    }
+    if (result.foods.isEmpty() && !result.steps.isEmpty()) {
+      StringBuilder actions = new StringBuilder();
+      for (String[] step : result.steps) actions.append(step[1]).append('\n');
+      for (String[] item : Shopping.build(Collections.singletonList(actions.toString())))
+        result.foods.add(new String[] {"", item[0], item[1]});
+    }
+    return result;
+  }
+
+  private static Detail organizePhotos(String title, String text, List<String> photos) {
+    // 只接续同菜图片；同一张图的重复识别不再追加。
+    Detail result = new Detail();
+    if (photos.isEmpty()) return result;
+    String name = shortName("", title), firstName = "";
+    StringBuilder joined = new StringBuilder();
+    for (String page : new LinkedHashSet<>(photos)) {
+      if (page == null || page.trim().isEmpty() || page.trim().equals(text.trim())) continue;
+      if (multiple(page)) return result;
+      String first = page.trim().split("[\\r\\n]", 2)[0];
+      if (!OPERATION.matcher(first).find() && !STEP.matcher(first).matches()) {
+        String dish = shortName("", first);
+        if (!dish.isEmpty()) {
+          if (!firstName.isEmpty() && !dish.equals(firstName)) return result;
+          if (!name.isEmpty() && !name.contains(dish) && !dish.contains(name)) return result;
+          firstName = dish;
+        }
+      }
+      joined.append(page).append('\n');
+    }
+    return organize(joined.toString());
+  }
+
+  private static final Pattern INLINE_METHOD = Pattern.compile(
+      "^【?(?:做法|制作步骤|步骤|制作方法|视频步骤)】?\\s*[:：]\\s*(.*)$");
+
+  private static Detail organize(String source) {
+    Detail out = new Detail();
+    StringBuilder body = new StringBuilder(), tips = new StringBuilder();
+    List<String[]> plain = new ArrayList<>();
+    boolean method = false, explicit = false, tip = false, numbered = false;
+    boolean continuation = false;
+    for (String raw : source.replaceAll("[，,。；; ]+(?=(?:做法|步骤|小贴士|技巧)[:：])", "\n")
+        .replaceAll("[|｜]\\s*(?=[0-9一二两三四五六七八九十]+人份?配餐量)", "\n")
+        .split("[\\r\\n]+")) {
+      String line = raw.trim();
+      if (line.isEmpty() || line.matches("(?:[#＃]|关注我|记得关注|点赞收藏|（#).*")) continue;
+      Matcher portion = PORTION.matcher(line);
+      if (portion.matches()) {
+        if (!out.portion.isEmpty() || method) return new Detail();
+        out.portion = portion.group(1);
+        line = "食材：" + portion.group(2);
+      }
+      Matcher hint = TIP.matcher(line);
+      if (hint.matches()) {
+        tip = true;
+        line = hint.group(1);
+        if (line == null) continue;
+      }
+      Matcher inline = INLINE_METHOD.matcher(line);
+      boolean hasInline = inline.matches();
+      if (METHOD.matcher(line).matches() || hasInline || line.equals("视频步骤")) {
+        if (explicit || tip || numbered) return new Detail();
+        if (!method) body.append("做法\n");
+        plain.clear();
+        continuation = false;
+        explicit = method = true;
+        if (!hasInline || inline.group(1).isEmpty()) continue;
+        line = inline.group(1);
+      }
+      boolean sentenceEnd = line.matches(".*[。；;！!]$");
+      if (!out.portion.isEmpty() && !method && !tip && !numbered && !STEP.matcher(line).matches())
+        line = line.replaceAll("(?<=[克个根片块斤勺瓣颗gG])\\s+(?=[\\p{IsHan}])|[|｜+＋]", "、")
+            .replaceFirst("。$", "");
+      if (FOOD.matcher(line).matches()) {
+        if (method || tip || numbered) return new Detail();
+        body.append(line.replaceAll("[|｜+＋]", "、")).append('\n');
+        continue;
+      }
+      if (tip) {
+        tips.append(line).append('\n');
+        continue;
+      }
+      if (END.matcher(line).matches()) break;
+      numbered |= STEP.matcher(line).matches();
+      // 动作词只定位段落起点，后续字幕可能只有调料或承接上一行动作。
+      if (!numbered && (method || OPERATION.matcher(line).find())) {
+        if (!method) {
+          body.append("做法\n");
+          method = true;
+        }
+        for (String part : line.split("[；;。]+")) {
+          part = part.trim();
+          if (part.isEmpty()) continue;
+          if (continuation) plain.get(plain.size() - 1)[1] += part;
+          else plain.add(new String[] {"", part});
+          continuation = false;
+        }
+        // 配餐卡片按句号断步，排版产生的折行仍属于同一句。
+        continuation = !out.portion.isEmpty() && !explicit && !sentenceEnd && !plain.isEmpty();
+      }
+      body.append(line).append('\n');
+    }
+    String clean = body.toString();
+    out.foods = ingredients(clean);
+    for (String[] food : out.foods) {
+      if (food[1].endsWith("约") && !food[2].isEmpty()) {
+        food[1] = food[1].substring(0, food[1].length() - 1).trim();
+        food[2] = "约" + food[2];
+      }
+    }
+    out.steps = numbered ? cooking(clean) : plain;
+    out.tips = tips.toString().trim();
+    return out;
+  }
+
   private static final Pattern COUNT = Pattern.compile(
       "([0-9]{1,2}|[一二两三四五六七八九十]{1,3})\\s*[道种款](?!食材|调料|材料|配料|调味|工序|步骤|酱料)");
 
