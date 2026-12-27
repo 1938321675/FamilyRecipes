@@ -42,10 +42,16 @@ final class CookPlan {
   }
 
   static List<Step> parse(String dish, String text) {
+    return parse(dish, text, "");
+  }
+
+  static List<Step> parse(String dish, String text, String photoText) {
     List<Step> steps = new ArrayList<>();
     List<String[]> numbered = Import.cooking(text);
     if (numbered.isEmpty()) {
-      if (text != null) split(steps, dish, text, false);
+      // 作者简介可能提到“慢炖”等零散动作，不能仅凭出现动作词就丢掉图片中的完整做法。
+      if (!photoText.isEmpty()) split(steps, dish, photoText, false);
+      if (steps.isEmpty() && text != null) split(steps, dish, text, false);
     } else {
       for (String[] part : numbered) {
         String title = part[0], body = part[1];

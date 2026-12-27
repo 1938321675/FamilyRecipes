@@ -397,7 +397,8 @@ public class Main extends Activity {
           hits.add(d[0]);
       }
       if (hits.isEmpty() && ((!all && !homeType.equals(type))
-          || (!titleHit && !r.text.toLowerCase(Locale.ROOT).contains(q)))) continue;
+          || (!titleHit && !r.text.toLowerCase(Locale.ROOT).contains(q)
+              && !r.photoText().toLowerCase(Locale.ROOT).contains(q)))) continue;
       if (line == null) {
         line = box(p, true);
         line.setGravity(Gravity.TOP);
@@ -596,6 +597,7 @@ public class Main extends Activity {
         Recipe r = newRecipe();
         r.url = link;
         r.id = a.id;
+        r.videoSource = a.video;
         r.title = a.title.isEmpty() ? raw.substring(0, raw.indexOf(link)).trim() : a.title;
         r.text = a.text;
         for (Recipe old : book) {
@@ -649,21 +651,76 @@ public class Main extends Activity {
             }
           } catch (Exception ignored) {
           }
-          boolean ok = saved;
+          String result = saved && !a.video && !r.images.isEmpty() ? readPhotos(r, state) : "";
           int missing = lost;
+          boolean ok = saved;
           runOnUiThread(
               () -> {
                 busy = false;
                 if (isDestroyed()) return;
                 if (ok) {
                   detail(r);
-                  say(missing == 0 ? "已保存到本机" : "已保存，缺少 " + missing + " 张图，可在编辑中补充");
+                  say((missing == 0 ? "已保存到本机" : "已保存，缺少 " + missing + " 张图，可在编辑中补充") + result);
                 } else {
                   editor(r);
                   say("未能自动保存，已保留链接，可补充正文或图片");
                 }
               });
         });
+  }
+
+  String readPhotos(Recipe r, TextView state) {
+    Map<String, String> added = new HashMap<>();
+    try (LocalOcr ocr = new LocalOcr(this)) {
+      for (int i = 0; i < r.images.size(); i++) {
+        if (worker.isShutdown() || Thread.currentThread().isInterrupted()) return "";
+        String image = r.images.get(i);
+        if (r.readings.containsKey(image)) continue;
+        String progress = "离线识别图片  " + (i + 1) + " / " + r.images.size();
+        runOnUiThread(() -> state.setText(progress));
+        Bitmap bitmap = null;
+        try {
+          bitmap = r.bitmap(i, 2048);
+          if (bitmap == null) continue;
+          String text = ocr.readPage(bitmap);
+          if (!text.isEmpty()) added.put(image, text);
+        } catch (Exception ignored) {
+          // 单张解码或识别失败不影响后面的图片。
+        } finally {
+          if (bitmap != null) bitmap.recycle();
+        }
+      }
+    } catch (Exception | LinkageError | OutOfMemoryError e) {
+      return "，离线识别未完成，可查看原图";
+    }
+    if (worker.isShutdown()) return "";
+    if (added.isEmpty()) return "，未识别到新文字，可查看原图";
+    r.readings.putAll(added);
+    try {
+      r.save();
+      return "，已识别 " + added.size() + " 张图，请对照原图核对";
+    } catch (Exception e) {
+      r.readings.keySet().removeAll(added.keySet());
+      return "，识别结果保存失败，可查看原图";
+    }
+  }
+
+  void supplement(Recipe r) {
+    screen(() -> detail(r));
+    busy = true;
+    gap(page, 55);
+    label(page, "补识别图片文字", 25, INK);
+    TextView state = label(page, "准备离线识别…", 16, MUTED);
+    page.addView(new ProgressBar(this));
+    worker.execute(() -> {
+      String result = readPhotos(r, state);
+      runOnUiThread(() -> {
+        busy = false;
+        if (isDestroyed()) return;
+        detail(r);
+        say("已保留原文和图片" + result);
+      });
+    });
   }
 
   SharedPreferences videoPrefs() {
@@ -840,16 +897,50 @@ public class Main extends Activity {
     }
     boolean photos = !r.images.isEmpty();
     String raw = compact(text);
+    boolean hasReadings = whole && !r.photoText().isEmpty();
     int[] index = {firstImage};
     Runnable open = () -> view(r, index[0], restore);
-    if (photos) gallery(content, r, index, open, raw.isEmpty());
+    if (photos) gallery(content, r, index, open, raw.isEmpty() && !hasReadings);
     if (photos) gap(content, 8);
     LinearLayout tabs = box(content, true);
     Swipe pages = new Swipe();
     int cookingPage = 0;
-    if (!raw.isEmpty()) {
+    if (!raw.isEmpty() || hasReadings) {
       content.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
-      if (!dishes.isEmpty()) {
+      if (hasReadings) {
+        LinearLayout list = section(tabs, pages, "图片文字");
+        label(list, "本机识别，食材用量和时间请核对原图。", 14, MUTED);
+        for (int i = 0; i < r.images.size(); i++) {
+          int pos = i;
+          String image = r.images.get(i), value = r.readings.get(image);
+          if (value == null || value.isEmpty()) continue;
+          gap(list, 8);
+          LinearLayout block = card(list), row = box(block, true);
+          grow(action(row, "图 " + (i + 1) + " · 看原图", false, () -> view(r, pos, restore)));
+          TextView words = label(block, "", 17, BODY);
+          words.setTextIsSelectable(true);
+          words.setText(highlight(value));
+          if (!readOnly) action(row, "校对", false, () -> {
+            LinearLayout form = box(null, false);
+            EditText edit = input(form, "图片文字", r.readings.get(image), true);
+            edit.setMaxLines(10);
+            new AlertDialog.Builder(this).setTitle("校对图 " + (pos + 1)).setView(form)
+                .setNegativeButton("取消", null).setPositiveButton("保存", (d, w) -> {
+                  String updated = edit.getText().toString().trim();
+                  String old = updated.isEmpty() ? r.readings.remove(image) : r.readings.put(image, updated);
+                  try {
+                    r.save();
+                    words.setText(highlight(updated));
+                  } catch (Exception e) {
+                    r.readings.put(image, old);
+                    say("保存失败");
+                  }
+                }).show();
+          });
+        }
+      }
+      boolean structured = !dishes.isEmpty();
+      if (structured) {
         LinearLayout list = section(tabs, pages, "合集目录 · " + dishes.size() + " 道");
         int n = 1;
         for (String[] dish : dishes) {
@@ -866,11 +957,12 @@ public class Main extends Activity {
         List<String[]> steps = Import.cooking(text);
         if (!ingredients.isEmpty()) checklist(section(tabs, pages, "食材清单"), ingredients);
         cookingPage = pages.getChildCount();
-        if (!steps.isEmpty()) instructions(section(tabs, pages, "制作步骤"), steps);
+        structured = !steps.isEmpty();
+        if (structured) instructions(section(tabs, pages, "制作步骤"), steps);
       }
-      prose(card(section(tabs, pages, "原文")), raw);
+      if (!raw.isEmpty()) prose(card(section(tabs, pages, "原文")), raw);
       pages.swipe = delta -> select(tabs, pages, pages.getDisplayedChild() + delta);
-      select(tabs, pages, 0);
+      select(tabs, pages, hasReadings && structured ? 1 : 0);
     } else if (!photos) {
       label(card(content), readOnly ? "暂无做法或图片。" : "暂无做法，点上方「编辑」补充正文或图片。", 16, MUTED);
       return;
@@ -901,7 +993,10 @@ public class Main extends Activity {
     PopupMenu popup = new PopupMenu(this, anchor);
     popup.getMenu().add(0, 1, 0, "编辑菜谱");
     if (!r.url.isEmpty()) popup.getMenu().add(0, 2, 1, "查看来源链接");
-    popup.getMenu().add(0, 3, 2, "删除菜谱");
+    if ((r.id.startsWith("xhs:") || r.id.startsWith("dy:")) && !r.videoSource && !localVideo(r).isFile()
+        && !r.readings.keySet().containsAll(r.images))
+      popup.getMenu().add(0, 4, 2, "补识别图片文字");
+    popup.getMenu().add(0, 3, 3, "删除菜谱");
     popup.setOnMenuItemClickListener(item -> {
       switch (item.getItemId()) {
         case 1:
@@ -926,6 +1021,9 @@ public class Main extends Activity {
                 say("无法打开原文，可复制链接后在浏览器打开");
               })
               .setNegativeButton("关闭", null).show();
+          break;
+        case 4:
+          supplement(r);
           break;
         case 3:
           new AlertDialog.Builder(this).setMessage("删除整篇《" + r.name() + "》及本地配图"
@@ -1740,6 +1838,7 @@ public class Main extends Activity {
       return;
     }
     List<List<Step>> dishes = new ArrayList<>();
+    Map<String, Recipe> recipes = recipesById();
     List<String> names = new ArrayList<>();
     // 按菜谱顺序只走一次子菜，整篇与单选命中同一行时只排一次。
     for (Map.Entry<String, String[]> e : all.entrySet()) {
@@ -1748,7 +1847,8 @@ public class Main extends Activity {
       if (!picked.contains(e.getKey()) && !picked.contains(item[2] + "#all")) continue;
       String dish = item.length > 3 ? item[3] : item[0];
       names.add(dish);
-      dishes.add(new ArrayList<>(CookPlan.parse(dish, item[1])));
+      Recipe recipe = recipes.get(e.getKey());
+      dishes.add(new ArrayList<>(CookPlan.parse(dish, item[1], recipe == null ? "" : recipe.photoText())));
     }
     cookingPage(dishes, names);
   }

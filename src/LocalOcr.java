@@ -38,6 +38,92 @@ final class LocalOcr implements AutoCloseable {
     }
   }
 
+  String readPage(Bitmap page) {
+    int w = page.getWidth(), h = page.getHeight();
+    byte[] gray = new byte[w * h];
+    int[] row = new int[w], dark = new int[h];
+    for (int y = 0; y < h; y++) {
+      page.getPixels(row, 0, w, 0, y, w, 1);
+      for (int x = 0; x < w; x++) {
+        int p = row[x];
+        int v = (299 * Color.red(p) + 587 * Color.green(p) + 114 * Color.blue(p) + 500) / 1000;
+        gray[y * w + x] = (byte) v;
+        if (v < 205) dark[y]++;
+      }
+    }
+    // 连续照片下方若有三栏说明，按栏读完再换栏，避免整页排版分析横向串行。
+    int run = 0, top = 0;
+    for (int y = h - 1; y > h / 2; y--) {
+      run = dark[y] > w * 4 / 9 ? run + 1 : 0;
+      if (run == 8) {
+        top = y + run;
+        break;
+      }
+    }
+    int auto = TessBaseAPI.PageSegMode.PSM_AUTO;
+    if (w < 300 || top < w / 4 || h - top < w / 20) return block(gray, w, h, auto);
+    int left = gutter(gray, w, top, w / 3), right = gutter(gray, w, top, 2 * w / 3);
+    if (left < 0 || right < 0) return block(gray, w, h, auto);
+
+    // 在说明文字后的留白或横线处分开通栏页脚。
+    int bottom = h, blank = 0;
+    for (int y = top + w / 16; y < h; y++) {
+      blank = dark[y] < w / 100 ? blank + 1 : 0;
+      if (blank >= w / 45 || dark[y] > w * 2 / 3) {
+        bottom = y - blank / 2;
+        break;
+      }
+    }
+    // 浅底深字卡片提亮背景，降低照片纹理干扰。
+    for (int i = 0; i < gray.length; i++) gray[i] = (byte) Math.min(255, (gray[i] & 255) * 3 / 2);
+    StringBuilder text = new StringBuilder(block(Arrays.copyOf(gray, top * w), w, top, auto));
+    int[] edges = {0, left, right, w};
+    for (int col = 0; col < 3; col++) {
+      int width = edges[col + 1] - edges[col];
+      byte[] part = new byte[width * (bottom - top)];
+      for (int y = top; y < bottom; y++)
+        System.arraycopy(gray, y * w + edges[col], part, (y - top) * width, width);
+      String step = block(part, width, bottom - top, TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK);
+      if (!step.isEmpty()) text.append('\n').append(step.replace("\n", ""));
+    }
+    if (h - bottom >= w / 40)
+      text.append('\n').append(block(Arrays.copyOfRange(gray, bottom * w, gray.length), w, h - bottom, auto));
+    return text.toString().trim();
+  }
+
+  private int gutter(byte[] gray, int w, int top, int center) {
+    int run = 0, best = 0, pos = -1;
+    for (int x = center - w / 30; x <= center + w / 30; x++) {
+      int light = 0;
+      for (int y = top - w / 4; y < top; y++) if ((gray[y * w + x] & 255) > 210) light++;
+      run = light > w * 24 / 100 ? run + 1 : 0;
+      if (run >= 2 && run > best) {
+        best = run;
+        pos = x - run / 2;
+      }
+    }
+    return pos;
+  }
+
+  private String block(byte[] gray, int w, int h, int mode) {
+    try {
+      api.setPageSegMode(mode);
+      api.setImage(gray, w, h, 1, w);
+      String text = api.getUTF8Text();
+      if (text == null || api.meanConfidence() < 40) return "";
+      StringBuilder out = new StringBuilder();
+      for (String line : text.split("[\\r\\n]+")) {
+        line = line.replaceFirst(".收录到《.*$", "").trim()
+            .replaceAll("(?<=[一-龥0-9])\\s+(?=[一-龥0-9])", "")
+            .replaceAll("(?<=\\d)一(?=\\d)", "～");
+        if (line.matches(".*[一-龥].*") && !line.equals("小红书")) out.append(line).append('\n');
+      }
+      return out.toString().trim();
+    } finally {
+      api.clear();
+    }
+  }
+
   String read(Bitmap frame) throws Exception {
     int fw = frame.getWidth(), fh = frame.getHeight();
     int w = fw < fh ? 720 : 960, h = Math.min(1600, Math.round(fh * (float) w / fw));

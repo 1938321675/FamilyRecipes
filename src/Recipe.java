@@ -29,6 +29,18 @@ final class Recipe {
     return s.isEmpty() ? "待补菜名 · " + dir.getName().substring(0, Math.min(4, dir.getName().length())) : s;
   }
   ArrayList<String> images = new ArrayList<>();
+  // 用图片文件名关联校对结果，排序、删图后仍与原图对应。
+  final Map<String, String> readings = new HashMap<>();
+  boolean videoSource;
+
+  String photoText() {
+    StringBuilder out = new StringBuilder();
+    for (String image : images) {
+      String value = readings.get(image);
+      if (value != null && !value.isEmpty()) out.append(value).append('\n');
+    }
+    return out.toString().trim();
+  }
 
   Recipe(File f) {
     dir = f;
@@ -50,7 +62,14 @@ final class Recipe {
     star = o.optBoolean("star");
     images.clear();
     JSONArray a = o.getJSONArray("images");
-    for (int i = 0; i < a.length(); i++) images.add(a.getString(i));
+    videoSource = o.optBoolean("videoSource");
+    readings.clear();
+    JSONObject pages = o.optJSONObject("readings");
+    for (int i = 0; i < a.length(); i++) {
+      String image = a.getString(i);
+      images.add(image);
+      if (pages != null && pages.has(image)) readings.put(image, pages.getString(image));
+    }
   }
 
   void save() throws Exception {
@@ -66,6 +85,12 @@ final class Recipe {
             .put("url", url)
             .put("id", id)
             .put("images", new JSONArray(images));
+    if (videoSource) o.put("videoSource", true);
+    if (!readings.isEmpty()) {
+      JSONObject pages = new JSONObject();
+      for (String image : images) pages.put(image, readings.get(image));
+      o.put("readings", pages);
+    }
     AtomicFile file = data();
     FileOutputStream out = file.startWrite();
     try {
