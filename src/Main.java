@@ -421,7 +421,17 @@ public class Main extends Activity {
             Long.compare(
                 b.data().getBaseFile().lastModified(), a.data().getBaseFile().lastModified()));
     loadPlan();
-    if (picked.retainAll(choices().keySet())) savePlan();
+    Map<String, String[]> options = choices();
+    // 旧逐图合集曾按单菜保存，升级后仍代表整篇。
+    Set<String> saved = new LinkedHashSet<>(picked);
+    for (String key : saved) {
+      if (options.containsKey(key + "#all")) {
+        picked.remove(key);
+        selectDish(picked, key + "#all", true);
+      } else if (key.endsWith("#all")) selectDish(picked, key, true);
+    }
+    picked.retainAll(options.keySet());
+    if (!saved.equals(picked)) savePlan();
     LinearLayout head = kitchen(0, "今晚，吃点什么？", null);
     View favorite = glyph(head, favorites ? 6 : 5, favorites ? ORANGE : INK, 26, favorites ? "查看全部" : "只看收藏");
     favorite.setOnClickListener(v -> { favorites = !favorites; home(); });
@@ -491,86 +501,76 @@ public class Main extends Activity {
     p.removeAllViews();
     String q = query.trim().toLowerCase(Locale.ROOT);
     for (Recipe r : book) {
-      if (favorites && !r.star) continue;
-      String display = r.name();
-      List<String[]> ds = Import.dishes(r.title, r.text);
-      String type = ds.isEmpty() ? r.type(display) : r.category;
-      boolean all = homeType.equals("全部");
-      String meta = display + " " + r.searchableTitle() + " " + r.tag + " " + type;
-      boolean titleHit = meta.toLowerCase(Locale.ROOT).contains(q);
-      List<String> hits = new ArrayList<>();
-      Set<String> types = new LinkedHashSet<>();
-      if (!type.isEmpty()) types.add(type);
-      for (String[] d : ds) {
-        String child = Import.type(d[0], d[1]);
-        types.add(child);
-        if (!all && !homeType.equals(child)) continue;
-        if ((titleHit && !all) || (!q.isEmpty() && (d[0] + " " + d[1] + " " + child).toLowerCase(Locale.ROOT).contains(q)))
-          hits.add(d[0]);
+      List<String[]> ds = r.children();
+      List<String[]> rows = matches(r, ds, q, homeType, favorites);
+      for (String[] dish : rows) {
+        boolean collection = dish == null && !ds.isEmpty();
+        String display = dish == null ? r.name() : dish[0];
+        String type = dish == null ? r.type(display) : Import.type(display, dish[1]);
+        if (line == null) {
+          line = box(p, true);
+          line.setGravity(Gravity.TOP);
+          gap(p, 9);
+        } else line.addView(new Space(this), dp(8), 1);
+        LinearLayout tile = box(line, false);
+        grow(tile);
+        int height = Math.min(190, (getResources().getConfiguration().screenWidthDp - 30) * 13 / 40);
+        FrameLayout frame = photo(tile, r, dish == null ? finishedPhoto(r) : Integer.parseInt(dish[2]), -1, height, 10);
+        FrameLayout heart = new FrameLayout(this);
+        frame.addView(heart, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.END));
+        Runnable star = () -> {
+          heart.removeAllViews();
+          heart.addView(drawing(r.starred(dish) ? 6 : 5, r.starred(dish) ? ORANGE : WHITE),
+              new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+          heart.setContentDescription(r.starred(dish) ? "取消收藏" : "收藏");
+        };
+        star.run();
+        heart.setOnClickListener(v -> toggleStar(r, dish, () -> {
+          if (favorites) showList(p, count);
+          else { star.run(); pulse(v); }
+        }));
+        LinearLayout caption = box(tile, true);
+        caption.setPadding(dp(5), dp(3), 0, 0);
+        LinearLayout tools = box(caption, false);
+        grow(tools);
+        TextView title = label(tools, display, 15, INK);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        String sub = collection ? "合集 · " + ds.size() + " 道" : type;
+        if (dish != null) sub += " · " + r.name();
+        else if (!r.tag.isEmpty() && !type.equals(r.tag)) sub += "  " + r.tag;
+        TextView category = label(tools, sub, 12, MUTED);
+        category.setMaxLines(1);
+        category.setEllipsize(TextUtils.TruncateAt.END);
+        FrameLayout pick = new FrameLayout(this);
+        caption.addView(pick, dp(36), dp(38));
+        String id = dish == null ? r.dir.getName() : dish[3];
+        Runnable update = () -> {
+          boolean on = picked.contains(id);
+          if (collection) for (String k : picked) if (k.startsWith(id + "#")) on = true;
+          pick.removeAllViews();
+          pick.addView(drawing(on ? 8 : 7, GREEN), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+          pick.setContentDescription(collection ? "选择合集中的菜" : on ? "从今日移除" : "加入今日");
+        };
+        update.run();
+        Runnable changed = () -> {
+          if (rows.size() > 1) showList(p, count);
+          else { update.run(); pulse(pick); }
+          selectedBar(count);
+        };
+        pick.setOnClickListener(v -> {
+          if (collection) { chooseDishes(r, changed); return; }
+          selectDish(picked, id, !picked.contains(id));
+          savePlan();
+          changed.run();
+        });
+        tile.setOnClickListener(v -> {
+          if (dish == null) detail(r);
+          else detail(r, dish, this::home, false, "");
+        });
+        if (line.getChildCount() == 3) line = null;
       }
-      if (hits.isEmpty() && ((!all && !homeType.equals(type))
-          || (!titleHit && !r.text.toLowerCase(Locale.ROOT).contains(q)
-              && !r.photoText().toLowerCase(Locale.ROOT).contains(q)))) continue;
-      if (line == null) {
-        line = box(p, true);
-        line.setGravity(Gravity.TOP);
-        gap(p, 9);
-      } else line.addView(new Space(this), dp(8), 1);
-      LinearLayout tile = box(line, false);
-      grow(tile);
-      int height = Math.min(190, (getResources().getConfiguration().screenWidthDp - 30) * 13 / 40);
-      FrameLayout frame = photo(tile, r, finishedPhoto(r), -1, height, 10);
-      FrameLayout heart = new FrameLayout(this);
-      frame.addView(heart, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.END));
-      Runnable star = () -> {
-        heart.removeAllViews();
-        heart.addView(drawing(r.star ? 6 : 5, r.star ? ORANGE : WHITE),
-            new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
-        heart.setContentDescription(r.star ? "取消收藏" : "收藏");
-      };
-      star.run();
-      heart.setOnClickListener(v -> toggleStar(r, () -> {
-        if (favorites) showList(p, count);
-        else { star.run(); pulse(v); }
-      }));
-      LinearLayout caption = box(tile, true);
-      caption.setPadding(dp(5), dp(3), 0, 0);
-      LinearLayout tools = box(caption, false);
-      grow(tools);
-      TextView title = label(tools, display, 15, INK);
-      title.setTypeface(Typeface.DEFAULT_BOLD);
-      title.setMaxLines(2);
-      title.setEllipsize(TextUtils.TruncateAt.END);
-      String sub = ds.isEmpty() ? type : "合集 · " + ds.size() + " 道";
-      if (!r.tag.isEmpty() && !types.contains(r.tag)) sub += "  " + r.tag;
-      TextView category = label(tools, sub, 12, MUTED);
-      category.setMaxLines(1);
-      category.setEllipsize(TextUtils.TruncateAt.END);
-      FrameLayout pick = new FrameLayout(this);
-      caption.addView(pick, dp(36), dp(38));
-      String id = r.dir.getName();
-      Runnable update = () -> {
-        boolean on = picked.contains(id);
-        if (!ds.isEmpty()) for (String k : picked) if (k.startsWith(id + "#")) on = true;
-        pick.removeAllViews();
-        pick.addView(drawing(on ? 8 : 7, GREEN), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-        pick.setContentDescription(!ds.isEmpty() ? "选择合集中的菜" : on ? "从今日移除" : "加入今日");
-      };
-      update.run();
-      Runnable changed = () -> { update.run(); selectedBar(count); pulse(pick); };
-      pick.setOnClickListener(v -> {
-        if (!ds.isEmpty()) { chooseDishes(r, changed); return; }
-        if (!picked.remove(id)) picked.add(id);
-        savePlan();
-        changed.run();
-      });
-      if (!hits.isEmpty()) {
-        TextView match = label(tile, TextUtils.join("、", hits), 13, GREEN);
-        match.setMaxLines(2);
-        match.setEllipsize(TextUtils.TruncateAt.END);
-      }
-      tile.setOnClickListener(v -> detail(r));
-      if (line.getChildCount() == 3) line = null;
     }
     if (line != null) {
       line.addView(new Space(this), dp(8), 1);
@@ -594,6 +594,36 @@ public class Main extends Activity {
     }
   }
 
+  // null 表示整篇。普通浏览只列整篇，搜索、分类和收藏可直接打开命中的子菜。
+  private static List<String[]> matches(Recipe r, List<String[]> ds, String q, String filter, boolean favorites) {
+    List<String[]> rows = new ArrayList<>();
+    boolean all = filter.equals("全部");
+    String type = ds.isEmpty() ? r.type(r.name()) : r.category;
+    String meta = r.name() + " " + r.searchableTitle() + " " + r.tag + " " + type;
+    boolean titleHit = meta.toLowerCase(Locale.ROOT).contains(q);
+    if (favorites || !q.isEmpty() || !all) for (String[] d : ds) {
+      if (favorites && !r.starred(d)) continue;
+      String child = Import.type(d[0], d[1]);
+      if (!all && !filter.equals(child)) continue;
+      if ((d[0] + " " + d[1] + " " + child).toLowerCase(Locale.ROOT).contains(q)
+          || (titleHit && (favorites || !all))) rows.add(d);
+    }
+    if ((!favorites || r.star) && (all || filter.equals(type)) && (titleHit || (rows.isEmpty()
+        && (r.text.toLowerCase(Locale.ROOT).contains(q) || r.photoText().toLowerCase(Locale.ROOT).contains(q)))))
+      rows.add(null);
+    return rows;
+  }
+
+  private static void selectDish(Set<String> keys, String key, boolean on) {
+    if (!on) { keys.remove(key); return; }
+    if (key.contains("#")) {
+      String prefix = key.split("#", 2)[0] + "#";
+      if (key.endsWith("#all")) keys.removeIf(k -> k.startsWith(prefix) && !k.equals(key));
+      else keys.remove(prefix + "all");
+    }
+    keys.add(key);
+  }
+
   private void chooseDishes(Recipe recipe, Runnable update) {
     List<String> keys = new ArrayList<>(), names = new ArrayList<>();
     for (Map.Entry<String, String[]> e : choices().entrySet()) {
@@ -607,7 +637,9 @@ public class Main extends Activity {
     new AlertDialog.Builder(this).setTitle(recipe.name())
         .setMultiChoiceItems(names.toArray(new String[0]), selected, (dialog, index, on) -> {
           String key = keys.get(index);
-          if (on) picked.add(key); else picked.remove(key);
+          selectDish(picked, key, on);
+          for (int i = 0; i < keys.size(); i++)
+            ((AlertDialog) dialog).getListView().setItemChecked(i, picked.contains(keys.get(i)));
           savePlan();
           update.run();
         }).setPositiveButton("完成", null).show();
@@ -989,27 +1021,26 @@ public class Main extends Activity {
   }
 
   void detail(Recipe r, String result) {
-    detail(r, r.name(), r.text, Import.dishes(r.title, r.text), 0, this::home, false, result);
+    detail(r, null, this::home, false, result);
   }
 
-  private Runnable detailActions(LinearLayout head, Recipe r, boolean whole) {
-    action(head, whole ? "编辑" : "编辑整篇", true, () -> editor(r));
+  private Runnable detailActions(LinearLayout head, Recipe r, String[] dish) {
+    action(head, dish == null ? "编辑" : "编辑整篇", true, () -> editor(r));
     TextView heart = icon(head, "", "");
     TextView more = icon(head, "⋯", "更多");
     more.setOnClickListener(v -> menu(r, v));
     Runnable star = () -> {
-      heart.setText(r.star ? "♥" : "♡");
-      heart.setTextColor(r.star ? ORANGE : GREEN);
-      heart.setContentDescription(r.star ? "取消收藏" : "收藏");
+      heart.setText(r.starred(dish) ? "♥" : "♡");
+      heart.setTextColor(r.starred(dish) ? ORANGE : GREEN);
+      heart.setContentDescription(r.starred(dish) ? "取消收藏" : "收藏");
     };
-    heart.setOnClickListener(v -> toggleStar(r, star));
+    heart.setOnClickListener(v -> toggleStar(r, dish, star));
     return star;
   }
 
-  private void toggleStar(Recipe r, Runnable changed) {
-    r.star = !r.star;
-    try { r.save(); }
-    catch (Exception e) { r.star = !r.star; say("保存失败"); return; }
+  private void toggleStar(Recipe r, String[] dish, Runnable changed) {
+    try { r.toggleStar(dish); }
+    catch (Exception e) { say("保存失败"); return; }
     changed.run();
   }
 
@@ -1022,8 +1053,11 @@ public class Main extends Activity {
     return r.images.size() == count + 1 ? number : 0;
   }
 
-  void detail(Recipe r, String title, String text, List<String[]> dishes, int firstImage, Runnable prev,
-      boolean readOnly, String result) {
+  void detail(Recipe r, String[] child, Runnable prev, boolean readOnly, String result) {
+    boolean whole = child == null;
+    String title = whole ? r.name() : child[0], text = whole ? r.text : child[1];
+    List<String[]> dishes = whole ? r.children() : Collections.emptyList();
+    Recipe pictures = whole ? r : r.singleImage(Integer.parseInt(child[2]));
     LinearLayout layout = box(null, false);
     LinearLayout head = box(layout, true);
     pad(head, 6, 2);
@@ -1033,8 +1067,7 @@ public class Main extends Activity {
     grow(name);
     name.setMaxLines(2);
     name.setEllipsize(TextUtils.TruncateAt.END);
-    boolean whole = text.equals(r.text);
-    Runnable star = readOnly ? () -> {} : detailActions(head, r, whole);
+    Runnable star = readOnly ? () -> {} : detailActions(head, r, child);
     // 返回时复用原视图，保留勾选、页签及各自滚动位置。
     Runnable restore = () -> {
       star.run();
@@ -1056,14 +1089,22 @@ public class Main extends Activity {
       tag.setEllipsize(TextUtils.TruncateAt.END);
       gap(content, 6);
     }
-    boolean photos = !r.images.isEmpty();
+    if (!whole && !readOnly) {
+      String key = child[3];
+      TextView pick = action(content, picked.contains(key) ? "从今日移除" : "加入今日", false, () -> {});
+      pick.setOnClickListener(v -> {
+        selectDish(picked, key, !picked.contains(key));
+        savePlan();
+        pick.setText(picked.contains(key) ? "从今日移除" : "加入今日");
+      });
+    }
+    boolean photos = !pictures.images.isEmpty();
     String raw = compact(text);
     boolean hasReadings = whole && !r.photoText().isEmpty();
-    List<String[]> photoDishes = whole && dishes.isEmpty() && photos && !r.videoSource && !video.isFile()
-        ? Import.photoDishes(r.title, r.text, r.images, r.readings) : Collections.emptyList();
-    int[] index = {firstImage};
-    Runnable open = () -> view(r, index[0], restore);
-    if (photos) gallery(content, r, index, open, raw.isEmpty() && !hasReadings && photoDishes.isEmpty());
+    boolean photoCollection = !dishes.isEmpty() && dishes.get(0)[4].startsWith("photo:");
+    int[] index = {0};
+    Runnable open = () -> view(pictures, index[0], restore);
+    if (photos) gallery(content, pictures, index, open, raw.isEmpty() && !hasReadings && dishes.isEmpty());
     if (photos) gap(content, 8);
     if (whole && !readOnly) {
       if (!result.isEmpty()) label(content, result, 14, MUTED);
@@ -1078,14 +1119,25 @@ public class Main extends Activity {
     LinearLayout tabs = box(content, true);
     Swipe pages = new Swipe();
     int cookingPage = 0;
-    if (!raw.isEmpty() || hasReadings || !photoDishes.isEmpty()) {
+    if (!raw.isEmpty() || hasReadings || !dishes.isEmpty()) {
       content.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
-      if (!photoDishes.isEmpty()) {
-        LinearLayout list = section(tabs, pages, "合集目录 · " + photoDishes.size() + " 道");
-        for (String[] dish : photoDishes) {
-          int image = Integer.parseInt(dish[2]);
-          TextView item = action(list, dish[0] + " · 图 " + (image + 1), false, () -> view(r, image, restore));
-          bg(item, WHITE, 14);
+      List<TextView> photoTitles = new ArrayList<>();
+      if (!dishes.isEmpty()) {
+        LinearLayout list = section(tabs, pages, "合集目录 · " + dishes.size() + " 道");
+        int n = 1;
+        for (String[] dish : dishes) {
+          Runnable showDish = () -> detail(r, dish, restore, readOnly, "");
+          boolean hit = !query.trim().isEmpty() && dish[0].contains(query.trim());
+          LinearLayout row = box(list, true);
+          TextView item;
+          if (photoCollection) {
+            int image = Integer.parseInt(dish[2]);
+            item = action(row, dish[0] + " · 图 " + (image + 1), hit, () -> view(r, image, restore));
+            photoTitles.add(item);
+            action(row, "详情 ›", false, showDish);
+          } else item = action(row, n++ + "    " + dish[0] + "   ›", hit, showDish);
+          grow(item);
+          if (!hit) bg(item, WHITE, 14);
           item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
           gap(list, 8);
         }
@@ -1119,29 +1171,28 @@ public class Main extends Activity {
                   String old = updated.isEmpty() ? r.readings.remove(image) : r.readings.put(image, updated);
                   try {
                     r.save();
-                    words.setText(highlight(updated));
                   } catch (Exception e) {
                     r.readings.put(image, old);
                     say("保存失败");
+                    return;
+                  }
+                  words.setText(highlight(updated));
+                  if (photoCollection) {
+                    List<String[]> fresh = r.children();
+                    if (fresh.isEmpty()) { detail(r); return; }
+                    for (int j = 0; j < fresh.size(); j++) {
+                      String[] dish = dishes.get(j);
+                      dish[0] = fresh.get(j)[0];
+                      dish[1] = fresh.get(j)[1];
+                      photoTitles.get(j).setText(dish[0] + " · 图 " + (j + 2));
+                    }
                   }
                 }).show();
           });
         }
       }
-      boolean structured = !dishes.isEmpty();
-      if (structured) {
-        LinearLayout list = section(tabs, pages, "合集目录 · " + dishes.size() + " 道");
-        int n = 1;
-        for (String[] dish : dishes) {
-          boolean hit = !query.trim().isEmpty() && dish[0].contains(query.trim());
-          int image = dishImage(r, dishes.size(), n);
-          TextView item = action(list, n++ + "    " + dish[0] + "   ›", hit,
-              () -> detail(r, dish[0], dish[1], Collections.emptyList(), image, restore, readOnly, ""));
-          if (!hit) bg(item, WHITE, 14);
-          item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-          gap(list, 8);
-        }
-      } else if (!whole || Import.dishCount(r.title) < 2) {
+      boolean structured = false;
+      if (dishes.isEmpty() && (!whole || Import.dishCount(r.title) < 2)) {
         List<String[]> ingredients = Import.ingredients(text);
         List<String[]> steps = Import.cooking(text);
         if (!ingredients.isEmpty()) checklist(section(tabs, pages, "食材清单"), ingredients);
@@ -1151,7 +1202,7 @@ public class Main extends Activity {
       }
       if (!raw.isEmpty()) prose(card(section(tabs, pages, "原文")), raw);
       pages.swipe = delta -> select(tabs, pages, pages.getDisplayedChild() + delta);
-      select(tabs, pages, photoDishes.isEmpty() && hasReadings && structured ? 1 : 0);
+      select(tabs, pages, hasReadings && structured ? 1 : 0);
     } else if (!photos) {
       label(card(content), readOnly ? "暂无做法或图片。" : "暂无做法，点上方「编辑」补充正文或图片。", 16, MUTED);
       return;
@@ -1930,15 +1981,10 @@ public class Main extends Activity {
     java.util.LinkedHashMap<String, String[]> map = new java.util.LinkedHashMap<>();
     for (Recipe r : book) {
       String display = r.name();
-      List<String[]> ds = Import.dishes(r.title, r.text);
+      List<String[]> ds = r.children();
       if (!ds.isEmpty()) {
-        // 旧版所有子菜覆盖同一个 #1，已保存的 #1 实际选的是最后一道。
-        for (int i = 0; i < ds.size(); i++) {
-          String[] d = ds.get(i);
-          int key = i == ds.size() - 1 ? 1 : i + 2;
-          map.put(r.dir.getName() + "#" + key, new String[] {display + " · " + d[0], d[1], r.dir.getName(),
-              d[0], String.valueOf(dishImage(r, ds.size(), i + 1))});
-        }
+        for (String[] d : ds)
+          map.put(d[3], new String[] {display + " · " + d[0], d[1], r.dir.getName(), d[0], d[2]});
         // 合集整体也提供快捷选择，方便整篇都要买时勾选。
         map.put(r.dir.getName() + "#all", new String[] {display + "（整篇合集）", r.text, r.dir.getName()});
       } else {
@@ -1975,13 +2021,16 @@ public class Main extends Activity {
     action(page, "去选菜", true, this::home);
   }
 
+  private boolean included(String key, String recipe) {
+    return !key.endsWith("#all") && (picked.contains(key) || picked.contains(recipe + "#all"));
+  }
+
   private void prepareDishes(Map<String, String[]> all, Map<String, Recipe> recipes,
       List<List<Step>> dishes, List<String> names, List<Recipe> sources, List<Integer> images) {
     // 按菜谱顺序只走一次子菜，整篇与单选命中同一行时只排一次。
     for (Map.Entry<String, String[]> e : all.entrySet()) {
       String[] item = e.getValue();
-      if (e.getKey().equals(item[2] + "#all")) continue;
-      if (!picked.contains(e.getKey()) && !picked.contains(item[2] + "#all")) continue;
+      if (!included(e.getKey(), item[2])) continue;
       Recipe recipe = recipes.get(item[2]);
       boolean child = item.length > 3;
       String dish = child ? item[3] : item[0];
@@ -1991,9 +2040,9 @@ public class Main extends Activity {
       if (parts.isEmpty() && !photos.isEmpty()) parts = CookPlan.collection(dish, photos);
       if (parts.isEmpty()) {
         names.add(dish);
-        sources.add(recipe);
         int image = child ? Integer.parseInt(item[4]) : finishedPhoto(recipe);
-        images.add(recipe.images.isEmpty() ? -1 : image);
+        sources.add(child ? recipe.singleImage(image) : recipe);
+        images.add(image < 0 || recipe.images.isEmpty() ? -1 : child ? 0 : image);
         dishes.add(new ArrayList<>(CookPlan.parse(dish, item[1], photos)));
       } else {
         for (int i = 0; i < parts.size(); i++) {
@@ -2114,8 +2163,10 @@ public class Main extends Activity {
       bg(tag, 0xffffe5c6, 8);
       List<List<Step>> parts = times.get(child ? item[2] + ":" + dish : item[2] + "#all");
       if (parts != null) label(meta, "  ·  " + elapsed(parts) + " 分钟", 14, 0xff696d68);
-      Runnable detail = () -> detail(r, dish, item[1], child ? Collections.emptyList()
-          : Import.dishes(r.title, r.text), child ? image : 0, () -> today(prev), true, "");
+      Runnable detail = () -> {
+        if (!child) detail(r, null, () -> today(prev), true, "");
+        else for (String[] d : r.children()) if (key.equals(d[3])) detail(r, d, () -> today(prev), true, "");
+      };
       row.setOnClickListener(v -> detail.run());
       TextView more = icon(row, "⋯", "更多操作");
       more.setTextColor(MUTED);
@@ -2253,7 +2304,10 @@ public class Main extends Activity {
 
   private List<String> planTexts(java.util.LinkedHashMap<String, String[]> all) {
     List<String> texts = new ArrayList<>();
-    for (String k : picked) if (all.containsKey(k)) texts.add(all.get(k)[1]);
+    for (Map.Entry<String, String[]> e : all.entrySet()) {
+      String[] item = e.getValue();
+      if (included(e.getKey(), item[2])) texts.add(item[1]);
+    }
     return texts;
   }
 

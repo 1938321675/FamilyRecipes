@@ -418,10 +418,23 @@ final class Import {
     return "其他";
   }
 
-  // 仅处理一张封面加每道汤一张图的合集。识别失败的页保留空正文，不挪用下一页。
+  // 一张封面加每道菜一张图。识别失败的页保留空正文，不挪用下一页。
   static List<String[]> photoDishes(String title, String text, List<String> images, Map<String, String> readings) {
     int count = dishCount(title);
-    if (count < 2 || !title.contains("汤") || images.size() != count + 1) return Collections.emptyList();
+    if (count < 2 || images.size() != count + 1) return Collections.emptyList();
+    if (!title.contains("汤")) {
+      List<String[]> dishes = new ArrayList<>();
+      boolean named = false;
+      for (int i = 1; i <= count; i++) {
+        String page = readings.getOrDefault(images.get(i), "");
+        String first = page.trim().split("[\\r\\n]", 2)[0].replaceFirst("^(?:[①-⑳]|[0-9一二三四五六七八九十]+[、.．：:])\\s*", "");
+        String name = shortName("", first);
+        if (name.isEmpty()) name = "第" + i + "道菜";
+        else named = true;
+        dishes.add(new String[] {name, page, String.valueOf(i)});
+      }
+      return named ? dishes : Collections.emptyList();
+    }
     String[] names = new String[count + 1];
     soupNames(text, names);
     soupNames(readings.get(images.get(0)), names);

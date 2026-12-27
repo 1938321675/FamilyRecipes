@@ -16,6 +16,54 @@ final class Recipe {
     return category.isEmpty() ? Import.type(display, text) : category;
   }
   boolean star;
+  final Set<String> dishStars = new HashSet<>();
+
+  // 菜名、独立正文、原图下标、今日选择键、篇内收藏键。旧编号 #1 指向末道。
+  List<String[]> children() {
+    List<String[]> parts = Import.dishes(title, text);
+    boolean photo = parts.isEmpty();
+    if (photo && !videoSource && images.size() >= 3 && !new File(dir, "video.mp4").isFile())
+      parts = Import.photoDishes(title, text, images, readings);
+    List<String[]> result = new ArrayList<>();
+    Set<String> names = new HashSet<>();
+    Set<String> duplicates = new HashSet<>();
+    for (String[] d : parts) if (!names.add(d[0])) duplicates.add(d[0]);
+    for (int i = 0; i < parts.size(); i++) {
+      String[] d = parts.get(i);
+      int image = images.size() == parts.size() + 1 ? i + 1 : -1;
+      String key = photo ? "photo:" + images.get(image) : String.valueOf(i == parts.size() - 1 ? 1 : i + 2);
+      String favorite = photo ? key : "name:" + d[0];
+      if (!photo && duplicates.contains(d[0]))
+        favorite += ":" + UUID.nameUUIDFromBytes(d[1].getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      result.add(new String[] {d[0], d[1], String.valueOf(image), dir.getName() + "#" + key, favorite});
+    }
+    return result;
+  }
+
+  boolean starred(String[] dish) {
+    return dish == null ? star : dishStars.contains(dish[4]);
+  }
+
+  void toggleStar(String[] dish) throws Exception {
+    boolean old = starred(dish);
+    if (dish == null) star = !old;
+    else if (old) dishStars.remove(dish[4]);
+    else dishStars.add(dish[4]);
+    try { save(); }
+    catch (Exception e) {
+      if (dish == null) star = old;
+      else if (old) dishStars.add(dish[4]);
+      else dishStars.remove(dish[4]);
+      throw e;
+    }
+  }
+
+  // 仅用于看图，限制左右翻页范围，不复制图片文件。
+  Recipe singleImage(int index) {
+    Recipe one = new Recipe(dir);
+    if (index >= 0) one.images.add(images.get(index));
+    return one;
+  }
 
   String searchableTitle() {
     return alias.isEmpty() ? title : title + " " + Import.shortName(title, text);
@@ -60,6 +108,9 @@ final class Recipe {
     tag = o.optString("tag");
     category = o.optString("category", TYPES.contains(tag) ? tag : "");
     star = o.optBoolean("star");
+    dishStars.clear();
+    JSONArray stars = o.optJSONArray("dishStars");
+    if (stars != null) for (int i = 0; i < stars.length(); i++) dishStars.add(stars.optString(i));
     images.clear();
     JSONArray a = o.getJSONArray("images");
     videoSource = o.optBoolean("videoSource");
@@ -85,6 +136,7 @@ final class Recipe {
             .put("url", url)
             .put("id", id)
             .put("images", new JSONArray(images));
+    if (!dishStars.isEmpty()) o.put("dishStars", new JSONArray(dishStars));
     if (videoSource) o.put("videoSource", true);
     if (!readings.isEmpty()) {
       JSONObject pages = new JSONObject();
