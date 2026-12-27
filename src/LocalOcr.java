@@ -227,12 +227,23 @@ final class LocalOcr implements AutoCloseable {
         line = line.replaceFirst(".收录到《.*$", "").trim()
             .replaceAll("(?<=[一-龥0-9])\\s+(?=[一-龥0-9])", "")
             .replaceAll("(?<=\\d)一(?=\\d)", "～");
-        if (line.matches(".*[一-龥].*") && !line.equals("小红书")) out.append(line).append('\n');
+        if (pageLine(line)) out.append(line).append('\n');
       }
       return out.toString().trim();
     } finally {
       api.clear();
     }
+  }
+
+  private static boolean pageLine(String line) {
+    if (line.equals("小红书") || line.matches("^已收录到.*合集$")) return false;
+    // 保留短标题、单字食材和用量；过滤图片纹理产生的孤立虚词、单字夹杂英文字母。
+    String han = line.replaceAll("[^一-龥]", "");
+    if (han.isEmpty()) return line.matches("(?i)\\d[\\d.～~/-]*\\s*(?:kg|g|mg|ml|l|℃|°C|min)");
+    if (han.length() > 1 || line.matches(".*\\d.*")) return true;
+    if (han.matches("[的了和与向让在是把将也]")) return false;
+    if (han.matches("[汤粉汁酱面茶油糖盐醋水蛋肉葱姜蒜奶酒]") || !line.matches(".*[A-Za-z]{2,}.*")) return true;
+    return !line.matches(".*(?:\\s|[/|]).*");
   }
 
   String readPhoto(Bitmap bitmap, boolean screenshot) throws Exception {
@@ -294,6 +305,7 @@ final class LocalOcr implements AutoCloseable {
     int[] scores = new int[h];
     for (int i = 0; i < mask.length; i++) if (mask[i] == color) scores[i / w]++;
     StringBuilder result = new StringBuilder();
+    int strictEnd = -1;
     for (int y = 0; y < h; y++) {
       if (scores[y] < 14) continue;
       int first = y, last = y;
@@ -319,7 +331,21 @@ final class LocalOcr implements AutoCloseable {
         }
       }
       if (right - left < height * 1.6) continue;
-      String line = recognize(pixels, w, left - 2, first - 4, right - left + 4, height + 8, color == 1);
+      boolean strict = first <= strictEnd;
+      String line = recognize(pixels, w, left - 2, first - 4, right - left + 4, height + 8,
+          color == 1, strict ? 140 : 85);
+      // 背景反光可能把两排黄字连在一起。仅在高字带识别失败时，去掉低饱和度反光再分行一次。
+      if (line.isEmpty() && color == 1 && height >= 60 && !strict) {
+        strictEnd = last;
+        for (int i = first * w; i < (last + 1) * w; i++) {
+          if (mask[i] == 1 && Color.green(pixels[i]) - Color.blue(pixels[i]) <= 140) {
+            mask[i] = 0;
+            scores[i / w]--;
+          }
+        }
+        y = first - 1;
+        continue;
+      }
       if (!line.isEmpty()) {
         if (result.length() > 0) result.append('\n');
         result.append(line);
@@ -328,7 +354,7 @@ final class LocalOcr implements AutoCloseable {
     return result.toString();
   }
 
-  private String recognize(int[] pixels, int w, int left, int top, int width, int height, boolean yellow) {
+  private String recognize(int[] pixels, int w, int left, int top, int width, int height, boolean yellow, int contrast) {
     // 黄色食材也可能通过描边筛选，黄字使用更高的置信度门槛。
     int best = yellow ? 60 : 45;
     String line = "";
@@ -340,7 +366,7 @@ final class LocalOcr implements AutoCloseable {
         for (int x = 0; x < width; x++) {
           int p = pixels[(top + y) * w + left + x];
           int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
-          boolean ink = yellow ? r >= threshold && g >= threshold && g - b > 85 && r - g < 50
+          boolean ink = yellow ? r >= threshold && g >= threshold && g - b > contrast && r - g < 50
               : r > 185 && g > 185 && b > 185;
           if (!ink) binary[y * width + x] = 1;
         }

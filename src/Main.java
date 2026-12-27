@@ -797,7 +797,8 @@ public class Main extends Activity {
   }
 
   boolean needsReading(Recipe r) {
-    return (r.id.startsWith("xhs:") || r.id.startsWith("dy:") || r.videoSource || localVideo(r).isFile())
+    return (!r.readings.isEmpty() || r.id.startsWith("xhs:") || r.id.startsWith("dy:")
+        || r.videoSource || localVideo(r).isFile())
         && !r.readings.keySet().containsAll(r.images);
   }
 
@@ -807,7 +808,8 @@ public class Main extends Activity {
 
   String readPhotos(Recipe r, TextView state, String redoImage) {
     Map<String, String> added = new HashMap<>();
-    String reason = "未读到清晰的中文，请查看原图或在编辑中补充做法";
+    String reason = r.readings.isEmpty() ? "未读到清晰的中文，请查看原图或在编辑中补充做法"
+        : "本次未读到清晰的中文，已保留已有文字";
     try (LocalOcr ocr = new LocalOcr(this)) {
       for (int i = 0; i < r.images.size(); i++) {
         if (worker.isShutdown() || Thread.currentThread().isInterrupted()) return "";
@@ -1063,9 +1065,15 @@ public class Main extends Activity {
     Runnable open = () -> view(r, index[0], restore);
     if (photos) gallery(content, r, index, open, raw.isEmpty() && !hasReadings && photoDishes.isEmpty());
     if (photos) gap(content, 8);
-    if (whole && !readOnly && !hasReadings && needsReading(r)) {
-      label(content, result.isEmpty() ? "暂无图片文字，可离线识别本机已保存的图片" : result, 14, MUTED);
-      action(content, "识别图片文字", false, () -> supplement(r));
+    if (whole && !readOnly) {
+      if (!result.isEmpty()) label(content, result, 14, MUTED);
+      if (needsReading(r)) {
+        int missing = 0;
+        for (String image : r.images) if (!r.readings.containsKey(image)) missing++;
+        if (!hasReadings && result.isEmpty()) label(content, "暂无图片文字，可离线识别本机已保存的图片", 14, MUTED);
+        action(content, hasReadings ? "补识别剩余 " + missing + " 张图（保留已有文字）" : "识别图片文字",
+            false, () -> supplement(r));
+      }
     }
     LinearLayout tabs = box(content, true);
     Swipe pages = new Swipe();
