@@ -30,7 +30,8 @@ final class CookPlan {
 
   private static final Pattern HOT = Pattern.compile("[焯煮炒炖煎炸烤蒸焖烫煸烧撇熬煲]|收汁|锅中|锅内|开火|加热");
   private static final Pattern ACTION = Pattern.compile("[洗切剁拍拌搅揉抓捞沥倒淋撒捣煮焯炒煎煸炖炸烤蒸焖烫烧腌浸泡撇熬煲]|水开|沸腾|^加|转小火"
-      + "|备料|备菜|准备|去皮|打散|打发|加盐|加水|加入|放入|下入|入锅|下锅|热锅|热油|开火|关火|调味|收汁|出锅|装盘|盛出|盛入");
+      + "|备料|备菜|准备|去皮|打散|打发|加盐|加水|加入|放入|下入|入锅|下锅|热锅|热油|开火|关火|调味|收汁|出锅|装盘|盛出|盛入"
+      + "|翻面|裹粉|抹匀|码放|摆盘|盖盖|盖上|取出|挤干|控水|调匀|调汁|调酱");
 
   private static final Pattern SIMMER = Pattern.compile("[炖煲]|慢煮|小火(?:熬|煮)|熬汤|煮汤");
   private static final Pattern HANDS = Pattern.compile("[焯炒煎炸搅翻撇]|收汁|大火|烧开|煮开|煮沸|沸腾|看火|看守|不停|不断");
@@ -47,16 +48,12 @@ final class CookPlan {
 
   static List<Step> parse(String dish, String text, String photoText) {
     List<Step> steps = new ArrayList<>();
-    List<String[]> numbered = Import.cooking(text);
-    if (numbered.isEmpty()) {
-      // 作者简介可能提到“慢炖”等零散动作，不能仅凭出现动作词就丢掉图片中的完整做法。
-      if (!photoText.isEmpty()) split(steps, dish, photoText, false);
-      if (steps.isEmpty() && text != null) split(steps, dish, text, false);
-    } else {
-      for (String[] part : numbered) {
+    // 正文的明确步骤优先；图片同样按编号识别，再回退到散文做法。
+    for (String source : new String[] {text, photoText}) {
+      for (String[] part : Import.cooking(source)) {
         String title = part[0], body = part[1];
         int first = steps.size();
-        split(steps, dish, body, true);
+        splitActions(steps, dish, body, title);
         if (title.isEmpty() || first == steps.size()) continue;
         int minutes = duration(title);
         Step target = steps.get(steps.size() - 1);
@@ -79,9 +76,13 @@ final class CookPlan {
         if (target.estimated && minutes > 0) {
           target.minutes = minutes;
           target.estimated = false;
+          if (target.waitOnly) target.text = "等待：" + title;
         }
       }
+      if (!steps.isEmpty()) break;
     }
+    if (steps.isEmpty() && photoText != null) split(steps, dish, photoText);
+    if (steps.isEmpty() && text != null) split(steps, dish, text);
     if (steps.isEmpty()) steps.add(new Step(dish, "请参照原菜谱补充做法", 10, false, true));
     boolean soup = dish.contains("汤");
     for (Step step : steps) soup |= SIMMER.matcher(step.text).find();
@@ -93,43 +94,89 @@ final class CookPlan {
         inPot |= START_POT.matcher(step.text).find();
         step.soupPot = inPot;
         if (step.estimated || !simmer(dish, step.text)) continue;
-        if (i + 1 < steps.size() && steps.get(i + 1).text.matches(
-            ".*(?:期间|中途|不时|不断|不停|需|每隔|随时|全程).*[搅翻].*")) continue;
+        if (i + 1 < steps.size()) {
+          // 收汁后的翻动属于收汁阶段，不要求全程看守前面的慢炖。
+          String next = steps.get(i + 1).text;
+          Matcher stir = Pattern.compile("(?:期间|中途|不时|不断|不停|需|每隔|随时|全程).*[搅翻]").matcher(next);
+          if (stir.find() && !next.substring(0, stir.start()).contains("收汁")) continue;
+        }
         // 单独写“炖50分钟”也必须先有人上锅、调火，不能在另一道菜动手时自行启动。
-        String prep = TIME.matcher(step.text).replaceAll("").trim();
-        Step start = new Step(dish, "准备并开始：" + prep, 2, false, true);
+        Step start = new Step(dish, "准备并开始：" + preparation(step.text), 2, false, true);
         start.soupPot = true;
         steps.add(i++, start);
         step.waitOnly = true;
-        step.text = "等待：" + step.text;
+        step.text = waiting(step.text, step.minutes);
       }
     }
     return steps;
   }
 
-  private static void split(List<Step> steps, String dish, String body, boolean numbered) {
+  private static void split(List<Step> steps, String dish, String body) {
+    // 图片可能从中间一页开始，编号不连续时仍保留各段边界。
+    body = body.replaceFirst("(?m)^[ \\t]*【?(?:小贴士|提示|注意事项|小技巧|温馨提示)】?(?:[:：]|$)[\\s\\S]*", "");
+    String[] parts = body.split("(?m)^[ \\t]*(?:步骤\\s*)?(?:[①-⑳]|第[一二三四五六七八九十0-9]+步|[0-9]{1,2}(?:[.．](?![0-9])|[、:：)）]))[ \\t]*", -1);
+    // 无编号时，换行后的入锅、拌料、出锅等独立操作另起一步，单独的调料和“翻炒均匀”仍接上文。
+    for (String group : parts[0].split("[。；;！!]+|\\n\\s*\\n|[\\r\\n]+[ \\t]*(?=起锅|热锅|锅中|锅内|下锅|开火|关火|装盘|出锅|盛出"
+        + "|(?:倒入|放入|下入|加入)[^，,\\r\\n]*锅|(?:加|放|倒|撒)[^，,\\r\\n]+(?:抓匀|拌匀|盛出|出锅|装盘))"))
+      splitActions(steps, dish, group, null);
+    for (int i = 1; i < parts.length; i++) splitActions(steps, dish, parts[i], "");
+  }
+
+  private static final Pattern WAIT_TIME = Pattern.compile("(?:大约|约|至少)?(?:" + TIME + "\\s*)+(?:左右|以上)?");
+
+  private static String preparation(String line) {
+    return WAIT_TIME.matcher(line).replaceAll("").trim();
+  }
+
+  private static String waiting(String line, int minutes) {
+    Matcher time = WAIT_TIME.matcher(line);
+    return "等待：" + (time.find() ? time.group() : minutes + "分钟");
+  }
+
+  private static void splitActions(List<Step> steps, String dish, String group, String title) {
+    group = group.replaceAll("(?m)^[ \\t]*【?(?:食材清单|食材准备|准备食材|所需食材|食材|用料|材料|主料|配料|辅料|调料|调味料|腌料)】?[ \\t]*(?:[:：](?![^。；;\\r\\n]*(?:洗净|切[片段丝块末丁]|抓匀|拌匀|翻炒))[^。；;\\r\\n]*?(?=做法|步骤|[。；;]|$)|$)", "");
     // 连写的“腌制20分钟后焯水30秒”也要分开，保留“1小时30分钟”等连续时长。
-    if (!numbered) body = body.replaceAll("(?m)^[ \\t]*【?(?:食材准备|准备食材|所需食材|食材|用料|材料|主料|配料|辅料|调料|调味料|腌料)】?[ \\t]*[:：][^。；;\\r\\n]*?(?=做法|步骤|[。；;]|$)", "");
-    String[] clauses = body.split("[，,。；;！!\\r\\n]+|然后|接着|[后再](?=[将把放加倒切洗焯煮炒腌捞下浸取蒸煎烤撇])"
+    group = group.replaceAll("[\\r\\n]+\\s*(?=" + TIME + ")", "");
+    String[] clauses = group.split("[，,。；;！!\\r\\n]+|然后|接着|后(?=[将把放加倒切洗焯煮炒腌捞下浸取蒸煎烤撇])"
         + "|(?<=烧开|煮开|煮沸|沸腾|浮沫|水开)后?(?=转|改|小火|慢炖|炖|煲|撇)"
-        + "|(?<=分钟|小时|秒钟|秒)\\s*(?:之?后)?\\s*(?=[捞取倒放加焯煮炒煎蒸烤切洗拌下入装出关盛焖炖腌浸泡翻转撇])");
+        + "|(?<=分钟|小时|秒钟|秒)\\s*(?:之?后)?再?\\s*(?=[捞取倒放加焯煮炒煎蒸烤切洗拌下入装出关盛焖炖腌浸泡翻转撇])");
+    String pending = "";
     for (String raw : clauses) {
-      String line = raw.trim().replaceFirst("^(?:做法|步骤|制作步骤)[:：]\\s*", "");
-      if (line.isEmpty() || line.startsWith("#") || NO_WAIT.matcher(line).matches()) continue;
-      if (line.matches("^(小贴士|提示|注意事项|小技巧)([:：].*)?")) break;
-      if (line.equals(dish) || line.matches(".*(?:点赞|收藏|关注|转发|强烈推荐|赶紧学|太好吃|超好吃|一学就会|这样做|这样炒|这样煮|这样炖|分享一道).*")) continue;
-      if (line.matches("【?(?:腌料|食材|准备食材|食材准备)】?|(?:泡椒|泡菜|炒菜油|烧烤料|蒸鱼豉油)\\s*(?:适量|少许|[0-9.一二三四五六七八九十半]+(?:克|勺|个|g|ml))?")) continue;
+      String line = raw.trim().replaceFirst("^【?(?:做法|步骤|制作步骤|烹饪步骤|做法步骤|制作方法|制作过程)】?[:：]?\\s*", "");
+      if (line.isEmpty() || line.startsWith("#") || line.equals(dish)) continue;
+      if (line.matches(".*(?:点赞|收藏|关注|转发|强烈推荐|赶紧学|太好吃|超好吃|一学就会|这样做|这样炒|这样煮|这样炖|分享一道).*")) continue;
+      if (pending.isEmpty() && line.matches("(?:泡椒|泡菜|炒菜油|烧烤料|蒸鱼豉油)\\s*(?:适量|少许|[0-9.一二三四五六七八九十半]+(?:克|勺|个|g|ml))?")) continue;
       boolean idle = isWait(line) && !HOT.matcher(line).find();
-      int minutes = duration(line);
-      boolean estimated = minutes == 0;
-      if (!numbered && !idle && !ACTION.matcher(line).find() && estimated) continue;
-      if (idle) {
-        String prep = TIME.matcher(line).replaceAll("").trim();
-        steps.add(new Step(dish, "准备并开始：" + prep, 2, false, true));
+      int minutes = NO_WAIT.matcher(line).find() && !HOT.matcher(line).find() ? 0 : duration(line);
+      if (!idle && minutes == 0) {
+        // 动作后的调料、分量及换行说明属于同一步，不逐项计时。
+        if (pending.isEmpty() && title == null && !ACTION.matcher(line).find() && !NO_WAIT.matcher(line).find()) continue;
+        pending = pending.isEmpty() ? line : pending + "，" + line;
+        continue;
       }
-      if (estimated) minutes = idle ? 20 : line.contains("焯") ? 2 : 3;
-      steps.add(new Step(dish, idle ? "等待：" + line : line, minutes, idle, estimated));
+      if (idle) {
+        String prep = preparation(line);
+        if (!pending.isEmpty()) prep = pending + "，" + prep;
+        steps.add(new Step(dish, "准备并开始：" + prep, 2, false, true));
+        String wait = minutes > 0 ? waiting(line, minutes) : "等待完成";
+        steps.add(new Step(dish, wait, minutes > 0 ? minutes : 20, true, minutes == 0));
+      } else {
+        if (pending.isEmpty() && title == null && !ACTION.matcher(line).find() && !HOT.matcher(line).find()) continue;
+        if (!pending.isEmpty() && !simmer(dish, line) && pending.matches("(?:加入|放入|加盐|倒入|撒入|淋入).*"))
+          line = pending + "，" + line;
+        else addAction(steps, dish, pending, title);
+        steps.add(new Step(dish, line, minutes, false, false));
+      }
+      pending = "";
     }
+    addAction(steps, dish, pending, title);
+  }
+
+  private static void addAction(List<Step> steps, String dish, String text, String title) {
+    if (text.isEmpty() || NO_WAIT.matcher(text).matches()) return;
+    // 空标题仍是编号步骤，只有无编号散文才用动作词筛选。
+    if (title == null && !ACTION.matcher(text).find() && !HOT.matcher(text).find()) return;
+    steps.add(new Step(dish, text, text.contains("焯") ? 2 : 3, false, true));
   }
 
   private static int duration(String line) {

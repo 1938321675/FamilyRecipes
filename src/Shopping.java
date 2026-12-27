@@ -6,15 +6,20 @@ import java.util.regex.*;
 /** 本地食材清单生成：合并明确用量，模糊用量并排保留。 */
 final class Shopping {
   private static final String UNIT =
-      "kg|千克|公斤|g|克|ml|毫升|l|升|斤|两|大汤勺|汤勺|汤匙|茶勺|茶匙|大勺|小勺|勺|个|只|颗|根|段|片|块|瓣|把|碗|杯|袋|包|瓶|滴|张|条|棵|枚|粒|朵";
+      "kg|千克|公斤|g|克|ml|毫升|l|升|斤|两|大汤勺|汤勺|汤匙|茶勺|茶匙|大勺|小勺|勺|个|只|颗|根|段|片|块|瓣|把|碗|杯|盒|袋|包|瓶|滴|张|条|棵|枚|粒|朵";
   private static final String NUM = "(?:[0-9]+(?:\\.[0-9]+)?|大半|半|两|[一二三四五六七八九十]+)";
   private static final Pattern QTY = Pattern.compile(
       "(" + NUM + "(?:\\s*[-~～至—]\\s*" + NUM + ")?)\\s*(" + UNIT + ")"
           + "|(适量|少许|少量|若干|一点点)", Pattern.CASE_INSENSITIVE);
   private static final Pattern LEAD = Pattern.compile(
       "^(?:点(?=盐$|糖$|生抽$|老抽$|醋$|胡椒粉$)|加入|放进|放入|倒入|淋入|淋|撒入|撒|调入|调|下入|下|加|倒|放|取|用|备|再|把|将|后|和|与|及|大约|约|剩下|剩余|剁碎|切碎|洗净|沥干|去皮|去虾线|准备好的|准备的|要么|的)+");
+  private static final String DRAIN = "(?:挤干|挤出|沥干|控干)(?:(?:多余的?)?水[分份]?)?";
+  private static final Pattern PREPARED = Pattern.compile(
+      "(?:" + DRAIN + "|洗净|切好|切碎|切[片丝块丁条段]|焯过水|泡软|打散)的");
+  private static final Pattern DESCRIPTION = Pattern.compile(
+      "下锅|入锅|出锅|" + DRAIN + "|清热|祛湿|去湿|解毒|降火|消暑|开胃|健脾|补气|富含|有助于|功效");
   private static final Pattern ACTION = Pattern.compile(
-      "卷进|裹上?|撕条|爆香|煎|一起炒|翻炒|炒|煸|焯水|泡软|泡(?=\\s*\\d)|洗净|切[片丝块丁条段]|过筛|腌制?|炸香|收汁|拌匀|抓匀|泼油|加入?|放入?|倒入|倒回|打散|煮|炖|焖");
+      "卷进|裹上?|撕条|爆香|煎|一起炒|翻炒|炒|煸|焯水|泡软|泡(?=\\s*\\d)|洗净|切[片丝块丁条段]|过筛|腌制?|炸香|收汁|拌匀|抓匀|泼油|加入?|放入?|倒入|倒回|打散|打入|煮|炖|焖");
   private static final Pattern SEASONING = Pattern.compile("蒜末|葱花|姜末|葱|姜|蒜|辣酱|生抽|老抽|蚝油|盐|糖|鸡精|味精|淀粉");
   private static final Pattern NON = Pattern.compile(
       "^(?:水|开水|清水|温水|食用油|油|热油|热锅|锅中|锅里|锅内|一起|最后|然后|再|汁|料汁|调味汁)?$"
@@ -49,6 +54,7 @@ final class Shopping {
   }
 
   private static String cleanName(String raw) {
+    if (DESCRIPTION.matcher(raw).find()) return "";
     String s = LEAD.matcher(raw.trim()).replaceFirst("");
     if (!s.matches("[一-龥]{1,8}") || NON.matcher(s).matches()) return "";
     return s;
@@ -111,6 +117,8 @@ final class Shopping {
       } else {
         String right = piece.substring(last, more ? m.start() : piece.length());
         String name = right.trim().split("[\\s蒸烤抓搅翻撒淋盛沥至后入开摊热铺取]", 2)[0];
+        // 量在前时，保留紧随用量、位于操作或功效描述之前的食材。
+        name = DESCRIPTION.split(name, 2)[0];
         record(items, name, amount);
         last += right.indexOf(name) + name.length();
       }
@@ -151,6 +159,8 @@ final class Shopping {
       boolean inFood = false;
       for (String raw : text.split("[\\r\\n]+|[，,。;； ]+(?=(?:做法|制作步骤|步骤)\\s*[：:])")) {
         String t = raw.replaceAll("[\\u00a0\\u3000]", " ").replace("\u200b", "").trim();
+        // 先去掉加工定语，避免误判为步骤或在动作切分后留下“水分的…”等残片。
+        t = PREPARED.matcher(t).replaceAll("");
         if (t.isEmpty()) continue;
         boolean heading = t.matches("^(?:[一二三四五六七八九十0-9]+[、.．]\\s*)?(食材准备|准备食材|所需食材|食材|用料|材料|主料|配料|辅料|调料|调味料|腌料)\\s*(?:[：:](.*))?$");
         if (heading) {
@@ -168,6 +178,8 @@ final class Shopping {
       }
       // 先在单道菜内以食材表为准，再跨菜累计。
       for (Map.Entry<String, List<String>> e : steps.entrySet()) {
+        if (e.getKey().equals("蛋液") && e.getValue().isEmpty()
+            && (foods.containsKey("鸡蛋") || steps.containsKey("鸡蛋"))) continue;
         List<String> listed = foods.get(e.getKey());
         if (listed == null || listed.isEmpty()) foods.put(e.getKey(), e.getValue());
       }

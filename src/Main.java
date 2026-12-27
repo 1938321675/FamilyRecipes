@@ -680,13 +680,17 @@ public class Main extends Activity {
   }
 
   String readPhotos(Recipe r, TextView state) {
+    return readPhotos(r, state, null);
+  }
+
+  String readPhotos(Recipe r, TextView state, String redoImage) {
     Map<String, String> added = new HashMap<>();
     String reason = "未读到清晰的中文，请查看原图或在编辑中补充做法";
     try (LocalOcr ocr = new LocalOcr(this)) {
       for (int i = 0; i < r.images.size(); i++) {
         if (worker.isShutdown() || Thread.currentThread().isInterrupted()) return "";
         String image = r.images.get(i);
-        if (r.readings.containsKey(image)) continue;
+        if (redoImage == null ? r.readings.containsKey(image) : !image.equals(redoImage)) continue;
         String progress = "离线识别图片  " + (i + 1) + " / " + r.images.size();
         runOnUiThread(() -> state.setText(progress));
         Bitmap bitmap = null;
@@ -696,7 +700,7 @@ public class Main extends Activity {
             reason = "本地图片无法打开，请在编辑中检查图片";
             continue;
           }
-          String text = ocr.readPage(bitmap);
+          String text = ocr.readPage(bitmap).trim();
           if (!text.isEmpty()) added.put(image, text);
         } catch (Exception e) {
           reason = "处理第 " + (i + 1) + " 张图片时出错，请检查原图后重试";
@@ -713,30 +717,36 @@ public class Main extends Activity {
     }
     if (worker.isShutdown()) return "";
     if (added.isEmpty()) return reason;
+    String old = redoImage == null ? null : r.readings.get(redoImage);
     r.readings.putAll(added);
     try {
       r.save();
       return "已识别 " + added.size() + " 张图，请对照原图核对";
     } catch (Exception e) {
-      r.readings.keySet().removeAll(added.keySet());
+      if (old != null) r.readings.put(redoImage, old);
+      else r.readings.keySet().removeAll(added.keySet());
       return "识别结果保存失败，请检查存储空间后重试";
     }
   }
 
   void supplement(Recipe r) {
+    supplement(r, null);
+  }
+
+  void supplement(Recipe r, String redoImage) {
     screen(() -> detail(r));
     busy = true;
     gap(page, 55);
-    label(page, "补识别图片文字", 25, INK);
+    label(page, redoImage == null ? "补识别图片文字" : "重新识别图片文字", 25, INK);
     TextView state = label(page, "准备离线识别…", 16, MUTED);
     page.addView(new ProgressBar(this));
     worker.execute(() -> {
-      String result = readPhotos(r, state);
+      String result = readPhotos(r, state, redoImage);
       runOnUiThread(() -> {
         busy = false;
         if (isDestroyed()) return;
         detail(r, result);
-        say("已保留原文和图片，" + result);
+        say(redoImage == null ? "已保留原文和图片，" + result : result);
       });
     });
   }
@@ -947,7 +957,14 @@ public class Main extends Activity {
           TextView words = label(block, "", 17, BODY);
           words.setTextIsSelectable(true);
           words.setText(highlight(value));
-          if (!readOnly) action(row, "校对", false, () -> {
+          if (readOnly) continue;
+          if (!r.videoSource && !video.isFile())
+            action(block, "重新识别图 " + (pos + 1), false, () ->
+                new AlertDialog.Builder(this).setTitle("重新识别图 " + (pos + 1) + "？")
+                    .setMessage("识别成功后会替换这张图的现有文字，包括手动校对的内容。其他图片不变。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("重新识别", (d, w) -> supplement(r, image)).show());
+          action(row, "校对", false, () -> {
             LinearLayout form = box(null, false);
             EditText edit = input(form, "图片文字", r.readings.get(image), true);
             edit.setMaxLines(10);
