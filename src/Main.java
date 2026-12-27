@@ -249,11 +249,17 @@ public class Main extends Activity {
 
   private LinearLayout kitchen(int active, String title, Runnable prev) {
     LinearLayout layout = box(null, false);
-    ScrollView scroll = new ScrollView(this);
-    layout.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     page = box(null, false);
-    scroll.addView(page);
-    pad(page, 16, 18);
+    LinearLayout.LayoutParams content = new LinearLayout.LayoutParams(-1, 0, 1);
+    if (active == 0) {
+      layout.addView(page, content);
+      page.setPadding(dp(16), dp(18), dp(16), 0);
+    } else {
+      ScrollView scroll = new ScrollView(this);
+      layout.addView(scroll, content);
+      scroll.addView(page);
+      pad(page, 16, 18);
+    }
     LinearLayout head = box(page, true);
     grow(label(head, title, 28, INK));
     gap(page, 16);
@@ -345,8 +351,7 @@ public class Main extends Activity {
     EditText search = input(field, "搜索菜名、食材或合集", query, false);
     grow(search);
     gap(page, 12);
-    LinearLayout results = box(null, false);
-    LinearLayout layout = (LinearLayout) page.getParent().getParent();
+    LinearLayout layout = (LinearLayout) page.getParent();
     LinearLayout summary = box(null, true);
     layout.addView(summary, 1, new LinearLayout.LayoutParams(-1, -2));
     pad(summary, 16, 7);
@@ -355,12 +360,20 @@ public class Main extends Activity {
     action(summary, "查看今日菜单  ›", true, this::planDay);
     summary.setOnClickListener(v -> planDay());
     count.setText("已选 " + picked.size() + " 道");
+    ScrollView scroll = new ScrollView(this);
+    LinearLayout results = box(null, false);
+    results.setPadding(0, 0, 0, dp(18));
+    scroll.addView(results);
+    Runnable refresh = () -> {
+      showList(results, count);
+      scroll.scrollTo(0, 0);
+    };
     typeBar(page, "全部", homeType, type -> {
       homeType = type;
-      showList(results, count);
+      refresh.run();
     });
-    page.addView(results, -1, -2);
-    showList(results, count);
+    page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    refresh.run();
     search.addTextChangedListener(
         new TextWatcher() {
           public void beforeTextChanged(CharSequence s, int i, int j, int k) {}
@@ -369,7 +382,7 @@ public class Main extends Activity {
 
           public void afterTextChanged(Editable s) {
             query = s.toString();
-            showList(results, count);
+            refresh.run();
           }
         });
   }
