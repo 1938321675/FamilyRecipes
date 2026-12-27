@@ -610,6 +610,10 @@ public class Main extends Activity {
                 .setOnCancelListener(d -> home()).show();
             return;
           }
+          if (!a.video && needsReading(old)) {
+            supplement(old);
+            return;
+          }
           if (!old.images.isEmpty() || localVideo(old).isFile()) {
             say("已经收录，已打开原菜谱");
             detail(old);
@@ -659,8 +663,9 @@ public class Main extends Activity {
                 busy = false;
                 if (isDestroyed()) return;
                 if (ok) {
-                  detail(r);
-                  say((missing == 0 ? "已保存到本机" : "已保存，缺少 " + missing + " 张图，可在编辑中补充") + result);
+                  detail(r, result);
+                  say((missing == 0 ? "已保存到本机" : "已保存，缺少 " + missing + " 张图，可在编辑中补充")
+                      + (result.isEmpty() ? "" : "，" + result));
                 } else {
                   editor(r);
                   say("未能自动保存，已保留链接，可补充正文或图片");
@@ -669,8 +674,14 @@ public class Main extends Activity {
         });
   }
 
+  boolean needsReading(Recipe r) {
+    return (r.id.startsWith("xhs:") || r.id.startsWith("dy:")) && !r.videoSource && !localVideo(r).isFile()
+        && !r.readings.keySet().containsAll(r.images);
+  }
+
   String readPhotos(Recipe r, TextView state) {
     Map<String, String> added = new HashMap<>();
+    String reason = "未读到清晰的中文，请查看原图或在编辑中补充做法";
     try (LocalOcr ocr = new LocalOcr(this)) {
       for (int i = 0; i < r.images.size(); i++) {
         if (worker.isShutdown() || Thread.currentThread().isInterrupted()) return "";
@@ -681,27 +692,34 @@ public class Main extends Activity {
         Bitmap bitmap = null;
         try {
           bitmap = r.bitmap(i, 2048);
-          if (bitmap == null) continue;
+          if (bitmap == null) {
+            reason = "本地图片无法打开，请在编辑中检查图片";
+            continue;
+          }
           String text = ocr.readPage(bitmap);
           if (!text.isEmpty()) added.put(image, text);
-        } catch (Exception ignored) {
-          // 单张解码或识别失败不影响后面的图片。
+        } catch (Exception e) {
+          reason = "处理第 " + (i + 1) + " 张图片时出错，请检查原图后重试";
         } finally {
           if (bitmap != null) bitmap.recycle();
         }
       }
-    } catch (Exception | LinkageError | OutOfMemoryError e) {
-      return "，离线识别未完成，可查看原图";
+    } catch (LinkageError e) {
+      return "手机未能加载离线识别组件，可先查看原图";
+    } catch (OutOfMemoryError e) {
+      return "可用内存不足，请关闭其他应用后重试";
+    } catch (Exception e) {
+      return "离线识别或中文字库加载失败，请检查存储空间后重试";
     }
     if (worker.isShutdown()) return "";
-    if (added.isEmpty()) return "，未识别到新文字，可查看原图";
+    if (added.isEmpty()) return reason;
     r.readings.putAll(added);
     try {
       r.save();
-      return "，已识别 " + added.size() + " 张图，请对照原图核对";
+      return "已识别 " + added.size() + " 张图，请对照原图核对";
     } catch (Exception e) {
       r.readings.keySet().removeAll(added.keySet());
-      return "，识别结果保存失败，可查看原图";
+      return "识别结果保存失败，请检查存储空间后重试";
     }
   }
 
@@ -717,8 +735,8 @@ public class Main extends Activity {
       runOnUiThread(() -> {
         busy = false;
         if (isDestroyed()) return;
-        detail(r);
-        say("已保留原文和图片" + result);
+        detail(r, result);
+        say("已保留原文和图片，" + result);
       });
     });
   }
@@ -832,7 +850,11 @@ public class Main extends Activity {
   }
 
   void detail(Recipe r) {
-    detail(r, r.name(), r.text, Import.dishes(r.title, r.text), 0, this::home, false);
+    detail(r, "");
+  }
+
+  void detail(Recipe r, String result) {
+    detail(r, r.name(), r.text, Import.dishes(r.title, r.text), 0, this::home, false, result);
   }
 
   private Runnable detailActions(LinearLayout head, Recipe r, boolean whole) {
@@ -862,7 +884,8 @@ public class Main extends Activity {
     return r.images.size() == count + 1 ? number : 0;
   }
 
-  void detail(Recipe r, String title, String text, List<String[]> dishes, int firstImage, Runnable prev, boolean readOnly) {
+  void detail(Recipe r, String title, String text, List<String[]> dishes, int firstImage, Runnable prev,
+      boolean readOnly, String result) {
     LinearLayout layout = box(null, false);
     LinearLayout head = box(layout, true);
     pad(head, 6, 2);
@@ -902,6 +925,10 @@ public class Main extends Activity {
     Runnable open = () -> view(r, index[0], restore);
     if (photos) gallery(content, r, index, open, raw.isEmpty() && !hasReadings);
     if (photos) gap(content, 8);
+    if (whole && !readOnly && !hasReadings && needsReading(r)) {
+      label(content, result.isEmpty() ? "暂无图片文字，可离线识别本机已保存的图片" : result, 14, MUTED);
+      action(content, "识别图片文字", false, () -> supplement(r));
+    }
     LinearLayout tabs = box(content, true);
     Swipe pages = new Swipe();
     int cookingPage = 0;
@@ -947,7 +974,7 @@ public class Main extends Activity {
           boolean hit = !query.trim().isEmpty() && dish[0].contains(query.trim());
           int image = dishImage(r, dishes.size(), n);
           TextView item = action(list, n++ + "    " + dish[0] + "   ›", hit,
-              () -> detail(r, dish[0], dish[1], Collections.emptyList(), image, restore, readOnly));
+              () -> detail(r, dish[0], dish[1], Collections.emptyList(), image, restore, readOnly, ""));
           if (!hit) bg(item, WHITE, 14);
           item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
           gap(list, 8);
@@ -993,8 +1020,7 @@ public class Main extends Activity {
     PopupMenu popup = new PopupMenu(this, anchor);
     popup.getMenu().add(0, 1, 0, "编辑菜谱");
     if (!r.url.isEmpty()) popup.getMenu().add(0, 2, 1, "查看来源链接");
-    if ((r.id.startsWith("xhs:") || r.id.startsWith("dy:")) && !r.videoSource && !localVideo(r).isFile()
-        && !r.readings.keySet().containsAll(r.images))
+    if (needsReading(r))
       popup.getMenu().add(0, 4, 2, "补识别图片文字");
     popup.getMenu().add(0, 3, 3, "删除菜谱");
     popup.setOnMenuItemClickListener(item -> {
@@ -1823,7 +1849,7 @@ public class Main extends Activity {
       });
       label(row, "›", 23, GREEN);
       row.setOnClickListener(v -> detail(r, title, item[1], child ? Collections.emptyList()
-          : Import.dishes(r.title, r.text), image, () -> today(prev), true));
+          : Import.dishes(r.title, r.text), image, () -> today(prev), true, ""));
       gap(page, 10);
     }
     action(page, "＋  继续选菜", false, this::home);
