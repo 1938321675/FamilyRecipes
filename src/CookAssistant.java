@@ -2,7 +2,11 @@ package cn.family.cookbook;
 
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
-import android.text.TextUtils;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.text.*;
+import android.text.style.*;
+import java.util.regex.*;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
@@ -155,20 +159,36 @@ final class CookAssistant {
     return row;
   }
 
-  private void timerBar(LinearLayout page) {
+  private void timerBar(LinearLayout page, TextView countdown) {
     if (timers.isEmpty()) return;
-    LinearLayout line = m.box(page, true);
-    if (timers.size() > 1) m.label(line, timers.size() + " 项 ›  ", 14, GREEN);
-    LinearLayout bar = strip(line);
     Map<Step, TextView> labels = new LinkedHashMap<>();
-    for (Step s : timers.keySet()) {
-      TextView label = m.action(bar, "", true, () -> jump(s));
-      label.setSingleLine();
-      label.setMaxWidth(m.dp(220));
-      label.setEllipsize(TextUtils.TruncateAt.START);
-      labels.put(s, label);
-      m.action(bar, "取消", false, () -> cancel(s));
-      bar.addView(new Space(m), m.dp(8), 1);
+    if (!overview && timers.containsKey(current)) labels.put(current, countdown);
+    int count = timers.size() - labels.size();
+    LinearLayout bar;
+    if (count == 0) bar = page;
+    else {
+      LinearLayout line = m.box(page, true);
+      if (count > 1) m.label(line, count + " 项 ›  ", 14, GREEN);
+      bar = count == 1 ? line : strip(line);
+      for (Step s : timers.keySet()) {
+        if (labels.containsKey(s)) continue;
+        LinearLayout item = m.box(bar, true);
+        item.setLayoutParams(new LinearLayout.LayoutParams(count == 1 ? -1 : -2, -2));
+        m.bg(item, PALE, 12);
+        m.pad(item, 10, 6);
+        item.setMinimumHeight(m.dp(42));
+        TextView name = m.label(item, "♨  " + s.dish + " · " + (s.waitOnly ? kind(s) : heading(s)), 15, INK);
+        name.setSingleLine();
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        if (count == 1) m.grow(name);
+        else name.setMaxWidth(m.dp(162));
+        labels.put(s, m.label(item, "", 19, GREEN));
+        item.setOnClickListener(v -> jump(s));
+        if (overview) m.action(item, "取消", false, () -> cancel(s));
+        if (count > 1) bar.addView(new Space(m), m.dp(8), 1);
+      }
+      m.gap(page, 8);
     }
     Runnable tick = new Runnable() {
       public void run() {
@@ -181,8 +201,9 @@ final class CookAssistant {
           TextView label = labels.get(s);
           if (!Long.valueOf(left).equals(label.getTag())) {
             label.setTag(left);
-            label.setText(title(s) + "  " + (left > 0 ? clock(left) : "到时 · 去确认"));
-            if (left <= 0) m.bg(label, ORANGE, 15);
+            boolean large = label == countdown;
+            label.setText(large ? clock(left) : "  " + (left > 0 ? clock(left) : "待确认") + " ›");
+            label.setTextColor(left <= 10 ? 0xffc83d26 : large ? ORANGE : GREEN);
           }
           // 负值保留截止时刻，标记已经提醒，但仍须手动确认完成。
           if (end > 0 && left <= 0 && page.hasWindowFocus()) {
@@ -215,78 +236,178 @@ final class CookAssistant {
     LinearLayout head = m.kitchen(3, "做菜助手", m::planDay);
     LinearLayout page = m.page;
     page.setKeepScreenOn(true);
-    m.label(head, done.size() + " / " + plan.size() + " 步", 16, GREEN);
-    ProgressBar progress = new ProgressBar(m, null, android.R.attr.progressBarStyleHorizontal);
-    progress.setMax(Math.max(1, plan.size()));
-    progress.setProgress(done.size());
-    page.addView(progress, -1, m.dp(8));
-    if (finished == 0) {
-      LinearLayout tabs = m.box(page, true);
-      m.grow(m.action(tabs, "跟着做", !overview, () -> { if (current != null) jump(current); }));
-      m.grow(m.action(tabs, "全部步骤", overview, () -> {
-        if (current != null && filter != owner.get(current)) filter = -1;
-        overview = true;
+    TextView back = m.icon(head, "←", "返回今日菜单");
+    back.setTextColor(INK);
+    back.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+    back.setOnClickListener(v -> m.planDay());
+    m.grow(m.label(head, "做菜助手", 21, INK));
+    if (finished == 0 && current != null) {
+      TextView toggle = m.label(head, overview ? "跟着做" : "☷  全部步骤", 16, INK);
+      toggle.setMinHeight(m.dp(44));
+      toggle.setGravity(Gravity.CENTER);
+      toggle.setOnClickListener(v -> {
+        if (filter != owner.get(current)) filter = -1;
+        overview = !overview;
         show();
-      }));
-      timerBar(page);
+      });
+    }
+    LinearLayout progress = m.box(page, true);
+    LinearLayout track = m.box(progress, true);
+    track.setLayoutParams(new LinearLayout.LayoutParams(0, m.dp(8), 1));
+    m.bg(track, 0xffe5e6df, 4);
+    track.setWeightSum(Math.max(1, plan.size()));
+    View fill = new View(m);
+    m.bg(fill, GREEN, 4);
+    track.addView(fill, new LinearLayout.LayoutParams(0, -1, done.size()));
+    m.label(progress, "   " + done.size() + " / " + plan.size() + " 步", 14, MUTED);
+    m.gap(page, 10);
+    TextView countdown = new TextView(m);
+    if (finished == 0) {
+      timerBar(page, countdown);
       if (overview) filters(page);
     }
-    m.gap(page, 6);
-    ScrollView scroll = new ScrollView(m);
+    ScrollView scroll = overview || finished != 0 ? new ScrollView(m) : guideScroll();
     page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     LinearLayout body = m.box(null, false);
     scroll.addView(body);
     if (finished != 0) summary(body);
     else if (overview) timeline(body, page);
-    else guide(body, page, current);
-    m.gap(page, 6);
+    else guide(body, page, current, countdown);
+    m.gap(page, 8);
   }
 
-  private void guide(LinearLayout body, LinearLayout page, Step s) {
+  // 只在正文横划浏览，不触发完成；纵向滚动、双指操作和计时条不参与切步。
+  private ScrollView guideScroll() {
+    return new ScrollView(m) {
+      float x, y;
+      boolean vertical;
+      public boolean dispatchTouchEvent(MotionEvent e) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+          x = e.getX(); y = e.getY(); vertical = false;
+        }
+        float dx = e.getX() - x, dy = Math.abs(e.getY() - y);
+        if (e.getPointerCount() > 1 || (dy > m.dp(10) && dy >= Math.abs(dx))) vertical = true;
+        if (action == MotionEvent.ACTION_UP && !vertical && Math.abs(dx) > Math.max(m.dp(60), dy * 2)) {
+          e.setAction(MotionEvent.ACTION_CANCEL);
+          super.dispatchTouchEvent(e);
+          e.setAction(action);
+          int pos = plan.indexOf(current) + (dx < 0 ? 1 : -1);
+          if (pos >= 0 && pos < plan.size()) jump(plan.get(pos));
+          return true;
+        }
+        return super.dispatchTouchEvent(e);
+      }
+    };
+  }
+
+  private static final Pattern ACTION = Pattern.compile("快炒|翻炒|煸炒|爆炒|慢炖|焯水|煮沸|烧开|热锅|下锅|收汁|调味|出锅|装盘|腌制|静置|浸泡|搅拌|拌匀|切[片丝块段丁]|洗净|备料|打散|去皮|沥干|盛出");
+  private static final Pattern SEASONING = Pattern.compile("生抽|老抽|酱油|蚝油|料酒|香醋|陈醋|白醋|食?盐|白糖|冰糖|白砂糖|鸡精|味精|胡椒粉|花椒粉|辣椒粉|豆瓣酱|香油");
+
+  private String heading(Step s) {
+    String first = s.text.trim().split("[，,。；;：:\\n]", 2)[0];
+    if (!first.isEmpty() && first.length() <= 7 && !HIGHLIGHT.matcher(first).find()) return first;
+    Matcher action = ACTION.matcher(s.text);
+    return !s.text.matches("(?s).*(不要|不用|无需|避免|切勿|不能).*") && action.find() ? action.group() : kind(s);
+  }
+
+  private void guide(LinearLayout body, LinearLayout page, Step s, TextView countdown) {
     int i = owner.get(s), at = plan.indexOf(s);
-    LinearLayout head = m.box(body, true);
-    m.grow(m.label(head, title(s), 20, GREEN));
-    menu(head, s);
     Recipe r = recipes.get(i);
     int image = images.get(i);
+    LinearLayout caption = m.box(null, true);
     if (r != null && image >= 0 && image < r.images.size()) {
       m.cover(body, r, image, true);
-      View photo = body.getChildAt(body.getChildCount() - 1);
-      photo.setContentDescription("查看原图");
+      FrameLayout photo = (FrameLayout) body.getChildAt(body.getChildCount() - 1);
+      int height = m.getResources().getConfiguration().screenHeightDp;
+      photo.getLayoutParams().height = m.dp(Math.max(124, Math.min(220, height * 28 / 100)));
+      m.bg(photo, PALE, 19);
+      photo.setClipToOutline(true);
+      photo.setContentDescription("查看原图 · " + title(s));
       photo.setOnClickListener(v -> m.view(r, image, this::show));
+      caption.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0, 0xbb000000}));
+      caption.setPadding(m.dp(16), m.dp(30), m.dp(16), m.dp(12));
+      photo.addView(caption, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+    } else {
+      body.addView(caption, -1, -2);
+      m.bg(caption, GREEN, 14);
+      m.pad(caption, 14, 12);
     }
-    LinearLayout card = m.card(body);
-    m.label(card, s.text, 25, INK);
-    m.gap(card, 8);
+    TextView dish = m.label(caption, s.dish, 20, WHITE);
+    m.grow(dish);
+    dish.setSingleLine();
+    dish.setEllipsize(TextUtils.TruncateAt.END);
+    List<Step> steps = dishes.get(i);
+    m.label(caption, "  第 " + (steps.indexOf(s) + 1) + " / " + steps.size() + " 步", 15, WHITE);
+    m.gap(body, 12);
+    LinearLayout head = m.box(body, true);
+    m.grow(m.label(head, heading(s), 32, INK));
+    menu(head, s);
+    m.gap(body, 6);
+    SpannableString text = m.highlight(s.text);
+    Matcher seasoning = SEASONING.matcher(s.text);
+    while (seasoning.find()) text.setSpan(new ForegroundColorSpan(ORANGE), seasoning.start(), seasoning.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    for (ForegroundColorSpan span : text.getSpans(0, text.length(), ForegroundColorSpan.class))
+      text.setSpan(new StyleSpan(Typeface.BOLD), text.getSpanStart(span), text.getSpanEnd(span), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    m.label(body, "", 20, INK).setText(text);
     boolean timed = timers.containsKey(s), completed = done.contains(s);
-    m.label(card, kind(s) + " · " + duration(s) + (completed ? " · 已完成" : ""), 15, GREEN);
-    if (!completed && !timed) m.action(card, "开始计时  " + clock(s.seconds), false, () -> {
-      timers.put(s, System.currentTimeMillis() + s.seconds * 1000L);
-      Step other = next(s);
-      jump(s.waitOnly && other != null ? other : s);
-    });
-    if (timed) m.action(card, "取消计时", false, () -> cancel(s));
-    m.label(card, s.waitOnly ? "可穿插做其他菜，留意火候和水量。到时请确认完成。" : "时间仅供参考，请核对火候和熟度。", 13, ORANGE);
+    LinearLayout center = m.box(body, false);
+    center.setGravity(Gravity.CENTER_HORIZONTAL);
+    if (completed) m.label(center, "✓ 已完成 · " + duration(s), 18, GREEN);
+    else {
+      countdown.setTextSize(58);
+      countdown.setIncludeFontPadding(false);
+      countdown.setTypeface(Typeface.DEFAULT_BOLD);
+      countdown.setTextColor(ORANGE);
+      countdown.setGravity(Gravity.CENTER);
+      if (!timed) countdown.setText(clock(s.seconds));
+      center.addView(countdown, -1, -2);
+      TextView start = m.action(center, timed ? "取消计时" : "▶   开始计时", false, () -> {
+        if (timed) { cancel(s); return; }
+        timers.put(s, System.currentTimeMillis() + s.seconds * 1000L);
+        Step other = next(s);
+        jump(s.waitOnly && other != null ? other : s);
+      });
+      start.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+      m.pad(start, 40, 8);
+      start.setTextSize(19);
+      start.setTypeface(Typeface.DEFAULT_BOLD);
+      start.setTextColor(ORANGE);
+      m.bg(start, 0xffffead2, 28);
+      if (s.waitOnly || s.estimated || timed) {
+        String hint = s.waitOnly ? "可穿插做其他菜，留意火候和水量。到时请确认完成。" : "时间仅供参考，请核对火候和熟度。";
+        m.label(center, (s.estimated ? "预估 · " : "") + hint, 13, MUTED).setGravity(Gravity.CENTER);
+      }
+    }
+    m.gap(body, 10);
     Step following = next(s);
     if (following != null) {
-      TextView preview = m.label(body, "下一步  ·  " + following.dish + "  " + following.text, 16, MUTED);
+      String name = owner.get(following).equals(i) ? "" : following.dish + "  ";
+      TextView preview = m.label(body, "下一步  ·  " + name + following.text, 15, MUTED);
+      preview.setGravity(Gravity.CENTER);
       preview.setMaxLines(2);
       preview.setEllipsize(TextUtils.TruncateAt.END);
       preview.setOnClickListener(v -> jump(following));
     }
+    m.gap(page, 8);
     LinearLayout nav = m.box(page, true);
-    TextView prev = m.action(nav, "上一步", false, () -> jump(plan.get(at - 1)));
+    TextView prev = m.action(nav, "‹  上一步", false, () -> jump(plan.get(at - 1)));
+    prev.setMinWidth(m.dp(100));
+    prev.setTextSize(16);
     prev.setEnabled(at > 0);
     if (at == 0) prev.setAlpha(.45f);
     nav.addView(new Space(m), m.dp(8), 1);
     String button = completed ? "下一步" : s.waitOnly ? "确认等待完成" : "完成，下一步";
-    m.grow(m.action(nav, button, true, () -> {
+    TextView forward = m.action(nav, button + "  →", true, () -> {
       if (completed) advance(s);
       else if (timers.getOrDefault(s, 0L) > System.currentTimeMillis())
         new AlertDialog.Builder(m).setTitle("计时未结束，确认提前完成？")
             .setNegativeButton("继续计时", null).setPositiveButton("确认完成", (d, n) -> complete(s)).show();
       else complete(s);
-    }));
+    });
+    m.grow(forward);
+    forward.setTextSize(18);
+    forward.setTypeface(Typeface.DEFAULT_BOLD);
   }
 
   private void complete(Step s) {
@@ -404,7 +525,12 @@ final class CookAssistant {
   private void summary(LinearLayout body) {
     LinearLayout card = m.card(body);
     m.bg(card, PALE, 18);
-    m.label(card, "全部完成，开饭啦！", 25, GREEN);
+    TextView cheer = m.label(card, "✦  全部完成，开饭啦！", 24, GREEN);
+    cheer.setGravity(Gravity.CENTER);
+    cheer.setScaleX(.86f);
+    cheer.setScaleY(.86f);
+    cheer.animate().scaleX(1).scaleY(1).setDuration(420)
+        .setInterpolator(new android.view.animation.OvershootInterpolator()).start();
     m.label(card, "实际用时 " + clock(Math.max(0, finished - started) / 1000) + "（分:秒）", 17, INK);
     for (String name : names) m.label(card, "✓  " + name, 19, INK);
     m.gap(body, 12);
