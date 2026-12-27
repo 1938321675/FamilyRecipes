@@ -418,6 +418,85 @@ final class Import {
     return "其他";
   }
 
+  // 仅处理一张封面加每道汤一张图的合集。识别失败的页保留空正文，不挪用下一页。
+  static List<String[]> photoDishes(String title, String text, List<String> images, Map<String, String> readings) {
+    int count = dishCount(title);
+    if (count < 2 || !title.contains("汤") || images.size() != count + 1) return Collections.emptyList();
+    String[] names = new String[count + 1];
+    soupNames(text, names);
+    soupNames(readings.get(images.get(0)), names);
+    List<String[]> out = new ArrayList<>();
+    for (int i = 1; i <= count; i++) {
+      String page = readings.get(images.get(i));
+      if (page == null) page = "";
+      String name = null;
+      String[] lines = page.trim().split("[\\r\\n]+", 4);
+      for (int j = 0; j < Math.min(3, lines.length); j++) {
+        String line = lines[j];
+        if (METHOD.matcher(line).matches()) break;
+        Matcher m = SOUP_NAME.matcher(line);
+        if (m.find() && soupTitle(m.group(4))) {
+          name = m.group(4);
+          break;
+        }
+        if (line.contains("配餐量") || FOOD.matcher(line).matches() || STEP.matcher(line).matches()) break;
+      }
+      if (name == null) name = names[i];
+      if (name == null) name = soupIngredients(page);
+      if (name.isEmpty()) name = "第" + i + "道汤";
+      out.add(new String[] {name, page, String.valueOf(i)});
+    }
+    return out;
+  }
+
+  private static final Pattern SOUP_NAME = Pattern.compile(
+      "(?:^|[^\\p{IsHan}0-9])(?:(图|第)?([0-9]{1,2}|[一二三四五六七八九十]{1,3}(?=[道款、.．:：)） \\t]))[道款、.．:：)） \\t]*|([①-⑳]))?"
+          + "[【 \\t]*([\\p{IsHan}]{2,12}汤)(?![\\p{IsHan}])");
+
+  private static boolean soupTitle(String name) {
+    return !NOISE.matcher(name).matches() && dishCount(name) == 0
+        && !name.matches(".*(?:合集|暖胃|秋冬|喝|做法|煮汤|煲汤|炖汤|熬汤|的汤|道汤|款汤).*");
+  }
+
+  // 有编号直接定位；无编号的名单必须完整，避免少一个名字导致后面全部错位。
+  private static void soupNames(String source, String[] names) {
+    if (source == null) return;
+    List<String> list = new ArrayList<>();
+    Matcher m = SOUP_NAME.matcher(source);
+    boolean numbered = false;
+    while (m.find()) {
+      String name = m.group(4);
+      if (!soupTitle(name)) continue;
+      list.add(name);
+      if (m.group(2) == null && m.group(3) == null) continue;
+      numbered = true;
+      int i = m.group(2) == null ? m.group(3).charAt(0) - '①' + 1 : number(m.group(2));
+      if ("图".equals(m.group(1))) i--;
+      if (i > 0 && i < names.length && names[i] == null) names[i] = name;
+    }
+    if (!numbered && list.size() == names.length - 1)
+      for (int i = 1; i < names.length; i++) if (names[i] == null) names[i] = list.get(i - 1);
+  }
+
+  private static String soupIngredients(String page) {
+    List<String> main = new ArrayList<>();
+    for (String line : page.split("[\\r\\n]+")) {
+      if (METHOD.matcher(line).matches() || STEP.matcher(line).matches()) break;
+      for (String item : line.split("[、，,；;。|｜：:]")) {
+        item = item.trim();
+        if (item.length() > 24) continue;
+        Matcher amount = AMOUNT.matcher(item);
+        if (!amount.matches()) continue;
+        String food = amount.group(1).trim().replaceFirst("约$", "").replaceFirst("^[嫩老南北]豆腐$", "豆腐");
+        if (!food.matches("[\\p{IsHan}]{2,5}") || NOISE.matcher(food).matches()
+            || food.matches(".*(?:水|油|盐|糖|葱|姜|蒜|胡椒|料酒|鸡精|淀粉|味精|生抽|蚝油|高汤|适量|倒入|加热|小火|大火).*")) continue;
+        if (!main.contains(food)) main.add(food);
+        if (main.size() == 2) return main.get(0) + main.get(1) + "汤";
+      }
+    }
+    return "";
+  }
+
   // 编号连续、标题和菜名都有合集特征时才按菜拆，避免把一道菜的步骤误判为多道菜。
   static List<String[]> dishes(String title, String text) {
     List<String[]> out = new ArrayList<>();

@@ -732,7 +732,7 @@ public class Main extends Activity {
                 .setOnCancelListener(d -> home()).show();
             return;
           }
-          if (!a.video && needsReading(old)) {
+          if (!a.video && !old.videoSource && !localVideo(old).isFile() && needsReading(old)) {
             supplement(old);
             return;
           }
@@ -797,7 +797,7 @@ public class Main extends Activity {
   }
 
   boolean needsReading(Recipe r) {
-    return (r.id.startsWith("xhs:") || r.id.startsWith("dy:")) && !r.videoSource && !localVideo(r).isFile()
+    return (r.id.startsWith("xhs:") || r.id.startsWith("dy:") || r.videoSource || localVideo(r).isFile())
         && !r.readings.keySet().containsAll(r.images);
   }
 
@@ -822,7 +822,8 @@ public class Main extends Activity {
             reason = "本地图片无法打开，请在编辑中检查图片";
             continue;
           }
-          String text = ocr.readPage(bitmap).trim();
+          boolean video = image.startsWith("frame-") || r.videoSource || localVideo(r).isFile();
+          String text = image.startsWith("photo-") ? ocr.readPage(bitmap).trim() : ocr.readPhoto(bitmap, video);
           if (!text.isEmpty()) added.put(image, text);
         } catch (Exception e) {
           reason = "处理第 " + (i + 1) + " 张图片时出错，请检查原图后重试";
@@ -837,7 +838,7 @@ public class Main extends Activity {
     } catch (Exception e) {
       return "离线识别或中文字库加载失败，请检查存储空间后重试";
     }
-    if (worker.isShutdown()) return "";
+    if (worker.isShutdown() || Thread.currentThread().isInterrupted()) return "";
     if (added.isEmpty()) return reason;
     String old = redoImage == null ? null : r.readings.get(redoImage);
     r.readings.putAll(added);
@@ -1056,9 +1057,11 @@ public class Main extends Activity {
     boolean photos = !r.images.isEmpty();
     String raw = compact(text);
     boolean hasReadings = whole && !r.photoText().isEmpty();
+    List<String[]> photoDishes = whole && dishes.isEmpty() && photos && !r.videoSource && !video.isFile()
+        ? Import.photoDishes(r.title, r.text, r.images, r.readings) : Collections.emptyList();
     int[] index = {firstImage};
     Runnable open = () -> view(r, index[0], restore);
-    if (photos) gallery(content, r, index, open, raw.isEmpty() && !hasReadings);
+    if (photos) gallery(content, r, index, open, raw.isEmpty() && !hasReadings && photoDishes.isEmpty());
     if (photos) gap(content, 8);
     if (whole && !readOnly && !hasReadings && needsReading(r)) {
       label(content, result.isEmpty() ? "暂无图片文字，可离线识别本机已保存的图片" : result, 14, MUTED);
@@ -1067,8 +1070,18 @@ public class Main extends Activity {
     LinearLayout tabs = box(content, true);
     Swipe pages = new Swipe();
     int cookingPage = 0;
-    if (!raw.isEmpty() || hasReadings) {
+    if (!raw.isEmpty() || hasReadings || !photoDishes.isEmpty()) {
       content.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
+      if (!photoDishes.isEmpty()) {
+        LinearLayout list = section(tabs, pages, "合集目录 · " + photoDishes.size() + " 道");
+        for (String[] dish : photoDishes) {
+          int image = Integer.parseInt(dish[2]);
+          TextView item = action(list, dish[0] + " · 图 " + (image + 1), false, () -> view(r, image, restore));
+          bg(item, WHITE, 14);
+          item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+          gap(list, 8);
+        }
+      }
       if (hasReadings) {
         LinearLayout list = section(tabs, pages, "图片文字");
         label(list, "本机识别，食材用量和时间请核对原图。", 14, MUTED);
@@ -1083,12 +1096,11 @@ public class Main extends Activity {
           words.setTextIsSelectable(true);
           words.setText(highlight(value));
           if (readOnly) continue;
-          if (!r.videoSource && !video.isFile())
-            action(block, "重新识别图 " + (pos + 1), false, () ->
-                new AlertDialog.Builder(this).setTitle("重新识别图 " + (pos + 1) + "？")
-                    .setMessage("识别成功后会替换这张图的现有文字，包括手动校对的内容。其他图片不变。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("重新识别", (d, w) -> supplement(r, image)).show());
+          action(block, "重新识别图 " + (pos + 1), false, () ->
+              new AlertDialog.Builder(this).setTitle("重新识别图 " + (pos + 1) + "？")
+                  .setMessage("识别成功后会替换这张图的现有文字，包括手动校对的内容。其他图片不变。")
+                  .setNegativeButton("取消", null)
+                  .setPositiveButton("重新识别", (d, w) -> supplement(r, image)).show());
           action(row, "校对", false, () -> {
             LinearLayout form = box(null, false);
             EditText edit = input(form, "图片文字", r.readings.get(image), true);
@@ -1131,7 +1143,7 @@ public class Main extends Activity {
       }
       if (!raw.isEmpty()) prose(card(section(tabs, pages, "原文")), raw);
       pages.swipe = delta -> select(tabs, pages, pages.getDisplayedChild() + delta);
-      select(tabs, pages, hasReadings && structured ? 1 : 0);
+      select(tabs, pages, photoDishes.isEmpty() && hasReadings && structured ? 1 : 0);
     } else if (!photos) {
       label(card(content), readOnly ? "暂无做法或图片。" : "暂无做法，点上方「编辑」补充正文或图片。", 16, MUTED);
       return;

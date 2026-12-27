@@ -79,7 +79,7 @@ final class VideoFrames {
             int[] pixels = sample(frame);
             if (!caption && similar(pictures, pixels)) continue;
             boolean replace = bucket == savedBucket;
-            File image = replace ? new File(r.dir, r.images.get(r.images.size() - 1)) : r.fresh();
+            File image = replace ? new File(r.dir, r.images.get(r.images.size() - 1)) : r.fresh(true);
             try (FileOutputStream out = new FileOutputStream(image)) {
               if (!frame.compress(Bitmap.CompressFormat.JPEG, 88, out))
                 throw new IOException("截图保存失败");
@@ -155,11 +155,24 @@ final class VideoFrames {
       "生抽|老抽|味精|鸡精|料酒|蚝油|酱油|香油|食用油|淀粉|生粉|[黑白]?胡椒粉?|花椒粉?|辣椒粉?|"
           + "白糖|白砂糖|冰糖|陈醋|白醋|香醋|食盐|鸡蛋|豆腐|葱姜水|蒜水|蒜末|葱花|姜末|[葱姜蒜盐糖醋油水]");
 
+  // 截图和视频共用字幕过滤，避免把水印、孤字当成可覆盖校对结果的正文。
+  static String captions(String text) {
+    Map<String, String> lines = new LinkedHashMap<>();
+    collect(lines, text);
+    return String.join("\n", lines.values());
+  }
+
   private static boolean collect(Map<String, String> lines, String text) {
     boolean caption = false;
     for (String raw : text.split("[\\r\\n]+")) {
       String spaced = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKC)
           .replaceFirst("[#@].*$", "").trim();
+      // 只按烹饪搭配修正常见形近字；字库缺“蚝”，须同时有调料分隔和相邻调料。
+      spaced = spaced.replace("胡概粉", "胡椒粉").replace("料汗", "料汁")
+          .replaceAll("(生抽|老抽|酱油|料酒)([、,\\s]+)[兹旦几是上昨赋星昕些]油(?=$|[、,\\s])", "$1$2蚝油")
+          .replaceAll("^[区管]姜水(?=\\s)", "葱姜水")
+          .replaceAll("([葱姜蒜椒])炒[得碍]$", "$1炒香")
+          .replaceAll("([盖后火])[炯烟烂焙][者老煮](?=\\d+(分钟|小时))", "$1焖煮");
       String line = spaced.replaceAll("\\s+", "");
       String k = key(line);
       if (k.isEmpty() || k.length() > 120 || NOISE.matcher(line).find()) continue;
@@ -174,7 +187,8 @@ final class VideoFrames {
         }
       }
       if (list && words.length > 1) line = String.join("、", words);
-      else if (k.length() < 2 || !CONTENT.matcher(line).find()) {
+      // “速泡”“免泡”是食材属性，不单独作为操作步骤的依据。
+      else if (k.length() < 2 || !CONTENT.matcher(line.replaceAll("[速免]泡", "")).find()) {
         if (list && k.length() >= 2) line = "• " + line;
         else if (!line.matches("调(?:个|制)?料汁:?")) continue;
       }

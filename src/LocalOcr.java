@@ -31,7 +31,6 @@ final class LocalOcr implements AutoCloseable {
     try {
       if (!api.init(root.getPath(), "chi_sim", TessBaseAPI.OEM_LSTM_ONLY))
         throw new IOException("无法加载简中文字库");
-      api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE);
     } catch (Exception e) {
       api.recycle();
       throw e;
@@ -236,7 +235,21 @@ final class LocalOcr implements AutoCloseable {
     }
   }
 
+  String readPhoto(Bitmap bitmap, boolean screenshot) throws Exception {
+    if (screenshot) return VideoFrames.captions(read(bitmap));
+    String page = readPage(bitmap).trim();
+    // 旧版未记录视频来源。仅对符合抽帧尺寸、整页结果稀少的图片尝试字幕模式。
+    if (Math.max(bitmap.getWidth(), bitmap.getHeight()) == 1280 && page.length() < 24) {
+      String captions = VideoFrames.captions(read(bitmap));
+      if (!captions.isEmpty()) return captions;
+      if (page.contains("》") != page.contains("《")) return "";
+      if (page.length() <= 2 && VideoFrames.captions(page).isEmpty()) return "";
+    }
+    return page;
+  }
+
   String read(Bitmap frame) throws Exception {
+    api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE);
     int fw = frame.getWidth(), fh = frame.getHeight();
     int w = fw < fh ? 720 : 960, h = Math.min(1600, Math.round(fh * (float) w / fw));
     if (h < 24) return "";
@@ -317,10 +330,10 @@ final class LocalOcr implements AutoCloseable {
 
   private String recognize(int[] pixels, int w, int left, int top, int width, int height, boolean yellow) {
     // 黄色食材也可能通过描边筛选，黄字使用更高的置信度门槛。
-    int best = yellow ? 59 : 44;
+    int best = yellow ? 60 : 45;
     String line = "";
     // 先分离鲜亮的黄字；置信度低时降低阈值，补回较暗的细笔画。
-    for (int pass = 0; pass < (yellow ? 2 : 1) && best < 75; pass++) {
+    for (int pass = 0; pass < (yellow ? 2 : 1) && best < 80; pass++) {
       int threshold = pass == 0 ? 205 : 160;
       byte[] binary = new byte[width * height];
       for (int y = 0; y < height; y++) {
@@ -352,7 +365,7 @@ final class LocalOcr implements AutoCloseable {
         api.setImage(image, stride, rows + 20, 1, stride);
         String text = api.getUTF8Text();
         int confidence = api.meanConfidence();
-        if (text != null && confidence > best && text.matches(".*[一-龥].*[一-龥].*")) {
+        if (text != null && confidence >= best && text.trim().matches(".*[一-龥].*[一-龥].*")) {
           best = confidence;
           line = text.trim().replaceAll("\\s+", " ");
         }

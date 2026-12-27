@@ -111,9 +111,10 @@ final class Recipe {
     if (all) dir.delete();
   }
 
-  File fresh() {
+  // 区分视频截图与后来手动添加的图文，沿用原来的图片关联和清理方式。
+  File fresh(boolean screenshot) {
     dir.mkdirs();
-    return new File(dir, UUID.randomUUID() + ".pic");
+    return new File(dir, (screenshot ? "frame-" : "photo-") + UUID.randomUUID() + ".pic");
   }
 
   void add(byte[] bytes) throws IOException {
@@ -121,7 +122,7 @@ final class Recipe {
     opts.inJustDecodeBounds = true;
     BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
     if (opts.outWidth < 1 || opts.outHeight < 1) throw new IOException();
-    File f = fresh();
+    File f = fresh(false);
     try (FileOutputStream out = new FileOutputStream(f)) {
       out.write(bytes);
     }
@@ -152,7 +153,7 @@ final class Recipe {
                 top + y * h / rows,
                 (x + 1) * w / cols - x * w / cols,
                 (y + 1) * h / rows - y * h / rows);
-        File file = fresh();
+        File file = fresh(false);
         try (FileOutputStream out = new FileOutputStream(file)) {
           if (!part.compress(Bitmap.CompressFormat.JPEG, 94, out)) throw new IOException();
         }
