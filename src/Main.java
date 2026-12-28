@@ -548,7 +548,7 @@ public class Main extends Activity {
     LinearLayout field = box(page, true);
     field.setBackground(theme.shape(theme.surface, dp(11), theme.border, dp(1)));
     glyph(field, 4, theme.muted, 19, "搜索");
-    EditText search = input(field, "搜索菜名、食材或合集", query, false);
+    EditText search = input(field, "搜索菜名或食材，空格分隔多个", query, false);
     pad(search, 8, 6);
     search.setTextSize(15);
     search.setBackground(null);
@@ -824,22 +824,39 @@ public class Main extends Activity {
     }
   }
 
+  static boolean containsAll(String hay, String[] terms) {
+    String lower = hay.toLowerCase(Locale.ROOT);
+    for (String t : terms) if (!lower.contains(t)) return false;
+    return true;
+  }
+
+  static String[] searchTerms(String q) {
+    String norm = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+    return norm.isEmpty() ? new String[0] : norm.split("[\\s，,、+＋]+");
+  }
+
   // null 表示整篇。普通浏览只列整篇，搜索、分类和收藏可直接打开命中的子菜。
   private static List<String[]> matches(Recipe r, List<String[]> ds, String q, String filter, boolean favorites) {
     List<String[]> rows = new ArrayList<>();
     boolean all = filter.equals("全部");
     String type = ds.isEmpty() ? r.type(r.name()) : r.category;
     String meta = r.name() + " " + r.searchableTitle() + " " + r.tag + " " + type;
-    boolean titleHit = meta.toLowerCase(Locale.ROOT).contains(q);
-    if (favorites || !q.isEmpty() || !all) for (String[] d : ds) {
+    String norm = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+    String[] terms = searchTerms(norm);
+    boolean multi = terms.length > 1;
+    boolean titleHit = multi ? containsAll(meta, terms) : meta.toLowerCase(Locale.ROOT).contains(norm);
+    if (favorites || !norm.isEmpty() || !all) for (String[] d : ds) {
       if (favorites && !r.starred(d)) continue;
       String child = Import.type(d[0], d[1]);
       if (!all && !filter.equals(child)) continue;
-      if ((d[0] + " " + d[1] + " " + child).toLowerCase(Locale.ROOT).contains(q)
-          || (titleHit && (favorites || !all))) rows.add(d);
+      String childText = d[0] + " " + d[1] + " " + child;
+      boolean childHit = multi ? containsAll(childText, terms) : childText.toLowerCase(Locale.ROOT).contains(norm);
+      if (childHit || (titleHit && (favorites || !all))) rows.add(d);
     }
-    if ((!favorites || r.star) && (all || filter.equals(type)) && (titleHit || (rows.isEmpty()
-        && (r.text.toLowerCase(Locale.ROOT).contains(q) || r.photoText().toLowerCase(Locale.ROOT).contains(q)))))
+    boolean bodyHit = multi
+        ? containsAll(meta + " " + r.text + " " + r.photoText(), terms)
+        : (r.text.toLowerCase(Locale.ROOT).contains(norm) || r.photoText().toLowerCase(Locale.ROOT).contains(norm));
+    if ((!favorites || r.star) && (all || filter.equals(type)) && (titleHit || (rows.isEmpty() && bodyHit)))
       rows.add(null);
     return rows;
   }
@@ -1982,7 +1999,42 @@ public class Main extends Activity {
         type -> r.category = type.equals("自动") ? "" : type);
     label(page, "自定义标签", 15, theme.accent);
     tag = input(page, "例如：海鲜、快手菜", r.tag, false);
-    label(page, "正文", 15, theme.accent);
+    LinearLayout bodyHead = box(page, true);
+    bodyHead.setGravity(Gravity.CENTER_VERTICAL);
+    grow(label(bodyHead, "正文", 15, theme.accent));
+    TextView tidy = action(bodyHead, "整理正文", false, () -> {
+      String normalized = body.getText().toString().replace("\r\n", "\n").replace("\r", "\n");
+      int[] stats = new int[2];
+      String cleaned = VideoFrames.cleanBody(normalized, stats);
+      if (cleaned.equals(normalized)) {
+        say("正文已经很整洁，无需整理");
+        return;
+      }
+      String summaryText = stats[0] > 0 && stats[1] > 0
+          ? "将修正 " + stats[0] + " 处错字或杂符、合并 " + stats[1] + " 处重复行，应用后可在保存前继续编辑："
+          : stats[1] > 0 ? "将合并 " + stats[1] + " 处重复行，应用后可在保存前继续编辑："
+          : "将修正 " + stats[0] + " 处错字或杂符，应用后可在保存前继续编辑：";
+      ScrollView previewScroll = new ScrollView(this);
+      LinearLayout previewBox = box(null, false);
+      pad(previewBox, 18, 12);
+      label(previewBox, summaryText, 13, theme.muted);
+      gap(previewBox, 8);
+      label(previewBox, cleaned, 14, theme.ink);
+      previewScroll.addView(previewBox);
+      theme.dialog(this)
+          .setTitle("整理正文")
+          .setView(previewScroll)
+          .setNegativeButton("取消", null)
+          .setPositiveButton("应用整理", (d, w) -> {
+            body.setText(cleaned);
+            say("已整理正文，保存后生效");
+          })
+          .show();
+    });
+    tidy.setMinHeight(dp(34));
+    tidy.setTextSize(13);
+    pad(tidy, 10, 4);
+    gap(page, 6);
     body = input(page, "食材、做法或原文", r.text, true);
     body.setMaxLines(6);
     body.setVerticalScrollBarEnabled(true);

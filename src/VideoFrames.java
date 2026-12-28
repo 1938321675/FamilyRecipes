@@ -197,27 +197,109 @@ final class VideoFrames {
     return String.join("\n", lines.values());
   }
 
+  private static String fixOcr(String s) {
+    // 只按烹饪搭配修正常见形近字；字库缺“蚝”，须同时有调料分隔和相邻调料。
+    return s.replace("胡概粉", "胡椒粉").replace("胡板粉", "胡椒粉")
+        .replace("料汗", "料汁").replace("脐制", "腌制").replace("撒汗", "撒上")
+        .replace("盖羡", "盖盖").replace("两久生抽", "两勺生抽")
+        .replace("一义食用油", "一勺食用油").replace("者开", "煮开")
+        .replace("沥于", "沥干").replace("掉拌", "抓拌").replace("藤至", "煎至")
+        .replace("诺右", "左右").replace("前好的肉", "煎好的肉")
+        .replaceAll("把[蒋藉]未", "把蒜末")
+        .replaceAll("锅留[旋度]油", "锅留底油")
+        .replaceAll("梅花[倘内]", "梅花肉")
+        .replaceAll("党([味着])", "尝$1")
+        .replaceAll("灿(?=\\d+分钟)", "焖")
+        .replaceAll("(生抽|老抽|酱油|料酒)([、,\\s]+)[兹旦几是上昨赋星昕些]油(?=$|[、,\\s])", "$1$2蚝油")
+        .replaceAll("^[区管]姜水(?=\\s)", "葱姜水")
+        .replaceAll("([葱姜蒜椒])炒[得碍]$", "$1炒香")
+        .replaceAll("([盖后火])[炯烟烂焙][者老煮](?=\\d+(分钟|小时))", "$1焖煮");
+  }
+
+  private static String digitKey(String line) {
+    StringBuilder sb = new StringBuilder();
+    java.util.regex.Matcher m = Pattern.compile("\\d+").matcher(line);
+    while (m.find()) {
+      if (sb.length() > 0) sb.append(',');
+      sb.append(m.group());
+    }
+    return sb.toString();
+  }
+
+  static String cleanBody(String text) {
+    return cleanBody(text, null);
+  }
+
+  // 温和清理老菜谱正文：保留空行、列表项与普通内容，仅纠错并合并相邻窗口内的OCR重复抖动行。
+  static String cleanBody(String text, int[] stats) {
+    if (stats != null && stats.length >= 2) { stats[0] = 0; stats[1] = 0; }
+    if (text == null || text.isEmpty()) return "";
+    String normalized = text.replace("\r\n", "\n").replace("\r", "\n");
+    String[] lines = normalized.split("\n", -1);
+    List<String> out = new ArrayList<>(lines.length);
+    List<Integer> recent = new ArrayList<>();
+    boolean inList = false;
+    for (int lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+      String raw = lines[lineIdx];
+      String trimmed = raw.trim();
+      if (trimmed.isEmpty()) {
+        out.add(raw);
+        continue;
+      }
+      if (trimmed.matches(".*(?:食材|用料|材料|主料|配料|辅料|调料|调味品|调味料|腌料)\\s*[:：]?$")) inList = true;
+      else if (trimmed.matches(".*(?:做法|步骤|制作方法|制作过程|Tips|小贴士|小技巧).*")) inList = false;
+      boolean paren = trimmed.matches("^[(（].*[)）]$");
+      boolean bullet = trimmed.matches("^[*•·]\\s*.*") || trimmed.matches("^[-=_]\\s+.*");
+      boolean prevDash = lineIdx > 0 && lines[lineIdx - 1].trim().startsWith("-");
+      boolean nextDash = lineIdx + 1 < lines.length && lines[lineIdx + 1].trim().startsWith("-");
+      boolean dashListItem = trimmed.startsWith("-") && (inList || prevDash || nextDash);
+      String cleaned = raw;
+      if (!paren) {
+        String stripped = trimmed.replaceAll("(?<=[^\\s\\-=_])[-=_]+$", "");
+        if (!dashListItem) stripped = stripped.replaceAll("^[-=_]+(?=[^\\s\\-=_])", "");
+        String fixed = fixOcr(stripped);
+        if (!fixed.equals(trimmed)) {
+          cleaned = fixed;
+          if (stats != null && stats.length >= 2) stats[0]++;
+        }
+      }
+      String nk = normKey(cleaned);
+      if (paren || inList || bullet || dashListItem || nk.length() < 4) {
+        out.add(cleaned);
+        continue;
+      }
+      String dk = digitKey(cleaned);
+      int matchedIdx = -1;
+      for (int i = Math.max(0, recent.size() - 6); i < recent.size(); i++) {
+        int idx = recent.get(i);
+        String old = out.get(idx);
+        String onk = normKey(old);
+        if (onk.length() < 4 || !dk.equals(digitKey(old))) continue;
+        int maxLen = Math.max(nk.length(), onk.length());
+        int minLen = Math.min(nk.length(), onk.length());
+        int dist = editDistance(nk, onk);
+        if (1.0 - (double) dist / maxLen >= 0.65 || (minLen >= 5 && dist <= 2)) {
+          matchedIdx = idx;
+          break;
+        }
+      }
+      if (matchedIdx >= 0) {
+        if (captionScore(cleaned) > captionScore(out.get(matchedIdx))) out.set(matchedIdx, cleaned);
+        if (stats != null && stats.length >= 2) stats[1]++;
+      } else {
+        recent.add(out.size());
+        out.add(cleaned);
+      }
+    }
+    return String.join("\n", out);
+  }
+
   private static boolean collect(Map<String, String> lines, String text) {
     boolean caption = false;
     for (String raw : text.split("[\\r\\n]+")) {
       String spaced = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKC)
           .replaceFirst("[#@].*$", "").trim();
-      // 只按烹饪搭配修正常见形近字；字库缺“蚝”，须同时有调料分隔和相邻调料。
-      spaced = spaced.replace("胡概粉", "胡椒粉").replace("胡板粉", "胡椒粉")
-          .replace("料汗", "料汁").replace("脐制", "腌制").replace("撒汗", "撒上")
-          .replace("盖羡", "盖盖").replace("两久生抽", "两勺生抽")
-          .replace("一义食用油", "一勺食用油").replace("者开", "煮开")
-          .replace("沥于", "沥干").replace("掉拌", "抓拌").replace("藤至", "煎至")
-          .replace("诺右", "左右").replace("前好的肉", "煎好的肉")
-          .replaceAll("把[蒋藉]未", "把蒜末")
-          .replaceAll("锅留[旋度]油", "锅留底油")
-          .replaceAll("梅花[倘内]", "梅花肉")
-          .replaceAll("党([味着])", "尝$1")
-          .replaceAll("灿(?=\\d+分钟)", "焖")
-          .replaceAll("(生抽|老抽|酱油|料酒)([、,\\s]+)[兹旦几是上昨赋星昕些]油(?=$|[、,\\s])", "$1$2蚝油")
-          .replaceAll("^[区管]姜水(?=\\s)", "葱姜水")
-          .replaceAll("([葱姜蒜椒])炒[得碍]$", "$1炒香")
-          .replaceAll("([盖后火])[炯烟烂焙][者老煮](?=\\d+(分钟|小时))", "$1焖煮");
+      spaced = fixOcr(spaced);
       String line = spaced.replaceAll("\\s+", "");
       String k = key(line);
       if (k.isEmpty() || k.length() > 120 || NOISE.matcher(line).find()) continue;
