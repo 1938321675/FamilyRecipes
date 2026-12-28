@@ -19,6 +19,26 @@ final class Recipe {
   final Set<String> dishStars = new HashSet<>();
   // 单菜用空键，合集复用篇内收藏键，不跟随目录顺序变化。
   final Map<String, int[]> servings = new HashMap<>();
+  final Map<String, String> notes = new HashMap<>();
+  final Map<String, long[]> cookLog = new HashMap<>();
+
+  String note(String key) { String v = notes.get(key); return v == null ? "" : v; }
+  int cookCount(String key) { long[] e = cookLog.get(key); return e == null ? 0 : (int) e[0]; }
+  long lastCooked(String key) { long[] e = cookLog.get(key); return e == null ? 0L : e[1]; }
+
+  void setNote(String key, String value) throws Exception {
+    String old = notes.get(key), clean = value == null ? "" : value.trim();
+    if (clean.isEmpty()) notes.remove(key); else notes.put(key, clean);
+    try { save(); }
+    catch (Exception e) { if (old == null) notes.remove(key); else notes.put(key, old); throw e; }
+  }
+
+  void recordCooked(String key) throws Exception {
+    long[] old = cookLog.get(key);
+    cookLog.put(key, new long[] {(old == null ? 0L : old[0]) + 1L, System.currentTimeMillis()});
+    try { save(); }
+    catch (Exception e) { if (old == null) cookLog.remove(key); else cookLog.put(key, old); throw e; }
+  }
 
   void setServings(String key, int[] value) throws Exception {
     int[] old = servings.get(key);
@@ -154,6 +174,20 @@ final class Recipe {
       if (pair != null && pair.optInt(0) > 0 && pair.optInt(1) > 0)
         servings.put(key, new int[] {pair.optInt(0), pair.optInt(1)});
     }
+    notes.clear();
+    JSONObject memo = o.optJSONObject("notes");
+    if (memo != null) for (Iterator<String> keys = memo.keys(); keys.hasNext();) {
+      String key = keys.next(), v = memo.optString(key).trim();
+      if (!v.isEmpty()) notes.put(key, v);
+    }
+    cookLog.clear();
+    JSONObject log = o.optJSONObject("cookLog");
+    if (log != null) for (Iterator<String> keys = log.keys(); keys.hasNext();) {
+      String key = keys.next();
+      JSONArray pair = log.optJSONArray(key);
+      if (pair != null && pair.optLong(0) > 0)
+        cookLog.put(key, new long[] {pair.optLong(0), pair.optLong(1)});
+    }
     dishStars.clear();
     JSONArray stars = o.optJSONArray("dishStars");
     if (stars != null) for (int i = 0; i < stars.length(); i++) dishStars.add(stars.optString(i));
@@ -188,6 +222,17 @@ final class Recipe {
       for (Map.Entry<String, int[]> e : servings.entrySet())
         portions.put(e.getKey(), new JSONArray(e.getValue()));
       o.put("servings", portions);
+    }
+    if (!notes.isEmpty()) {
+      JSONObject memo = new JSONObject();
+      for (Map.Entry<String, String> e : notes.entrySet()) memo.put(e.getKey(), e.getValue());
+      o.put("notes", memo);
+    }
+    if (!cookLog.isEmpty()) {
+      JSONObject log = new JSONObject();
+      for (Map.Entry<String, long[]> e : cookLog.entrySet())
+        log.put(e.getKey(), new JSONArray().put(e.getValue()[0]).put(e.getValue()[1]));
+      o.put("cookLog", log);
     }
     if (videoSource) o.put("videoSource", true);
     if (!readings.isEmpty()) {

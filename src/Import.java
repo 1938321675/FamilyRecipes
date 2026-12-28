@@ -873,4 +873,27 @@ final class Import {
     for (String[] dish : out) if (dish[1].isEmpty()) return Collections.emptyList();
     return out;
   }
+
+  static String formatRecipeText(String title, Detail detail, String fallbackText, String note) {
+    StringBuilder out = new StringBuilder("【").append(title == null ? "" : title.trim()).append("】");
+    if (detail != null && !detail.empty()) {
+      if (!detail.portion.isEmpty()) out.append("（").append(detail.portion).append("）");
+      if (!detail.foods.isEmpty()) {
+        out.append("\n\n食材：");
+        for (String[] f : detail.foods) out.append("\n- ").append(f[1]).append(f[2].isEmpty() ? "" : " " + f[2]);
+      }
+      if (!detail.steps.isEmpty()) {
+        out.append("\n\n做法：");
+        for (int i = 0; i < detail.steps.size(); i++) {
+          String[] s = detail.steps.get(i);
+          out.append("\n").append(i + 1).append(". ").append(s[0].isEmpty() ? "" : s[0] + (s[1].isEmpty() ? "" : "：")).append(s[1]);
+        }
+      }
+      if (!detail.tips.isEmpty()) out.append("\n\n小贴士：\n").append(detail.tips.trim());
+    } else if (fallbackText != null && !fallbackText.trim().isEmpty()) {
+      out.append("\n\n").append(fallbackText.trim().replaceAll("(?:\\r?\\n[ \\t　]*)+", "\n"));
+    }
+    if (note != null && !note.trim().isEmpty()) out.append("\n\n我的复盘：\n").append(note.trim());
+    return out.toString();
+  }
 }

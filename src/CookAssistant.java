@@ -27,6 +27,10 @@ final class CookAssistant {
   private final List<List<Step>> original, dishes = new ArrayList<>();
   private final List<String> names;
   private final List<Recipe> recipes;
+  private final List<Recipe> owners;
+  private final List<String> itemKeys;
+  private final Set<Integer> recorded = new HashSet<>();
+  private final Runnable exit;
   private final List<Integer> images;
   private final SharedPreferences prefs;
   private final String key;
@@ -73,10 +77,18 @@ final class CookAssistant {
 
   CookAssistant(Main m, List<List<Step>> dishes, List<String> names, List<Recipe> recipes,
       List<Integer> images, String planKey) {
+    this(m, dishes, names, recipes, images, planKey, null, null, null);
+  }
+
+  CookAssistant(Main m, List<List<Step>> dishes, List<String> names, List<Recipe> recipes,
+      List<Integer> images, String planKey, List<Recipe> owners, List<String> itemKeys, Runnable exit) {
     this.m = m;
     original = dishes;
     this.names = names;
     this.recipes = recipes;
+    this.owners = owners;
+    this.itemKeys = itemKeys;
+    this.exit = exit;
     this.images = images;
     key = planKey;
     prefs = m.getSharedPreferences("cook_assistant", 0);
@@ -88,10 +100,23 @@ final class CookAssistant {
     reset();
   }
 
+  private Recipe ownerRecipe(int i) { return owners != null && i < owners.size() ? owners.get(i) : null; }
+  private String itemKey(int i) { return itemKeys != null && i < itemKeys.size() ? itemKeys.get(i) : ""; }
+  private Runnable exitAction() { return exit == null ? m::planDay : exit; }
+
+  private void checkDone(int i) {
+    Recipe r = recorded.contains(i) || dishes.get(i).isEmpty() || !done.containsAll(dishes.get(i)) ? null : ownerRecipe(i);
+    if (r == null) return;
+    recorded.add(i);
+    try { r.recordCooked(itemKey(i)); }
+    catch (Exception e) { recorded.remove(i); m.say("记录做菜次数失败"); }
+  }
+
   private void reset() {
     dishes.clear();
     for (List<Step> dish : original) dishes.add(new ArrayList<>(dish));
     done.clear();
+    recorded.clear();
     timers.clear();
     started = System.currentTimeMillis();
     finished = 0;
@@ -133,6 +158,9 @@ final class CookAssistant {
         if (row.getBoolean(8)) current = s;
       }
     }
+    recorded.clear();
+    for (int i = 0; i < dishes.size(); i++)
+      if (!dishes.get(i).isEmpty() && done.containsAll(dishes.get(i))) recorded.add(i);
     schedule();
   }
 
@@ -312,13 +340,14 @@ final class CookAssistant {
   void show() {
     save();
     activeRing = null;
-    LinearLayout head = m.kitchen(3, "做菜助手", m::planDay);
+    Runnable backAction = exitAction();
+    LinearLayout head = m.kitchen(3, "做菜助手", backAction);
     LinearLayout page = m.page;
     page.setKeepScreenOn(true);
-    TextView back = m.icon(head, "←", "返回今日菜单");
+    TextView back = m.icon(head, "←", exit == null ? "返回今日菜单" : "返回菜谱");
     back.setTextColor(m.theme.ink);
     back.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-    back.setOnClickListener(v -> m.planDay());
+    back.setOnClickListener(v -> backAction.run());
     m.grow(m.label(head, "做菜助手", 21, m.theme.ink));
     if (finished == 0 && current != null) {
       TextView toggle = m.label(head, overview ? "跟着做" : "☷  全部步骤", 16, m.theme.ink);
@@ -530,7 +559,8 @@ final class CookAssistant {
   private void complete(Step s) {
     timers.remove(s);
     done.add(s);
-    if (done.containsAll(dishes.get(owner.get(s)))) m.say("「" + s.dish + "」完成啦！");
+    int idx = owner.get(s);
+    if (done.containsAll(dishes.get(idx))) { checkDone(idx); m.say("「" + s.dish + "」完成啦！"); }
     schedule();
     advance(s);
   }
@@ -653,7 +683,20 @@ final class CookAssistant {
     cheer.animate().scaleX(1).scaleY(1).setDuration(420)
         .setInterpolator(new android.view.animation.OvershootInterpolator()).start();
     m.label(card, "实际用时 " + clock(Math.max(0, finished - started) / 1000) + "（分:秒）", 17, m.theme.ink);
-    for (String name : names) m.label(card, "✓  " + name, 19, m.theme.ink);
+    for (int i = 0; i < names.size(); i++) {
+      LinearLayout row = m.box(card, true);
+      m.pad(row, 0, 3);
+      TextView dishLabel = m.label(row, "✓  " + names.get(i), 18, m.theme.ink);
+      m.grow(dishLabel);
+      dishLabel.setSingleLine();
+      dishLabel.setEllipsize(TextUtils.TruncateAt.END);
+      Recipe r = ownerRecipe(i);
+      if (r != null) {
+        String k = itemKey(i), dishName = names.get(i);
+        TextView btn = m.action(row, r.note(k).isEmpty() ? "记复盘" : "编辑复盘", false, () -> m.noteDialog(r, k, dishName, this::show));
+        btn.setTextSize(13); btn.setMinHeight(m.dp(34)); m.pad(btn, 12, 4);
+      }
+    }
     m.gap(body, 12);
     if (current != null) m.action(body, "撤销完成 · " + title(current), false, () -> {
       done.remove(current);
@@ -661,6 +704,6 @@ final class CookAssistant {
       jump(current);
     });
     m.action(body, "重新开始", true, () -> { reset(); show(); });
-    m.action(body, "返回今日菜单", false, m::planDay);
+    m.action(body, exit == null ? "返回今日菜单" : "返回菜谱", false, exitAction());
   }
 }

@@ -465,4 +465,43 @@ final class CookPlan {
     }
     return 0;
   }
+
+  private static int estMinutes(String[] c) {
+    try { return c.length > 3 ? Integer.parseInt(c[3]) : 999; } catch (Exception e) { return 999; }
+  }
+
+  private static String pickOne(List<String[]> cands, Set<String> used, Set<String> types, boolean fast, Random rng) {
+    List<String[]> fresh = new ArrayList<>(), all = new ArrayList<>();
+    for (String[] c : cands) {
+      if (used.contains(c[0]) || (types != null && !types.contains(c[1]))) continue;
+      all.add(c);
+      if ("0".equals(c[2])) fresh.add(c);
+    }
+    List<String[]> pool = fresh.isEmpty() ? all : fresh;
+    if (pool.isEmpty()) return null;
+    if (!fast) return pool.get(rng.nextInt(pool.size()))[0];
+    pool.sort(Comparator.comparingInt(CookPlan::estMinutes));
+    return pool.get(rng.nextInt(Math.max(1, Math.min(pool.size(), Math.min(5, (pool.size() + 1) / 2)))))[0];
+  }
+
+  // candidates: {key, type, recentFlag("1"/"0"), estMinutes}；mode: 0 两菜一汤，1 三菜一汤，2 快手一人食
+  static List<String> autoMenu(List<String[]> candidates, int mode, Random rng) {
+    if (candidates == null || candidates.isEmpty()) return new ArrayList<>();
+    if (rng == null) rng = new Random();
+    Set<String> used = new LinkedHashSet<>();
+    String[][] slots = mode == 1 ? new String[][] {{"烧炖", "蒸菜"}, {"小炒", "凉菜", "其他"}, {"小炒", "凉菜", "其他"}, {"汤"}}
+        : mode == 2 ? new String[][] {{"小炒", "凉菜", "主食"}, {"汤"}}
+        : new String[][] {{"烧炖", "蒸菜", "其他"}, {"小炒", "凉菜"}, {"汤"}};
+    for (String[] g : slots) {
+      if (used.size() >= candidates.size()) break;
+      String p = pickOne(candidates, used, new HashSet<>(Arrays.asList(g)), mode == 2, rng);
+      if (p != null) used.add(p);
+    }
+    while (used.size() < Math.min(slots.length, candidates.size())) {
+      String p = pickOne(candidates, used, null, mode == 2, rng);
+      if (p == null) break;
+      used.add(p);
+    }
+    return new ArrayList<>(used);
+  }
 }

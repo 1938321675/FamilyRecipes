@@ -648,17 +648,16 @@ public class Main extends Activity {
     }
     gap(info, 6);
     LinearLayout btns = box(info, true);
-    TextView swap = label(btns, "换一道 ↻", 12, theme.body);
-    swap.setBackground(theme.ripple(Color.TRANSPARENT, dp(14), theme.border, dp(1)));
-    pad(swap, 10, 4);
-    swap.setOnClickListener(v -> {
-      heroIndex = (heroIndex + 1) % candidates.size();
-      renderHero(slot, count, candidates, pickUpdaters, heroRefresh);
-    });
-    btns.addView(new Space(this), dp(6), 1);
-    TextView addBtn = label(btns, "", 12, theme.accent);
-    addBtn.setTypeface(Typeface.DEFAULT_BOLD);
-    pad(addBtn, 11, 4);
+    TextView swap = label(btns, "换一道 ↻", 11, theme.body); swap.setSingleLine();
+    swap.setBackground(theme.ripple(Color.TRANSPARENT, dp(14), theme.border, dp(1))); pad(swap, 8, 4);
+    swap.setOnClickListener(v -> { heroIndex = (heroIndex + 1) % candidates.size(); renderHero(slot, count, candidates, pickUpdaters, heroRefresh); });
+    btns.addView(new Space(this), dp(5), 1);
+    TextView addBtn = label(btns, "", 11, theme.accent); addBtn.setSingleLine();
+    addBtn.setTypeface(Typeface.DEFAULT_BOLD); pad(addBtn, 9, 4);
+    btns.addView(new Space(this), dp(5), 1);
+    TextView planBtn = label(btns, "配一桌", 11, theme.warmInk); planBtn.setSingleLine();
+    planBtn.setBackground(theme.ripple(theme.warmSoft, dp(14), 0, 0)); pad(planBtn, 8, 4);
+    planBtn.setOnClickListener(v -> autoMenuDialog(this::home));
     Runnable refreshAdd = () -> {
       boolean on = picked.contains(id);
       if (collection) for (String k : picked) if (k.startsWith(id + "#")) on = true;
@@ -1271,11 +1270,11 @@ public class Main extends Activity {
     detail(r, null, this::home, false, result);
   }
 
-  private Runnable detailActions(LinearLayout head, Recipe r, String[] dish) {
-    action(head, dish == null ? "编辑" : "编辑整篇", true, () -> editor(r));
-    TextView heart = icon(head, "", "");
-    TextView more = icon(head, "⋯", "更多");
-    more.setOnClickListener(v -> menu(r, v));
+  private Runnable detailActions(LinearLayout head, Recipe r, String[] dish, boolean readOnly) {
+    if (!readOnly) action(head, dish == null ? "编辑" : "编辑整篇", true, () -> editor(r));
+    TextView heart = readOnly ? null : icon(head, "", "");
+    icon(head, "⋯", "更多").setOnClickListener(v -> menu(r, dish, readOnly, v));
+    if (readOnly) return () -> {};
     Runnable star = () -> {
       heart.setText(r.starred(dish) ? "♥" : "♡");
       heart.setTextColor(r.starred(dish) ? theme.warm : theme.accent);
@@ -1338,6 +1337,63 @@ public class Main extends Activity {
     if (old != null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(save);
   }
 
+  void noteDialog(Recipe r, String key, String name, Runnable after) {
+    String old = r.note(key);
+    LinearLayout form = box(null, false); pad(form, 20, 10);
+    EditText edit = input(form, "火候、咸淡、下次想怎么调…", old, true); edit.setMinLines(3);
+    java.util.function.Consumer<String> save = val -> {
+      try { r.setNote(key, val); } catch (Exception e) { say("保存失败"); return; }
+      if (!val.trim().isEmpty()) say("已保存复盘笔记");
+      if (after != null) after.run();
+    };
+    AlertDialog.Builder b = theme.dialog(this).setTitle("复盘笔记 · " + name).setView(form)
+        .setNegativeButton("取消", null).setPositiveButton("保存", (d, w) -> save.accept(edit.getText().toString()));
+    if (!old.isEmpty()) b.setNeutralButton("清空", (d, w) -> save.accept(""));
+    b.show();
+  }
+
+  private void copyRecipeText(Recipe r, String[] child) {
+    boolean whole = child == null;
+    String title = whole ? r.name() : child[0], text = whole ? r.text : child[1], key = whole ? "" : child[4];
+    Import.Detail d = Import.detail(whole ? r.title : title, text, r.pages(key, whole ? -1 : Integer.parseInt(child[2])));
+    if (r.servings.get(key) != null && !d.empty()) d.adjust(r.servings.get(key));
+    ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(
+        ClipData.newPlainText("菜谱文字", Import.formatRecipeText(title, d, text, r.note(key))));
+    say("已复制文字菜谱，可直接发到微信");
+  }
+
+  private void startSingleCooking(Recipe r, String[] child, String title, String text, String servingKey, Runnable back) {
+    boolean whole = child == null;
+    int img = whole ? finishedPhoto(r) : Integer.parseInt(child[2]);
+    String[] item = whole ? new String[] {title, text, r.dir.getName()} : new String[] {title, text, r.dir.getName(), title, child[2], child[4]};
+    List<Step> steps = CookPlan.parse(title, text, whole ? r.photoText() : "", r.adjusted(item));
+    new CookAssistant(this, Collections.singletonList(steps), Collections.singletonList(title),
+        Collections.singletonList(whole ? r : r.singleImage(img)),
+        Collections.singletonList(img < 0 || r.images.isEmpty() ? -1 : whole ? img : 0),
+        "single:" + (whole ? r.dir.getName() : child[3]),
+        Collections.singletonList(r), Collections.singletonList(servingKey), back).show();
+  }
+
+  private void autoMenuDialog(Runnable prev) {
+    Map<String, Recipe> recipes = recipesById();
+    List<String[]> candidates = new ArrayList<>();
+    long now = System.currentTimeMillis();
+    for (Map.Entry<String, String[]> e : choices().entrySet()) {
+      String key = e.getKey(); String[] item = e.getValue(); Recipe r = recipes.get(item[2]);
+      if (key.endsWith("#all") || r == null) continue;
+      boolean child = item.length > 3; String dish = child ? item[3] : item[0];
+      long last = r.lastCooked(child ? item[5] : "");
+      int est = CookPlan.totalMinutes(CookPlan.schedule(Collections.singletonList(CookPlan.parse(dish, item[1], child ? "" : r.photoText()))));
+      candidates.add(new String[] {key, child ? Import.type(dish, item[1]) : r.type(dish), last > 0 && now - last < 259200000L ? "1" : "0", String.valueOf(est)});
+    }
+    if (candidates.isEmpty()) { say("先添加几道菜谱再来配一桌吧"); return; }
+    theme.dialog(this).setTitle("帮我配一桌").setItems(new String[] {"两菜一汤（荤素均衡）", "三菜一汤（丰盛一桌）", "快手一人食（少油快炒）"}, (d, which) -> {
+      List<String> selected = CookPlan.autoMenu(candidates, which, new Random());
+      picked.clear(); picked.addAll(selected); savePlan();
+      say("已为你搭配 " + selected.size() + " 道菜，可点右侧微调"); today(prev);
+    }).setNegativeButton("取消", null).show();
+  }
+
   void detail(Recipe r, String[] child, Runnable prev, boolean readOnly, String result) {
     boolean whole = child == null;
     String title = whole ? r.name() : child[0], text = whole ? r.text : child[1];
@@ -1352,7 +1408,7 @@ public class Main extends Activity {
     grow(name);
     name.setMaxLines(2);
     name.setEllipsize(TextUtils.TruncateAt.END);
-    Runnable star = readOnly ? () -> {} : detailActions(head, r, child);
+    Runnable star = detailActions(head, r, child, readOnly);
     // 返回时复用原视图，保留勾选、页签及各自滚动位置。
     Runnable restore = () -> {
       star.run();
@@ -1386,6 +1442,25 @@ public class Main extends Activity {
     boolean photos = !pictures.images.isEmpty();
     String raw = compact(text);
     String servingKey = whole ? "" : child[4];
+    if (dishes.isEmpty()) {
+      int cooked = r.cookCount(servingKey); String memo = r.note(servingKey);
+      Runnable editNote = () -> noteDialog(r, servingKey, title, () -> detail(r, child, prev, false, ""));
+      if (cooked > 0) {
+        label(content, "已做 " + cooked + " 次 · 最近 " + new java.text.SimpleDateFormat("M月d日", Locale.CHINA).format(new Date(r.lastCooked(servingKey))), 13, theme.muted);
+        gap(content, 4);
+      }
+      if (!memo.isEmpty()) {
+        LinearLayout noteCard = box(content, false);
+        noteCard.setBackground(theme.shape(theme.warmSoft, dp(12), theme.border, dp(1))); pad(noteCard, 12, 8);
+        label(noteCard, "我的复盘笔记" + (readOnly ? "" : "（点击修改）"), 12, theme.warmInk).setTypeface(Typeface.DEFAULT_BOLD);
+        label(noteCard, memo, 14, theme.ink);
+        if (!readOnly) noteCard.setOnClickListener(v -> editNote.run());
+        gap(content, 6);
+      } else if (!readOnly) {
+        TextView addNote = label(content, "+ 记一句下厨笔记", 13, theme.accent); pad(addNote, 0, 4);
+        addNote.setOnClickListener(v -> editNote.run()); gap(content, 4);
+      }
+    }
     List<String> readings = r.pages(servingKey, whole ? -1 : Integer.parseInt(child[2]));
     boolean hasReadings = whole && !readings.isEmpty();
     boolean photoCollection = !dishes.isEmpty() && dishes.get(0)[4].startsWith("photo:");
@@ -1506,15 +1581,23 @@ public class Main extends Activity {
       label(card(content), readOnly ? "暂无做法或图片。" : "暂无做法，点上方「编辑」补充正文或图片。", 16, theme.muted);
       return;
     }
-    LinearLayout footer = box(layout, false);
+    boolean singleDish = dishes.isEmpty();
+    LinearLayout footer = box(layout, singleDish);
     pad(footer, 14, 10);
-    TextView start = action(footer, "开始做菜  ·  " + (photos ? "大图" : "文字") + "常亮", true, open);
+    TextView start;
+    if (singleDish) {
+      TextView cook = action(footer, "开始做菜", true,
+          () -> startSingleCooking(r, child, title, text, servingKey, () -> detail(r, child, prev, readOnly, "")));
+      grow(cook);
+      footer.addView(new Space(this), dp(8), 1);
+      start = action(footer, photos ? "大图常亮" : "文字常亮", false, open);
+    } else start = action(footer, "开始做菜  ·  " + (photos ? "大图" : "文字") + "常亮", true, open);
     if (!photos) {
       View target = method;
       start.setOnClickListener(v -> {
         boolean on = !layout.getKeepScreenOn();
         layout.setKeepScreenOn(on);
-        start.setText(on ? "结束做菜  ·  屏幕常亮中" : "开始做菜  ·  文字常亮");
+        start.setText(singleDish ? (on ? "常亮中" : "文字常亮") : (on ? "结束做菜  ·  屏幕常亮中" : "开始做菜  ·  文字常亮"));
         if (on) {
           select(tabs, pages, 0);
           if (target != null) ((ScrollView) pages.getChildAt(0)).smoothScrollTo(0, target.getTop());
@@ -1540,15 +1623,24 @@ public class Main extends Activity {
   }
 
   void menu(Recipe r, View anchor) {
+    menu(r, null, false, anchor);
+  }
+
+  void menu(Recipe r, String[] child, boolean readOnly, View anchor) {
     PopupMenu popup = theme.popup(this, anchor);
-    popup.getMenu().add(0, 1, 0, "编辑菜谱");
-    if (!r.url.isEmpty()) popup.getMenu().add(0, 2, 1, "查看来源链接");
-    if (needsReading(r))
-      popup.getMenu().add(0, 4, 2, "补识别图片文字");
-    popup.getMenu().add(0, 5, 3, "导出这道菜谱");
-    popup.getMenu().add(0, 3, 4, "删除菜谱");
+    if (!readOnly) popup.getMenu().add(0, 1, 0, "编辑菜谱");
+    popup.getMenu().add(0, 6, 1, "复制文字菜谱");
+    if (!readOnly) {
+      if (!r.url.isEmpty()) popup.getMenu().add(0, 2, 2, "查看来源链接");
+      if (needsReading(r)) popup.getMenu().add(0, 4, 3, "补识别图片文字");
+      popup.getMenu().add(0, 5, 4, "导出这道菜谱");
+      popup.getMenu().add(0, 3, 5, "删除菜谱");
+    }
     popup.setOnMenuItemClickListener(item -> {
       switch (item.getItemId()) {
+        case 6:
+          copyRecipeText(r, child);
+          break;
         case 1:
           editor(r);
           break;
@@ -2856,7 +2948,12 @@ public class Main extends Activity {
     TextView tip = label(page, "今天还没选菜", 19, theme.ink);
     tip.setGravity(Gravity.CENTER);
     gap(page, 18);
-    action(page, "去选菜", true, this::home);
+    LinearLayout btns = box(page, true);
+    TextView pickBtn = action(btns, "去选菜", false, this::home);
+    grow(pickBtn);
+    btns.addView(new Space(this), dp(10), 1);
+    TextView autoBtn = action(btns, "帮我配一桌", true, () -> autoMenuDialog(this::home));
+    grow(autoBtn);
   }
 
   private boolean included(String key, String recipe) {
@@ -2865,6 +2962,12 @@ public class Main extends Activity {
 
   private void prepareDishes(Map<String, String[]> all, Map<String, Recipe> recipes,
       List<List<Step>> dishes, List<String> names, List<Recipe> sources, List<Integer> images) {
+    prepareDishes(all, recipes, dishes, names, sources, images, null, null);
+  }
+
+  private void prepareDishes(Map<String, String[]> all, Map<String, Recipe> recipes,
+      List<List<Step>> dishes, List<String> names, List<Recipe> sources, List<Integer> images,
+      List<Recipe> owners, List<String> itemKeys) {
     // 按菜谱顺序只走一次子菜，整篇与单选命中同一行时只排一次。
     for (Map.Entry<String, String[]> e : all.entrySet()) {
       String[] item = e.getValue();
@@ -2883,6 +2986,8 @@ public class Main extends Activity {
         names.add(dish);
         int image = child ? Integer.parseInt(item[4]) : finishedPhoto(recipe);
         sources.add(child ? recipe.singleImage(image) : recipe);
+        if (owners != null) owners.add(recipe);
+        if (itemKeys != null) itemKeys.add(child ? item[5] : "");
         images.add(image < 0 || recipe.images.isEmpty() ? -1 : child ? 0 : image);
         dishes.add(CookPlan.parse(dish, item[1], photos, recipe.adjusted(item)));
       } else {
@@ -2892,6 +2997,8 @@ public class Main extends Activity {
           boolean single = part.length > 2;
           int image = single ? Integer.parseInt(part[2]) : dishImage(recipe, parts.size(), i + 1);
           sources.add(single ? recipe.singleImage(image) : recipe);
+          if (owners != null) owners.add(recipe);
+          if (itemKeys != null) itemKeys.add(part.length > 4 ? part[4] : "");
           images.add(image < 0 || recipe.images.isEmpty() ? -1 : single ? 0 : image);
           dishes.add(new ArrayList<>(CookPlan.parse(part[0], part[1])));
         }
@@ -3028,9 +3135,11 @@ public class Main extends Activity {
       line.setBackgroundColor(theme.divider);
       list.addView(line, -1, dp(1));
     }
-    TextView more = action(list, "＋  继续选菜", false, this::home);
-    more.setBackground(null);
-    more.setTextSize(16);
+    LinearLayout listBtns = box(list, true);
+    TextView more = action(listBtns, "＋  继续选菜", false, this::home);
+    grow(more); more.setBackground(null); more.setTextSize(16);
+    TextView repick = action(listBtns, "重新配一桌", false, () -> autoMenuDialog(prev));
+    repick.setTextSize(14); repick.setMinHeight(dp(38)); pad(repick, 14, 6);
     LinearLayout buttons = box(page, true);
     pad(buttons, 0, 10);
     LinearLayout buy = box(buttons, true);
@@ -3058,9 +3167,10 @@ public class Main extends Activity {
     List<List<Step>> dishes = new ArrayList<>();
     Map<String, Recipe> recipes = recipesById();
     List<String> names = new ArrayList<>();
-    List<Recipe> sources = new ArrayList<>();
+    List<Recipe> sources = new ArrayList<>(), owners = new ArrayList<>();
+    List<String> itemKeys = new ArrayList<>();
     List<Integer> images = new ArrayList<>();
-    prepareDishes(all, recipes, dishes, names, sources, images);
+    prepareDishes(all, recipes, dishes, names, sources, images, owners, itemKeys);
     org.json.JSONArray signature = new org.json.JSONArray(new TreeSet<>(picked));
     for (int i = 0; i < dishes.size(); i++) {
       signature.put(sources.get(i).dir.getName()).put(names.get(i)).put(dishes.get(i).size());
@@ -3069,7 +3179,7 @@ public class Main extends Activity {
     }
     String planKey = todayKey() + ":" + UUID.nameUUIDFromBytes(
         signature.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-    new CookAssistant(this, dishes, names, sources, images, planKey).show();
+    new CookAssistant(this, dishes, names, sources, images, planKey, owners, itemKeys, null).show();
   }
 
   private static final String[] STEP_KINDS = {"动手", "汤锅动手", "汤锅慢炖", "离锅等待"};
