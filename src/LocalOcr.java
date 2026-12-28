@@ -55,7 +55,7 @@ final class LocalOcr implements AutoCloseable {
       }
     }
     if (yellow != null) {
-      String steps = yellowSteps(gray, yellow, w, h);
+      String steps = yellowSteps(page, gray, yellow, w, h);
       if (!steps.isEmpty()) return steps;
     }
     // 连续照片下方若有三栏说明，按栏读完再换栏，避免整页排版分析横向串行。
@@ -99,7 +99,7 @@ final class LocalOcr implements AutoCloseable {
   }
 
   // 黄字拼图：只保留紧邻黑描边的笔画，按两栏共同的空白带分排。
-  private String yellowSteps(byte[] gray, byte[] ink, int w, int h) {
+  private String yellowSteps(Bitmap page, byte[] gray, byte[] ink, int w, int h) {
     int radius = Math.max(3, w / 200), min = Math.max(10, w / 54);
     int[][] count = new int[2][h];
     for (int y = radius; y < h - radius; y++) {
@@ -118,7 +118,7 @@ final class LocalOcr implements AutoCloseable {
       }
     }
     StringBuilder result = new StringBuilder();
-    int start = -1, last = 0;
+    int start = -1, last = 0, bands = 0;
     for (int y = 0; y <= h; y++) {
       if (y < h && Math.max(count[0][y], count[1][y]) >= min) {
         if (start < 0) start = y;
@@ -133,18 +133,23 @@ final class LocalOcr implements AutoCloseable {
         for (int x = w / 2 - w / 60; x < w / 2 + w / 60; x++) middle += ink[row * w + x];
       }
       if (Math.min(left, right) >= min && middle < (last - start + 1) * w / 300) {
-        String a = yellowColumn(ink, w, start, last, 0, w / 2, count[0], min);
-        String b = yellowColumn(ink, w, start, last, w / 2, w, count[1], min);
-        if (!a.isEmpty() && !b.isEmpty()) result.append(a).append('\n').append(b).append('\n');
+        String a = yellowColumn(page, ink, w, h, start, last, 0, w / 2, count[0], min);
+        String b = yellowColumn(page, ink, w, h, start, last, w / 2, w, count[1], min);
+        if (!a.isEmpty() || !b.isEmpty()) {
+          bands++;
+          if (!a.isEmpty()) result.append(a).append('\n');
+          if (!b.isEmpty()) result.append(b).append('\n');
+        }
       }
       start = -1;
     }
-    // 至少一栏出现续行分隔符，避免并排标签覆盖常规整页结果。
-    return result.indexOf(" ") < 0 ? "" : result.toString().trim();
+    // 至少两排或一栏出现续行分隔符，避免单排并排标签覆盖常规整页结果。
+    return (bands < 2 && result.indexOf(" ") < 0) ? "" : result.toString().trim();
   }
 
-  private String yellowColumn(byte[] ink, int w, int start, int last, int from, int to, int[] count, int min) {
+  private String yellowColumn(Bitmap page, byte[] ink, int w, int h, int start, int last, int from, int to, int[] count, int min) {
     StringBuilder step = new StringBuilder();
+    int[] dx4 = {-1, 1, 0, 0}, dy4 = {0, 0, -1, 1};
     for (int y = start; y <= last; y++) {
       if (count[y] < min) continue;
       int first = y, end = y;
@@ -167,20 +172,89 @@ final class LocalOcr implements AutoCloseable {
         }
       }
       if (right - left < 2 * height) continue;
-      // 补回投影阈值可能截掉的笔画边缘，再留白交给原始单行模式。
-      first--;
-      end++;
-      height += 2;
+      // 补回投影阈值可能截掉的笔画边缘，并做好边界钳位。
+      first = Math.max(0, first - 1);
+      end = Math.min(h - 1, end + 1);
+      height = end - first + 1;
       left = Math.max(from, left - 1);
       right = Math.min(to, right + 1);
       int width = right - left;
-      int stride = width + 20;
-      byte[] image = new byte[stride * (height + 20)];
+      int[] rgb = new int[width * height];
+      page.getPixels(rgb, 0, width, left, first, width, height);
+
+      // 框内有界 BFS 填实粗体黄字内部，避免描边搜索半径不足造成空心双线。
+      byte[] box = new byte[width * height];
+      int[] queue = new int[width * height];
+      int head = 0, tail = 0;
+      for (int row = 0; row < height; row++) {
+        int base = (first + row) * w + left;
+        for (int x = 0; x < width; x++) {
+          if (ink[base + x] != 0) {
+            int idx = row * width + x;
+            box[idx] = 1;
+            queue[tail++] = idx;
+          }
+        }
+      }
+      int maxSteps = Math.max(4, height / 5);
+      for (int s = 0; s < maxSteps && head < tail; s++) {
+        for (int levelEnd = tail; head < levelEnd; ) {
+          int cur = queue[head++], cx = cur % width, cy = cur / width;
+          for (int d = 0; d < 4; d++) {
+            int nx = cx + dx4[d], ny = cy + dy4[d];
+            if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+            int ni = ny * width + nx;
+            if (box[ni] != 0) continue;
+            int p = rgb[ni], r = Color.red(p), g = Color.green(p);
+            if (r >= 175 && g >= 150 && g - Color.blue(p) > 60 && r - g < 50) {
+              box[ni] = 1;
+              queue[tail++] = ni;
+            }
+          }
+        }
+      }
+
+      double shear = estimateShear(box, width, height);
+      int extra = (int) Math.ceil(Math.abs(shear) * height * 0.5) + 4;
+      int srcW = width + 2 * extra;
+      float[] src = new float[srcW * height];
+      Arrays.fill(src, 255f);
+      for (int row = 0; row < height; row++) {
+        for (int x = 0; x < width; x++) {
+          int idx = row * width + x;
+          if (box[idx] == 0) continue;
+          int p = rgb[idx];
+          int lum = Math.min(Color.red(p), Color.green(p));
+          float t = Math.max(0f, Math.min(1f, (lum - 155f) / 75f));
+          src[row * srcW + x + extra] = 255f * (1f - t);
+        }
+      }
+
+      double scale = Math.max(0.8, Math.min(1.8, 44.0 / height));
+      int pad = 20;
+      int outW = Math.max(1, (int) Math.round(width * scale));
+      int outH = Math.max(1, (int) Math.round(height * scale));
+      int stride = outW + pad * 2;
+      byte[] image = new byte[stride * (outH + pad * 2)];
       Arrays.fill(image, (byte) 255);
-      for (int row = first; row <= end; row++)
-        for (int x = left; x < right; x++)
-          if (ink[row * w + x] != 0) image[(row - first + 10) * stride + x - left + 10] = 0;
-      String line = block(image, stride, height + 20, TessBaseAPI.PageSegMode.PSM_RAW_LINE)
+      for (int dy = 0; dy < outH; dy++) {
+        double fy = (dy + 0.5) / scale - 0.5;
+        int y0 = (int) Math.floor(fy);
+        if (y0 < 0 || y0 > height - 2) continue;
+        double wy = fy - y0, shiftX = (height * 0.5 - fy) * shear + extra;
+        for (int dx = 0; dx < outW; dx++) {
+          double fx = (dx + 0.5) / scale - 0.5 + shiftX;
+          int x0 = (int) Math.floor(fx);
+          if (x0 < 0 || x0 > srcW - 2) continue;
+          double wx = fx - x0;
+          int i0 = y0 * srcW + x0;
+          double topV = src[i0] * (1.0 - wx) + src[i0 + 1] * wx;
+          double botV = src[i0 + srcW] * (1.0 - wx) + src[i0 + srcW + 1] * wx;
+          int v = (int) Math.round(topV * (1.0 - wy) + botV * wy);
+          image[(dy + pad) * stride + dx + pad] = (byte) Math.max(0, Math.min(255, v));
+        }
+      }
+      String line = block(image, stride, outH + pad * 2, TessBaseAPI.PageSegMode.PSM_SINGLE_LINE)
           .replaceAll("\\s+", "");
       if (step.length() == 0) line = line.replaceFirst("^工[.、]", "1.");
       if (!line.isEmpty()) {
@@ -191,6 +265,10 @@ final class LocalOcr implements AutoCloseable {
     // 仅在黄字步骤中按烹饪搭配纠错。简体字库缺“蚝”“焯”，不能按单字替换。
     return step.toString()
         .replaceAll("(生抽|老抽|料酒|酱油)([、，])是油(?=$|[、， ])", "$1$2蚝油")
+        .replaceAll("([一二两半少几\\d]勺|[、， ])[是星昨]油(?=$|[、， ])", "$1蚝油")
+        .replaceAll("([一二两半少几\\d]勺)用油(?=$|[、， ])", "$1蚝油")
+        .replaceAll("([一二两半])匀(?=食用油|生抽|老抽|蚝油|料酒|淀粉|清水|白糖|酱油|香醋|陈醋|米醋|醋|盐)", "$1勺")
+        .replace("忒末", "蒜末")
         .replaceAll("([大中小]火)类[章煮](?=\\d+(?:分钟|小时))", "$1炖煮")
         .replaceAll("[息炉]水(?=后|捞出)", "焯水")
         .replaceAll("(洗净|撇去|去除)浮[流沪]", "$1浮沫")
@@ -200,6 +278,42 @@ final class LocalOcr implements AutoCloseable {
         .replace("防止丫锅", "防止粘锅")
         .replace("汤汁浓币", "汤汁浓稠")
         .replace("软轩入味", "软糯入味");
+  }
+
+  private static double estimateShear(byte[] box, int bw, int bh) {
+    int pad = (int) Math.ceil(bh * 0.25) + 2;
+    int[] proj = new int[bw + pad * 2];
+    double score0 = shearScore(box, bw, bh, 0.0, proj, pad);
+    double bestS = 0.0, bestScore = score0;
+    for (int step = -6; step <= 16; step++) {
+      if (step == 0) continue;
+      double s = step * 0.025;
+      double score = shearScore(box, bw, bh, s, proj, pad);
+      if (score > bestScore) {
+        bestScore = score;
+        bestS = s;
+      }
+    }
+    return Math.abs(bestS) >= 0.075 && bestScore >= score0 * 1.06 ? bestS : 0.0;
+  }
+
+  private static double shearScore(byte[] box, int bw, int bh, double s, int[] proj, int pad) {
+    Arrays.fill(proj, 0);
+    double mid = bh * 0.5;
+    for (int y = 0; y < bh; y++) {
+      int shift = (int) Math.round((mid - y) * s) - pad;
+      int row = y * bw;
+      for (int x = 0; x < bw; x++) {
+        if (box[row + x] != 0) proj[x - shift]++;
+      }
+    }
+    double score = 0;
+    int empty = 0;
+    for (int v : proj) {
+      if (v == 0) empty++;
+      else score += (double) v * v;
+    }
+    return score + empty * bh * 1.5;
   }
 
   private int gutter(byte[] gray, int w, int top, int center) {
