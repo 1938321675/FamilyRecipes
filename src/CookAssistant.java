@@ -1,5 +1,6 @@
 package cn.family.cookbook;
 
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -7,6 +8,11 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.text.*;
 import android.text.style.*;
 import java.util.regex.*;
@@ -253,8 +259,9 @@ final class CookAssistant {
             }
           }
           // 负值保留截止时刻，标记已经提醒，但仍须手动确认完成。
-          if (end > 0 && left <= 0 && page.hasWindowFocus()) {
+          if (end > 0 && left <= 0) {
             timers.put(s, -end);
+            alertTimer();
             m.say(title(s) + " 时间到，请检查火候和熟度");
             save();
           }
@@ -268,6 +275,30 @@ final class CookAssistant {
       public void onViewDetachedFromWindow(View v) { v.removeCallbacks(tick); }
     });
     if (bar.isAttachedToWindow()) bar.post(tick);
+  }
+
+  private void alertTimer() {
+    try {
+      Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+      if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+      if (uri != null) {
+        Ringtone ringtone = RingtoneManager.getRingtone(m, uri);
+        if (ringtone != null) ringtone.play();
+      }
+    } catch (Exception ignored) {}
+    try {
+      Vibrator vib = (Vibrator) m.getSystemService(Context.VIBRATOR_SERVICE);
+      if (vib != null && vib.hasVibrator())
+        vib.vibrate(VibrationEffect.createWaveform(new long[] {0, 300, 150, 300, 150, 400}, -1));
+    } catch (Exception ignored) {}
+  }
+
+  private void extend(Step s, int extraSeconds) {
+    long now = System.currentTimeMillis();
+    long end = timers.getOrDefault(s, 0L);
+    timers.put(s, (end > now ? end : now) + extraSeconds * 1000L);
+    s.seconds += extraSeconds;
+    show();
   }
 
   private void cancel(Step s) {
@@ -449,6 +480,17 @@ final class CookAssistant {
       start.setTypeface(Typeface.DEFAULT_BOLD);
       start.setTextColor(m.theme.warmInk);
       start.setBackground(m.theme.ripple(m.theme.warmSoft, m.dp(28), 0, 0));
+      if (timed) {
+        LinearLayout plusRow = m.box(center, true);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+        plp.topMargin = m.dp(8);
+        plusRow.setLayoutParams(plp);
+        TextView add1 = m.action(plusRow, "+1 分钟", false, () -> extend(s, 60));
+        add1.setTextSize(14); add1.setMinHeight(m.dp(38)); m.pad(add1, 18, 6);
+        plusRow.addView(new Space(m), m.dp(10), 1);
+        TextView add3 = m.action(plusRow, "+3 分钟", false, () -> extend(s, 180));
+        add3.setTextSize(14); add3.setMinHeight(m.dp(38)); m.pad(add3, 18, 6);
+      }
       if (s.waitOnly || s.estimated || timed) {
         String hint = s.waitOnly ? "可穿插做其他菜，留意火候和水量。到时请确认完成。" : "时间仅供参考，请核对火候和熟度。";
         m.label(center, (s.estimated ? "预估 · " : "") + hint, 13, m.theme.muted).setGravity(Gravity.CENTER);

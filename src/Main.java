@@ -3260,9 +3260,16 @@ public class Main extends Activity {
     for (String k : picked) {
       if (!all.containsKey(k)) continue;
       String[] item = all.get(k);
-      List<String[]> single = Shopping.build(shoppingTexts(recipes.get(item[2]), item));
+      Recipe recipe = recipes.get(item[2]);
+      Import.Detail detail = recipe.adjusted(item);
+      List<String[]> single = detail != null
+          ? Shopping.build(Collections.singletonList(detail.actions()), Collections.singletonMap(0, detail.foods))
+          : Shopping.build(shoppingTexts(recipe, item));
       if (single.isEmpty()) unknown.add(item[0]);
-      for (String[] it : single) sources.computeIfAbsent(it[0], x -> new ArrayList<>()).add(item[0]);
+      for (String[] it : single) {
+        String entry = it[1].isEmpty() ? item[0] : item[0] + "（" + it[1] + "）";
+        sources.computeIfAbsent(it[0], x -> new ArrayList<>()).add(entry);
+      }
     }
     LinearLayout summary = box(page, false);
     pad(summary, 4, 0);
@@ -3325,6 +3332,42 @@ public class Main extends Activity {
         redraw[0].run();
       }
     });
+    boolean[] seasExpanded = {buyPrefs().getBoolean("seasoning_expanded", false)};
+    java.util.function.BiConsumer<List<String[]>, Boolean> renderGrid = (visible, done) -> {
+      for (int i = 0; i < visible.size();) {
+        LinearLayout row = box(listBox, true);
+        for (int col = 0; col < (narrow[0] ? 1 : 2); col++) {
+          if (col > 0) row.addView(new Space(this), dp(6), 1);
+          if (i == visible.size()) {
+            row.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
+            break;
+          }
+          String[] item = visible.get(i++);
+          LinearLayout food = grocery(row, item, done, redraw[0]);
+          food.setOnLongClickListener(v -> {
+            boolean manual = item.length == 3;
+            List<String> fromList = sources.getOrDefault(item[0], Collections.emptyList());
+            String message = manual ? "来源：" + item[2]
+                : "分菜用量：\n" + (fromList.isEmpty() ? "未知" : TextUtils.join("\n", fromList));
+            theme.dialog(this).setTitle(item[0] + (item[1].isEmpty() ? "" : "  " + item[1])).setMessage(message)
+                .setNegativeButton("取消", null).setPositiveButton("从清单移除", (d, which) -> {
+                  items.remove(item);
+                  if (manual) saveManual(items);
+                  else {
+                    Set<String> removed = new HashSet<>(buyPrefs().getStringSet("removed", Collections.emptySet()));
+                    removed.add(itemKey(item));
+                    buyPrefs().edit().putStringSet("removed", removed).apply();
+                  }
+                  checkedItems.remove(itemKey(item));
+                  savePlan();
+                  redraw[0].run();
+                }).show();
+            return true;
+          });
+        }
+        gap(listBox, 6);
+      }
+    };
     redraw[0] = () -> {
       listBox.removeAllViews();
       List<String[]> bought = new ArrayList<>();
@@ -3354,37 +3397,42 @@ public class Main extends Activity {
             : done ? "还没有已买食材。" : remaining.isEmpty() ? "全部买齐了，可在「已买」中查看或撤销。"
             : "该分类暂无未买食材。";
         pad(label(listBox, tip, 15, theme.muted), 4, 12);
-      }
-      for (int i = 0; i < visible.size();) {
-        LinearLayout row = box(listBox, true);
-        for (int col = 0; col < (narrow[0] ? 1 : 2); col++) {
-          if (col > 0) row.addView(new Space(this), dp(6), 1);
-          if (i == visible.size()) {
-            row.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
-            break;
-          }
-          String[] item = visible.get(i++);
-          LinearLayout food = grocery(row, item, done, redraw[0]);
-          food.setOnLongClickListener(v -> {
-            boolean manual = item.length == 3;
-            String from = manual ? item[2] : TextUtils.join("、", sources.getOrDefault(item[0], Collections.emptyList()));
-            theme.dialog(this).setTitle(item[0] + "  " + item[1]).setMessage("来源：" + from)
-                .setNegativeButton("取消", null).setPositiveButton("从清单移除", (d, which) -> {
-                  items.remove(item);
-                  if (manual) saveManual(items);
-                  else {
-                    Set<String> removed = new HashSet<>(buyPrefs().getStringSet("removed", Collections.emptySet()));
-                    removed.add(itemKey(item));
-                    buyPrefs().edit().putStringSet("removed", removed).apply();
-                  }
-                  checkedItems.remove(itemKey(item));
-                  savePlan();
-                  redraw[0].run();
-                }).show();
-            return true;
-          });
+      } else if (selected[0] == 0) {
+        List<String[]> mainItems = new ArrayList<>(), seasItems = new ArrayList<>();
+        for (String[] it : visible) {
+          if (group(it[0]) == 3) seasItems.add(it);
+          else mainItems.add(it);
         }
-        gap(listBox, 6);
+        renderGrid.accept(mainItems, false);
+        if (!seasItems.isEmpty()) {
+          if (!mainItems.isEmpty()) gap(listBox, 4);
+          LinearLayout fold = box(listBox, true);
+          theme.applyCard(fold, dp(10), dp(1), theme.framedCard ? dp(1) : 0);
+          pad(fold, 10, 6);
+          TextView toggle = label(fold, "常备调料（" + seasItems.size() + " 项）  " + (seasExpanded[0] ? "收起 ▴" : "展开 ▾"), 14, theme.ink);
+          toggle.setTypeface(Typeface.DEFAULT_BOLD);
+          toggle.setMinimumHeight(dp(40));
+          toggle.setGravity(Gravity.CENTER_VERTICAL);
+          grow(toggle);
+          toggle.setOnClickListener(v -> {
+            seasExpanded[0] = !seasExpanded[0];
+            buyPrefs().edit().putBoolean("seasoning_expanded", seasExpanded[0]).apply();
+            redraw[0].run();
+          });
+          TextView markAll = action(fold, "调料已有", false, () -> {
+            for (String[] s : seasItems) checkedItems.add(itemKey(s));
+            savePlan();
+            say("已将 " + seasItems.size() + " 项调料标为已有，可在「已买」撤销");
+            redraw[0].run();
+          });
+          markAll.setTextSize(13);
+          markAll.setMinHeight(dp(36));
+          pad(markAll, 12, 6);
+          gap(listBox, 6);
+          if (seasExpanded[0]) renderGrid.accept(seasItems, false);
+        }
+      } else {
+        renderGrid.accept(visible, done);
       }
     };
     LinearLayout add = box(null, false);
@@ -3416,16 +3464,26 @@ public class Main extends Activity {
     label(copy, "  复制未买", 15, theme.accent);
     pad(copy, 0, 9);
     copy.setOnClickListener(v -> {
-      StringBuilder sb = new StringBuilder("今日买菜清单\n");
+      int[] order = {0, 1, 2, 4, 3};
+      List<List<String[]>> grouped = new ArrayList<>();
+      for (int i = 0; i < GROUPS.length; i++) grouped.add(new ArrayList<>());
       int n = 0;
       for (String[] it : items) {
         if (checkedItems.contains(itemKey(it))) continue;
-        sb.append("□ ").append(it[0]).append(it[1].isEmpty() ? "" : "  ").append(it[1]).append('\n');
+        grouped.get(group(it[0])).add(it);
         n++;
       }
       if (n == 0) { say(items.isEmpty() ? "暂无食材可复制" : "没有未买的清单项"); return; }
+      StringBuilder sb = new StringBuilder("今日买菜清单");
+      for (int g : order) {
+        List<String[]> list = grouped.get(g);
+        if (list.isEmpty()) continue;
+        sb.append("\n\n【").append(GROUPS[g]).append("】");
+        for (String[] it : list)
+          sb.append("\n□ ").append(it[0]).append(it[1].isEmpty() ? "" : "  ").append(it[1]);
+      }
       if (!unknown.isEmpty()) {
-        sb.append("\n注：以下菜谱需另核对图片食材：");
+        sb.append("\n\n注：以下菜谱需另核对图片食材：");
         for (String name : unknown) sb.append("\n- ").append(name);
       }
       android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);

@@ -370,6 +370,28 @@ final class Shopping {
     return null;
   }
 
+  static String canonicalName(String name) {
+    if (name == null) return "";
+    switch (name) {
+      case "葱段": case "葱花": case "葱白": case "小葱": return "葱";
+      case "大葱段": return "大葱";
+      case "姜片": case "姜末": case "姜丝": case "生姜": return "姜";
+      case "蒜末": case "蒜片": case "蒜蓉": case "蒜粒": case "蒜瓣": case "大蒜": return "蒜";
+      case "鱿鱼条": case "鱿鱼圈": case "鱿鱼丁": return "鱿鱼";
+      case "韭菜段": return "韭菜";
+      case "包菜丝": return "包菜";
+      case "土豆块": case "土豆片": case "土豆泥": return "土豆";
+      case "青椒块": case "青椒丝": return "青椒";
+      case "胡萝卜块": case "胡萝卜丝": return "胡萝卜";
+      case "番茄丁": case "番茄块": return "番茄";
+      case "玉米段": return "玉米";
+      case "蛋液": case "鸡蛋液": return "鸡蛋";
+      case "牛肉片": case "牛肉丝": return "牛肉";
+      case "食盐": return "盐";
+      default: return name;
+    }
+  }
+
   static List<String[]> build(List<String> texts) { return build(texts, Collections.emptyMap()); }
 
   static List<String[]> build(List<String> texts, Map<Integer, List<String[]>> adjusted) {
@@ -382,7 +404,7 @@ final class Shopping {
       Map<String, List<String>> foods = new LinkedHashMap<>(), steps = new LinkedHashMap<>();
       boolean hasAdjusted = adjusted.containsKey(i);
       if (hasAdjusted) for (String[] food : adjusted.get(i)) {
-        String key = food[1].equals("食盐") ? "盐" : food[1].equals("生姜") ? "姜" : food[1];
+        String key = canonicalName(food[1]);
         foods.putIfAbsent(key, new ArrayList<>());
         String amt = food[2].replaceAll("[（(][^）)]*[）)]", "").trim();
         if (!amt.isEmpty()) foods.get(key).add(amt);
@@ -452,8 +474,9 @@ final class Shopping {
         }
       }
       for (Map.Entry<String, List<String>> e : foods.entrySet()) {
-        if (e.getValue().isEmpty()) add(nums, loose, e.getKey(), "适量", false);
-        for (String amount : e.getValue()) add(nums, loose, e.getKey(), amount, hasAdjusted);
+        String name = canonicalName(e.getKey());
+        if (e.getValue().isEmpty()) add(nums, loose, name, "适量", false);
+        for (String amount : e.getValue()) add(nums, loose, name, amount, hasAdjusted);
       }
     }
     List<String[]> out = new ArrayList<>();
@@ -463,7 +486,13 @@ final class Shopping {
         if (en.getValue() <= 0) continue;
         parts.add(java.math.BigDecimal.valueOf(en.getValue()).stripTrailingZeros().toPlainString() + en.getKey());
       }
-      for (String s : loose.get(e.getKey())) if (!s.isEmpty() && !parts.contains(s)) parts.add(s);
+      LinkedHashSet<String> extra = loose.get(e.getKey());
+      boolean hasOther = !parts.isEmpty();
+      if (!hasOther) for (String s : extra) if (!s.isEmpty() && !s.equals("适量")) { hasOther = true; break; }
+      for (String s : extra) {
+        if (s.isEmpty() || parts.contains(s) || (hasOther && s.equals("适量"))) continue;
+        parts.add(s);
+      }
       if (!parts.isEmpty()) out.add(new String[] {e.getKey(), join(parts)});
     }
     return out;
