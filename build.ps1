@@ -1,4 +1,4 @@
-param([string]$Tools='C:\Windows\Temp\recipe-tools26')
+param([string]$Tools='C:\Windows\Temp\recipe-tools26', [string]$Abi='arm64-v8a')
 $ErrorActionPreference='Stop'
 $env:JAVA_HOME="$Tools\jdk"
 $java="$Tools\jdk\bin"
@@ -23,6 +23,12 @@ Push-Location $out
 try {
     run "$java\jar.exe" xf "$cache\$aar" classes.jar jni
     Rename-Item jni lib
+    if($Abi -ne 'all'){
+        $want=@($Abi.Split(',') | ForEach-Object {$_.Trim()} | Where-Object {$_})
+        Get-ChildItem "$out\lib" -Directory | Where-Object {$want -notcontains $_.Name} | Remove-Item -Recurse -Force
+        $kept=@(Get-ChildItem "$out\lib" -Directory | Where-Object {@(Get-ChildItem $_.FullName -File).Count -gt 0})
+        if($kept.Count -lt 1){throw "No matching non-empty ABI directory under lib/ for -Abi '$Abi'"}
+    }
     $root='Tesseract4Android-4.9.0'
     $cpp="$root/tesseract4android/src/main/cpp"
     run tar.exe xf "$cache\source.tgz" "$root/LICENSE" "$cpp/tesseract/src/LICENSE" "$cpp/libjpeg/src/README" "$cpp/libpng/src/LICENSE" "$cpp/leptonica/src/leptonica-license.txt"
