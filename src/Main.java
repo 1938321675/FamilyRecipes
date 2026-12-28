@@ -3095,10 +3095,33 @@ public class Main extends Activity {
 
   private int group(String food) {
     if (Shopping.seasoning(food)) return 3;
-    if (food.matches(".*(鱼|虾|蟹|贝|蛤|蚝|鲍|海参|海带|紫菜|鱿|章鱼|海蜇|海鲜).*")) return 2;
-    if (food.matches(".*(菜|瓜|茄|椒|萝卜|土豆|番薯|红薯|豆角|豌豆|毛豆|荷兰豆|四季豆|豇豆|扁豆|芹|笋|菇|菌|木耳|银耳|葱|姜|蒜|藕|山药|玉米|西红柿|番茄|芋|豆芽|西兰花|香椿|秋葵|茭白|芥兰|芥蓝|韭黄|茼蒿|茴香|莴苣|西葫芦|马蹄|荸荠).*")) return 1;
-    if (food.matches(".*(肉|鸡|鸭|鹅|牛(?!奶)|羊|猪|蛋(?!白粉)|排骨|里脊|五花|腊肠|火腿|培根|香肠|肥肠|大骨).*")) return 0;
+    if (food.matches(".*(鱼|虾|蟹(?!味菇)|贝|蛤|蚝|鲍|海参|海带|紫菜|鱿|章鱼|海蜇|海鲜).*")) return 2;
+    if (food.matches(".*(菜|瓜|茄|椒|小米辣|萝卜|土豆|番薯|红薯|豆角|豌豆|毛豆|荷兰豆|四季豆|豇豆|扁豆|芹|笋|菇|菌|木耳|银耳|葱|姜|蒜|藕|山药|玉米|西红柿|番茄|芋|豆芽|西兰花|香椿|秋葵|茭白|芥兰|芥蓝|韭黄|茼蒿|茴香|莴苣|西葫芦|马蹄|荸荠).*")) return 1;
+    if (food.matches(".*(肉|鸡|鸭|鹅|鸽|牛(?!奶)|羊|猪|蛋(?!白粉)|排骨|里脊|五花|腊肠|火腿|培根|香肠|肥肠|大骨).*")) return 0;
     return 4;
+  }
+
+  private List<String> shoppingTexts(Recipe recipe, String[] item) {
+    if (item.length <= 3) {
+      List<String[]> ds = recipe.children();
+      if (!ds.isEmpty()) {
+        List<String> parts = new ArrayList<>();
+        for (String[] d : ds) parts.add(d[1]);
+        return parts;
+      }
+    }
+    String text = item[1];
+    if (!Shopping.build(Collections.singletonList(text)).isEmpty()) return Collections.singletonList(text);
+    if (item.length > 3) {
+      int image = Integer.parseInt(item[4]);
+      if (image >= 0) {
+        List<String> pages = recipe.pages(item[5], image);
+        if (!pages.isEmpty()) return Collections.singletonList(TextUtils.join("\n", pages));
+      }
+      return Collections.singletonList(text);
+    }
+    List<String> pages = recipe.pages("", -1);
+    return Collections.singletonList(pages.isEmpty() ? text : TextUtils.join("\n", pages));
   }
 
   private String itemKey(String[] item) {
@@ -3112,9 +3135,14 @@ public class Main extends Activity {
     for (Map.Entry<String, String[]> e : all.entrySet()) {
       String[] item = e.getValue();
       if (!included(e.getKey(), item[2])) continue;
-      Import.Detail detail = recipes.get(item[2]).adjusted(item);
-      if (detail != null) adjusted.put(texts.size(), detail.foods);
-      texts.add(detail == null ? item[1] : detail.actions());
+      Recipe recipe = recipes.get(item[2]);
+      Import.Detail detail = recipe.adjusted(item);
+      if (detail != null) {
+        adjusted.put(texts.size(), detail.foods);
+        texts.add(detail.actions());
+      } else {
+        texts.addAll(shoppingTexts(recipe, item));
+      }
     }
     List<String[]> items = Shopping.build(texts, adjusted);
     Set<String> removed = buyPrefs().getStringSet("removed", Collections.emptySet());
@@ -3220,14 +3248,16 @@ public class Main extends Activity {
     LinearLayout head = kitchen(2, "买菜清单", this::planDay);
     if (picked.isEmpty()) { emptyDay(); return; }
     final java.util.LinkedHashMap<String, String[]> all = choices();
+    final Map<String, Recipe> recipes = recipesById();
     final List<String[]> items = shoppingItems(all);
     List<String> unknown = new ArrayList<>();
     Map<String, List<String>> sources = new HashMap<>();
     for (String k : picked) {
       if (!all.containsKey(k)) continue;
-      List<String[]> single = Shopping.build(Collections.singletonList(all.get(k)[1]));
-      if (single.isEmpty()) unknown.add(all.get(k)[0]);
-      for (String[] it : single) sources.computeIfAbsent(it[0], x -> new ArrayList<>()).add(all.get(k)[0]);
+      String[] item = all.get(k);
+      List<String[]> single = Shopping.build(shoppingTexts(recipes.get(item[2]), item));
+      if (single.isEmpty()) unknown.add(item[0]);
+      for (String[] it : single) sources.computeIfAbsent(it[0], x -> new ArrayList<>()).add(item[0]);
     }
     LinearLayout summary = box(page, false);
     pad(summary, 4, 0);
