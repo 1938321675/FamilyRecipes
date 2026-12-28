@@ -23,13 +23,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public class Main extends Activity {
-  static final int INK = 0xff202723,
-      GREEN = 0xff286047,
-      CREAM = 0xfff8f7f4,
-      PALE = 0xffe4efdf,
-      WHITE = 0xffffffff,
-      MUTED = 0xff858b85,
-      ORANGE = 0xffe87520;
+  Theme theme;
   final ArrayList<Recipe> book = new ArrayList<>();
   final ExecutorService worker = Executors.newSingleThreadExecutor();
   final android.util.LruCache<String, Bitmap> thumbs = new android.util.LruCache<>(30);
@@ -90,11 +84,11 @@ public class Main extends Activity {
   }
 
   TextView action(LinearLayout p, String s, boolean primary, Runnable r) {
-    TextView v = label(p, s, 15, primary ? WHITE : GREEN);
+    TextView v = label(p, s, 15, primary ? theme.onAccent : theme.accent);
     v.setGravity(Gravity.CENTER);
     v.setMinHeight(dp(46));
     pad(v, 12, 8);
-    bg(v, primary ? GREEN : PALE, 15);
+    v.setBackground(theme.ripple(primary ? theme.accent : theme.accentSoft, dp(15), 0, 0));
     v.setOnClickListener(x -> r.run());
     return v;
   }
@@ -111,8 +105,8 @@ public class Main extends Activity {
     v.setHint(hint);
     v.setText(value);
     v.setTextSize(16);
-    v.setTextColor(INK);
-    v.setHintTextColor(MUTED);
+    v.setTextColor(theme.ink);
+    v.setHintTextColor(theme.muted);
     if (!multi) v.setSingleLine();
     else {
       v.setMinLines(3);
@@ -120,7 +114,8 @@ public class Main extends Activity {
       v.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
     }
     pad(v, 14, 13);
-    bg(v, WHITE, 14);
+    v.setBackground(theme.shape(theme.surface, dp(14),
+        theme.framedCard ? theme.border : 0, theme.framedCard ? dp(1) : 0));
     p.addView(v, -1, -2);
     if (p.getOrientation() == LinearLayout.VERTICAL) gap(p, 10);
     return v;
@@ -144,7 +139,7 @@ public class Main extends Activity {
     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     backupListBox = null;
     back = prev;
-    content.setBackgroundColor(CREAM);
+    theme.applyBackground(content);
     content.setOnApplyWindowInsetsListener(
         (v, i) -> {
           v.setPadding(
@@ -161,7 +156,7 @@ public class Main extends Activity {
   void bar(String s, Runnable r) {
     LinearLayout l = box(page, true);
     action(l, "‹ 返回", false, r);
-    label(l, "   " + s, 19, INK);
+    label(l, "   " + s, 19, theme.ink).setTypeface(theme.titleTypeface());
     gap(page, 18);
   }
 
@@ -185,10 +180,8 @@ public class Main extends Activity {
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
-    getWindow().setStatusBarColor(CREAM);
-    getWindow().setNavigationBarColor(WHITE);
-    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    theme = Theme.load(this);
+    theme.applyWindow(getWindow());
     root = new File(getFilesDir(), "book");
     root.mkdirs();
     home();
@@ -275,7 +268,7 @@ public class Main extends Activity {
             break;
           case 5: case 6:
             if (type == 6) pen.setStyle(Paint.Style.FILL_AND_STROKE);
-            if (color == WHITE) pen.setShadowLayer(3, 0, 1, 0xaa000000);
+            if (color == Color.WHITE) pen.setShadowLayer(3, 0, 1, 0xaa000000);
             path.moveTo(12, 21); path.cubicTo(8, 17, 2, 13, 2, 8);
             path.cubicTo(2, 2, 9, 1, 12, 6); path.cubicTo(15, 1, 22, 2, 22, 8);
             path.cubicTo(22, 13, 16, 17, 12, 21);
@@ -285,7 +278,7 @@ public class Main extends Activity {
             else {
               pen.setStyle(Paint.Style.FILL);
               c.drawCircle(12, 12, 11, pen);
-              pen.setStyle(Paint.Style.STROKE); pen.setColor(WHITE); pen.setStrokeWidth(2);
+              pen.setStyle(Paint.Style.STROKE); pen.setColor(theme.onAccent); pen.setStrokeWidth(2);
             }
             if (type == 8) {
               path.moveTo(7, 12); path.lineTo(10, 15); path.lineTo(17, 9);
@@ -300,6 +293,15 @@ public class Main extends Activity {
             c.drawRoundRect(2, 7, 17, 22, 3, 3, pen);
             path.moveTo(8, 4); path.quadTo(8, 2, 11, 2); path.lineTo(19, 2);
             path.quadTo(22, 2, 22, 5); path.lineTo(22, 15); path.quadTo(22, 18, 20, 18);
+            break;
+          case 12:
+            c.drawCircle(12, 12, 3.5f, pen);
+            c.drawCircle(12, 12, 7.2f, pen);
+            for (int k = 0; k < 8; k++) {
+              double a = k * Math.PI / 4;
+              c.drawLine((float) (12 + 7.2 * Math.cos(a)), (float) (12 + 7.2 * Math.sin(a)),
+                  (float) (12 + 10.2 * Math.cos(a)), (float) (12 + 10.2 * Math.sin(a)), pen);
+            }
             break;
         }
         c.drawPath(path, pen);
@@ -318,15 +320,21 @@ public class Main extends Activity {
     LinearLayout head = box(page, true);
     if (!cooking) {
       pad(head, 4, 0);
-      TextView heading = label(head, title, active == 0 ? 25 : 28, INK);
+      TextView heading = label(head, title, active == 0 ? 25 : 28, theme.ink);
+      heading.setTypeface(theme.titleTypeface());
       heading.setSingleLine();
       heading.setAutoSizeTextTypeUniformWithConfiguration(16, active == 0 ? 25 : 28, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
       heading.setMinHeight(dp(42));
       heading.setGravity(Gravity.CENTER_VERTICAL);
       grow(heading);
       gap(page, 6);
+      if (theme.framedCard) {
+        View navLine = new View(this);
+        navLine.setBackgroundColor(theme.divider);
+        layout.addView(navLine, -1, dp(1));
+      }
       LinearLayout nav = box(layout, true);
-      nav.setBackgroundColor(WHITE);
+      nav.setBackgroundColor(theme.navBg);
       pad(nav, 4, 2);
       String[] names = {"菜谱", "今日", "买菜", "做菜"};
       for (int i = 0; i < names.length; i++) {
@@ -338,8 +346,8 @@ public class Main extends Activity {
         pad(link, 0, 3);
         link.setSelected(on);
         if (!on) link.setOnClickListener(v -> navigate(tab));
-        link.addView(drawing(tab, on ? GREEN : MUTED), dp(24), dp(24));
-        TextView text = label(link, names[tab], 13, on ? GREEN : MUTED);
+        link.addView(drawing(tab, on ? theme.accent : theme.muted), dp(24), dp(24));
+        TextView text = label(link, names[tab], 13, on ? theme.accent : theme.muted);
         text.setGravity(Gravity.CENTER);
         if (on) text.setTypeface(Typeface.DEFAULT_BOLD);
       }
@@ -352,10 +360,19 @@ public class Main extends Activity {
 
   private void tabStyle(TextView v, boolean on) {
     v.setSelected(on);
-    v.setTextColor(on ? GREEN : INK);
     v.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+    if (theme.pillTabs) {
+      v.setTextColor(on ? theme.onAccent : theme.muted);
+      v.setCompoundDrawables(null, null, null, null);
+      v.setBackground(theme.ripple(
+          on ? theme.accent : Color.TRANSPARENT, dp(18),
+          on ? 0 : theme.border, on ? 0 : dp(1)));
+      return;
+    }
+    v.setBackground(null);
+    v.setTextColor(on ? theme.accent : theme.ink);
     GradientDrawable line = new GradientDrawable();
-    line.setColor(on ? GREEN : Color.TRANSPARENT);
+    line.setColor(on ? theme.accent : Color.TRANSPARENT);
     line.setCornerRadius(dp(2));
     line.setBounds(0, 0, (int) v.getPaint().measureText(v.getText().toString()), dp(3));
     v.setCompoundDrawablePadding(dp(5));
@@ -367,14 +384,22 @@ public class Main extends Activity {
     scroll.setHorizontalScrollBarEnabled(false);
     parent.addView(scroll, -1, -2);
     LinearLayout row = box(null, true);
+    if (theme.pillTabs) pad(row, 0, 6);
     scroll.addView(row);
     List<String> types = new ArrayList<>(Recipe.TYPES);
     types.add(0, first);
     for (String type : types) {
-      TextView button = label(row, type, 16, INK);
+      TextView button = label(row, type, theme.pillTabs ? 14 : 16, theme.ink);
       button.setGravity(Gravity.CENTER);
-      button.setMinWidth(dp((getResources().getConfiguration().screenWidthDp - 22) / 6));
-      pad(button, 8, 10);
+      if (theme.pillTabs) {
+        pad(button, 13, 6);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.rightMargin = dp(6);
+        button.setLayoutParams(lp);
+      } else {
+        button.setMinWidth(dp((getResources().getConfiguration().screenWidthDp - 22) / 6));
+        pad(button, 8, 10);
+      }
       button.setOnClickListener(x -> {
         for (int i = 0; i < row.getChildCount(); i++) {
           TextView v = (TextView) row.getChildAt(i);
@@ -408,7 +433,7 @@ public class Main extends Activity {
     cover(row, r, index, width == -1);
     FrameLayout frame = (FrameLayout) row.getChildAt(row.getChildCount() - 1);
     frame.setLayoutParams(new LinearLayout.LayoutParams(width == -1 ? -1 : dp(width), dp(height)));
-    bg(frame, PALE, radius);
+    bg(frame, theme.accentSoft, radius);
     return frame;
   }
 
@@ -465,14 +490,15 @@ public class Main extends Activity {
     picked.retainAll(options.keySet());
     if (!saved.equals(picked)) savePlan();
     LinearLayout head = kitchen(0, "今晚，吃点什么？", null);
-    View favorite = glyph(head, favorites ? 6 : 5, favorites ? ORANGE : INK, 26, favorites ? "查看全部" : "只看收藏");
+    View favorite = glyph(head, favorites ? 6 : 5, favorites ? theme.warm : theme.ink, 25, favorites ? "查看全部" : "只看收藏");
     favorite.setOnClickListener(v -> { favorites = !favorites; home(); });
-    glyph(head, 9, GREEN, 29, "导入菜谱").setOnClickListener(v -> addPage());
-    icon(head, "⋯", "更多").setOnClickListener(this::homeMenu);
+    glyph(head, 9, theme.accent, 27, "导入菜谱").setOnClickListener(v -> addPage());
+    View settings = glyph(head, 12, theme.ink, 24, "设置");
+    ((LinearLayout.LayoutParams) settings.getLayoutParams()).rightMargin = dp(4);
+    settings.setOnClickListener(v -> settingsPage());
     LinearLayout field = box(page, true);
-    bg(field, WHITE, 11);
-    ((GradientDrawable) field.getBackground()).setStroke(dp(1), 0xffe7e6e3);
-    glyph(field, 4, MUTED, 19, "搜索");
+    field.setBackground(theme.shape(theme.surface, dp(11), theme.border, dp(1)));
+    glyph(field, 4, theme.muted, 19, "搜索");
     EditText search = input(field, "搜索菜名、食材或合集", query, false);
     pad(search, 8, 6);
     search.setTextSize(15);
@@ -485,21 +511,21 @@ public class Main extends Activity {
     lp.setMargins(dp(6), dp(2), dp(6), dp(6));
     layout.addView(summary, 1, lp);
     pad(summary, 9, 8);
-    bg(summary, WHITE, 13);
+    theme.applyCard(summary, dp(13), dp(1), dp(1));
     box(summary, true).setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
     View divider = new View(this);
-    divider.setBackgroundColor(0xffd8d8d4);
+    divider.setBackgroundColor(theme.divider);
     LinearLayout.LayoutParams rule = new LinearLayout.LayoutParams(dp(1), dp(18));
     rule.setMargins(dp(9), 0, dp(9), 0);
     summary.addView(divider, rule);
-    TextView count = label(summary, "", 14, INK);
+    TextView count = label(summary, "", 14, theme.ink);
     count.setTypeface(Typeface.DEFAULT_BOLD);
     grow(count);
     TextView visit = action(summary, "查看今日菜单  ›", true, this::planDay);
     visit.setMinHeight(dp(36));
     visit.setTypeface(Typeface.DEFAULT_BOLD);
     pad(visit, 13, 6);
-    bg(visit, GREEN, 10);
+    visit.setBackground(theme.ripple(theme.accent, dp(10), 0, 0));
     summary.setOnClickListener(v -> planDay());
     selectedBar(count);
     ScrollView scroll = new ScrollView(this);
@@ -547,13 +573,18 @@ public class Main extends Activity {
         } else line.addView(new Space(this), dp(8), 1);
         LinearLayout tile = box(line, false);
         grow(tile);
+        if (theme.framedCard) {
+          theme.applyCard(tile, dp(14), dp(1), dp(2));
+          tile.setClipToOutline(true);
+        }
         int height = Math.min(190, (getResources().getConfiguration().screenWidthDp - 30) * 13 / 40);
-        FrameLayout frame = photo(tile, r, dish == null ? finishedPhoto(r) : Integer.parseInt(dish[2]), -1, height, 10);
+        FrameLayout frame = photo(tile, r, dish == null ? finishedPhoto(r) : Integer.parseInt(dish[2]),
+            -1, height, theme.framedCard ? 0 : 10);
         FrameLayout heart = new FrameLayout(this);
         frame.addView(heart, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.END));
         Runnable star = () -> {
           heart.removeAllViews();
-          heart.addView(drawing(r.starred(dish) ? 6 : 5, r.starred(dish) ? ORANGE : WHITE),
+          heart.addView(drawing(r.starred(dish) ? 6 : 5, r.starred(dish) ? theme.warm : Color.WHITE),
               new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
           heart.setContentDescription(r.starred(dish) ? "取消收藏" : "收藏");
         };
@@ -563,17 +594,18 @@ public class Main extends Activity {
           else { star.run(); pulse(v); }
         }));
         LinearLayout caption = box(tile, true);
-        caption.setPadding(dp(5), dp(3), 0, 0);
+        if (theme.framedCard) caption.setPadding(dp(8), dp(6), dp(2), dp(6));
+        else caption.setPadding(dp(5), dp(3), 0, 0);
         LinearLayout tools = box(caption, false);
         grow(tools);
-        TextView title = label(tools, display, 15, INK);
+        TextView title = label(tools, display, 15, theme.ink);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         String sub = collection ? "合集 · " + ds.size() + " 道" : type;
         if (dish != null) sub += " · " + r.name();
         else if (!r.tag.isEmpty() && !type.equals(r.tag)) sub += "  " + r.tag;
-        TextView category = label(tools, sub, 12, MUTED);
+        TextView category = label(tools, sub, 12, theme.muted);
         category.setMaxLines(1);
         category.setEllipsize(TextUtils.TruncateAt.END);
         FrameLayout pick = new FrameLayout(this);
@@ -583,7 +615,7 @@ public class Main extends Activity {
           boolean on = picked.contains(id);
           if (collection) for (String k : picked) if (k.startsWith(id + "#")) on = true;
           pick.removeAllViews();
-          pick.addView(drawing(on ? 8 : 7, GREEN), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+          pick.addView(drawing(on ? 8 : 7, theme.accent), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
           pick.setContentDescription(collection ? "选择合集中的菜" : on ? "从今日移除" : "加入今日");
         };
         update.run();
@@ -611,13 +643,13 @@ public class Main extends Activity {
     }
     if (p.getChildCount() == 0) {
       gap(p, 38);
-      label(p, book.isEmpty() ? "先收下第一道喜欢的菜" : "没有匹配的菜谱", 21, INK);
+      label(p, book.isEmpty() ? "先收下第一道喜欢的菜" : "没有匹配的菜谱", 21, theme.ink);
       gap(p, 10);
       label(
           p,
           book.isEmpty() ? "在小红书复制分享文案，点右上角「＋」导入。也可以从系统分享面板发送给家常菜谱。" : "换个关键词，或查看全部菜谱。",
           16,
-          MUTED);
+          theme.muted);
       if (!book.isEmpty()) action(p, "清除筛选", false, () -> {
         query = "";
         favorites = false;
@@ -667,7 +699,7 @@ public class Main extends Activity {
     }
     boolean[] selected = new boolean[keys.size()];
     for (int i = 0; i < keys.size(); i++) selected[i] = picked.contains(keys.get(i));
-    new AlertDialog.Builder(this).setTitle(recipe.name())
+    theme.dialog(this).setTitle(recipe.name())
         .setMultiChoiceItems(names.toArray(new String[0]), selected, (dialog, index, on) -> {
           String key = keys.get(index);
           selectDish(picked, key, on);
@@ -682,10 +714,10 @@ public class Main extends Activity {
   void cover(LinearLayout parent, Recipe r, int index, boolean large) {
     FrameLayout frame = new FrameLayout(this);
     parent.addView(frame, large ? -1 : dp(64), dp(large ? 142 : 64));
-    bg(frame, 0xffe8eddd, large ? 0 : 13);
+    bg(frame, theme.placeholderBg, large ? 0 : 13);
     frame.setClipToOutline(true);
     int size = dp(large ? 50 : 28);
-    frame.addView(drawing(3, 0xff859e7f), new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+    frame.addView(drawing(3, theme.placeholderIcon), new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
     if (index < 0 || index >= r.images.size()) return;
     ImageView photo = new ImageView(this) {
       final Rect bounds = new Rect();
@@ -714,7 +746,7 @@ public class Main extends Activity {
   void thumb(LinearLayout row, Recipe r, int i) {
     ImageView v = new ImageView(this);
     v.setScaleType(ImageView.ScaleType.CENTER_CROP);
-    bg(v, PALE, 12);
+    bg(v, theme.accentSoft, 12);
     v.setClipToOutline(true);
     row.addView(v, dp(86), dp(86));
     v.setImageBitmap(thumbnail(r, i));
@@ -733,12 +765,12 @@ public class Main extends Activity {
   void addPage() {
     screen(this::home);
     bar("收录菜谱", this::home);
-    label(page, "从分享链接导入", 24, INK);
+    label(page, "从分享链接导入", 24, theme.ink);
     gap(page, 10);
     EditText v = input(page, "粘贴小红书或抖音分享文案、链接…", "", true);
     action(page, "识别链接并导入", true, () -> receive(v.getText().toString()));
     gap(page, 12);
-    label(page, "图文自动保存，视频先在本机识别，预览后手动保存。仅支持公开内容。", 14, MUTED);
+    label(page, "图文自动保存，视频先在本机识别，预览后手动保存。仅支持公开内容。", 14, theme.muted);
     gap(page, 12);
     action(page, "视频导入设置", false, this::videoSettings);
     gap(page, 28);
@@ -764,9 +796,9 @@ public class Main extends Activity {
     screen(this::home);
     LinearLayout loading = page;
     gap(page, 55);
-    label(page, "正在整理菜谱…", 25, INK);
+    label(page, "正在整理菜谱…", 25, theme.ink);
     gap(page, 12);
-    TextView state = label(page, "读取分享页面，请稍候", 16, MUTED);
+    TextView state = label(page, "读取分享页面，请稍候", 16, theme.muted);
     page.addView(new ProgressBar(this));
     TextView cancel = action(page, "取消", false, back);
     Import a = new Import();
@@ -790,7 +822,7 @@ public class Main extends Activity {
         for (Recipe old : book) {
           if (!link.equals(old.url) && (a.id.isEmpty() || !a.id.equals(old.id))) continue;
           if (ok && a.video) {
-            new AlertDialog.Builder(this).setTitle("已收录同一来源")
+            theme.dialog(this).setTitle("已收录同一来源")
                 .setMessage("《" + old.name() + "》可能只保存了封面。重新导入视频会另存为新菜谱。")
                 .setNegativeButton("查看原菜谱", (d, w) -> detail(old))
                 .setPositiveButton("另存一份", (d, w) -> importVideo(a, r))
@@ -927,8 +959,8 @@ public class Main extends Activity {
     screen(() -> detail(r));
     busy = true;
     gap(page, 55);
-    label(page, redoImage == null ? "补识别图片文字" : "重新识别图片文字", 25, INK);
-    TextView state = label(page, "准备离线识别…", 16, MUTED);
+    label(page, redoImage == null ? "补识别图片文字" : "重新识别图片文字", 25, theme.ink);
+    TextView state = label(page, "准备离线识别…", 16, theme.muted);
     page.addView(new ProgressBar(this));
     worker.execute(() -> {
       String result = readPhotos(r, state, redoImage);
@@ -951,7 +983,7 @@ public class Main extends Activity {
     String[] labels = {"仅在 Wi-Fi 下下载视频", "保留原视频（仅应用内播放）", "提取步骤截图", "离线识别画面字幕"};
     boolean[] checked = new boolean[keys.length];
     for (int i = 0; i < keys.length; i++) checked[i] = prefs.getBoolean(keys[i], i != 1);
-    new AlertDialog.Builder(this).setTitle("视频导入设置")
+    theme.dialog(this).setTitle("视频导入设置")
         .setMultiChoiceItems(labels, checked, (d, i, value) -> checked[i] = value)
         .setNegativeButton("取消", null)
         .setPositiveButton("确定", (d, w) -> {
@@ -986,9 +1018,9 @@ public class Main extends Activity {
       home();
     });
     gap(page, 55);
-    label(page, "导入视频菜谱", 25, INK);
+    label(page, "导入视频菜谱", 25, theme.ink);
     gap(page, 12);
-    TextView state = label(page, "准备下载视频…", 16, MUTED);
+    TextView state = label(page, "准备下载视频…", 16, theme.muted);
     page.addView(new ProgressBar(this));
     action(page, "取消导入", false, back);
     java.util.function.Consumer<String> progress = s -> runOnUiThread(() -> {
@@ -1064,7 +1096,7 @@ public class Main extends Activity {
     more.setOnClickListener(v -> menu(r, v));
     Runnable star = () -> {
       heart.setText(r.starred(dish) ? "♥" : "♡");
-      heart.setTextColor(r.starred(dish) ? ORANGE : GREEN);
+      heart.setTextColor(r.starred(dish) ? theme.warm : theme.accent);
       heart.setContentDescription(r.starred(dish) ? "取消收藏" : "收藏");
     };
     heart.setOnClickListener(v -> toggleStar(r, dish, star));
@@ -1090,14 +1122,14 @@ public class Main extends Activity {
     int[] old = r.servings.get(key);
     LinearLayout form = box(null, false);
     pad(form, 20, 10);
-    label(form, "原人数", 15, GREEN);
+    label(form, "原人数", 15, theme.accent);
     EditText base = input(form, "未标明，请确认原人数", old == null ? hint : String.valueOf(old[0]), false);
-    label(form, "目标人数", 15, GREEN);
+    label(form, "目标人数", 15, theme.accent);
     EditText target = input(form, "这次几人吃？", old == null ? "" : String.valueOf(old[1]), false);
     base.setInputType(InputType.TYPE_CLASS_NUMBER);
     target.setInputType(InputType.TYPE_CLASS_NUMBER);
-    label(form, "仅换算明确用量，调味料请酌量添加。原文和图片保持不变。", 14, MUTED);
-    AlertDialog dialog = new AlertDialog.Builder(this).setTitle("按人数换算").setView(form)
+    label(form, "仅换算明确用量，调味料请酌量添加。原文和图片保持不变。", 14, theme.muted);
+    AlertDialog dialog = theme.dialog(this).setTitle("按人数换算").setView(form)
         .setPositiveButton("确定", null).setNegativeButton("取消", null)
         .setNeutralButton(old == null ? null : "重置", null).show();
     View.OnClickListener save = v -> {
@@ -1134,7 +1166,7 @@ public class Main extends Activity {
     pad(head, 6, 2);
     TextView arrow = icon(head, "‹", "返回");
     arrow.setOnClickListener(v -> prev.run());
-    TextView name = label(head, title, 19, INK);
+    TextView name = label(head, title, 19, theme.ink);
     grow(name);
     name.setMaxLines(2);
     name.setEllipsize(TextUtils.TruncateAt.END);
@@ -1155,7 +1187,7 @@ public class Main extends Activity {
       gap(content, 6);
     }
     if (!r.tag.trim().isEmpty()) {
-      TextView tag = label(content, r.tag, 14, MUTED);
+      TextView tag = label(content, r.tag, 14, theme.muted);
       tag.setSingleLine();
       tag.setEllipsize(TextUtils.TruncateAt.END);
       gap(content, 6);
@@ -1190,7 +1222,7 @@ public class Main extends Activity {
         if (!recipe.empty()) {
           LinearLayout list = section(tabs, pages, "菜谱");
           if (recipe.fromImage || !whole && child[4].startsWith("photo:"))
-            label(list, "图片识别内容，请对照原图核实用量和时间。", 13, MUTED);
+            label(list, "图片识别内容，请对照原图核实用量和时间。", 13, theme.muted);
           int[] counts = r.servings.get(servingKey);
           if (counts != null) recipe.adjust(counts);
           if (!readOnly) {
@@ -1198,23 +1230,23 @@ public class Main extends Activity {
             action(list, counts == null ? "按人数换算" : "调整人数 · " + counts[0] + "人 → " + counts[1] + "人",
                 false, () -> servingDialog(r, servingKey, hint, () -> detail(r, child, prev, false, "")));
           }
-          if (counts != null) label(list, "按 " + counts[1] + " 人备菜 · 调味料保留原量，请酌量添加。", 14, MUTED);
+          if (counts != null) label(list, "按 " + counts[1] + " 人备菜 · 调味料保留原量，请酌量添加。", 14, theme.muted);
           if (!recipe.foods.isEmpty()) {
-            label(list, recipe.portion.isEmpty() ? "食材" : "食材 · " + recipe.portion, 19, GREEN);
+            label(list, recipe.portion.isEmpty() ? "食材" : "食材 · " + recipe.portion, 19, theme.accent);
             checklist(list, recipe.foods);
           }
           if (!recipe.steps.isEmpty()) {
-            method = label(list, "做法", 19, GREEN);
+            method = label(list, "做法", 19, theme.accent);
             instructions(list, recipe.steps);
           }
           if (!recipe.tips.isEmpty()) {
-            label(list, "技巧", 19, GREEN);
+            label(list, "技巧", 19, theme.accent);
             prose(card(list), recipe.tips);
           }
         }
       } else {
         LinearLayout list = section(tabs, pages, "合集目录");
-        label(list, "共 " + dishes.size() + " 道", 14, MUTED);
+        label(list, "共 " + dishes.size() + " 道", 14, theme.muted);
         int n = 1;
         for (String[] dish : dishes) {
           Runnable showDish = () -> detail(r, dish, restore, readOnly, "");
@@ -1227,7 +1259,8 @@ public class Main extends Activity {
             action(row, "详情 ›", false, showDish);
           } else item = action(row, n++ + "    " + dish[0] + "   ›", hit, showDish);
           grow(item);
-          if (!hit) bg(item, WHITE, 14);
+          if (!hit) item.setBackground(theme.ripple(theme.surface, dp(14),
+              theme.framedCard ? theme.border : 0, theme.framedCard ? dp(1) : 0));
           item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
           gap(list, 8);
         }
@@ -1235,7 +1268,7 @@ public class Main extends Activity {
       if (!raw.isEmpty()) prose(card(section(tabs, pages, "原文")), raw);
       if (hasReadings) {
         LinearLayout list = section(tabs, pages, "图片文字");
-        label(list, "本机识别，食材用量和时间请核对原图。", 14, MUTED);
+        label(list, "本机识别，食材用量和时间请核对原图。", 14, theme.muted);
         for (int i = 0; i < r.images.size(); i++) {
           int pos = i;
           String image = r.images.get(i), value = r.readings.get(image);
@@ -1243,12 +1276,12 @@ public class Main extends Activity {
           gap(list, 8);
           LinearLayout block = card(list), row = box(block, true);
           imageTool(row, "原图 " + (i + 1), () -> view(r, pos, restore));
-          TextView words = label(block, "", 17, BODY);
+          TextView words = label(block, "", 17, theme.body);
           words.setTextIsSelectable(true);
           words.setText(highlight(value));
           if (readOnly) continue;
           imageTool(row, "重新识别", () ->
-              new AlertDialog.Builder(this).setTitle("重新识别图 " + (pos + 1) + "？")
+              theme.dialog(this).setTitle("重新识别图 " + (pos + 1) + "？")
                   .setMessage("识别成功后会替换这张图的现有文字，包括手动校对的内容。其他图片不变。")
                   .setNegativeButton("取消", null)
                   .setPositiveButton("重新识别", (d, w) -> supplement(r, image)).show());
@@ -1256,7 +1289,7 @@ public class Main extends Activity {
             LinearLayout form = box(null, false);
             EditText edit = input(form, "图片文字", r.readings.get(image), true);
             edit.setMaxLines(10);
-            new AlertDialog.Builder(this).setTitle("校对图 " + (pos + 1)).setView(form)
+            theme.dialog(this).setTitle("校对图 " + (pos + 1)).setView(form)
                 .setNegativeButton("取消", null).setPositiveButton("保存", (d, w) -> {
                   String updated = edit.getText().toString().trim();
                   String old = updated.isEmpty() ? r.readings.remove(image) : r.readings.put(image, updated);
@@ -1275,7 +1308,7 @@ public class Main extends Activity {
       pages.swipe = delta -> select(tabs, pages, pages.getDisplayedChild() + delta);
       select(tabs, pages, 0);
     } else if (!photos) {
-      label(card(content), readOnly ? "暂无做法或图片。" : "暂无做法，点上方「编辑」补充正文或图片。", 16, MUTED);
+      label(card(content), readOnly ? "暂无做法或图片。" : "暂无做法，点上方「编辑」补充正文或图片。", 16, theme.muted);
       return;
     }
     LinearLayout footer = box(layout, false);
@@ -1296,7 +1329,7 @@ public class Main extends Activity {
   }
 
   private void imageTool(LinearLayout row, String title, Runnable click) {
-    TextView tool = label(row, title, 14, GREEN);
+    TextView tool = label(row, title, 14, theme.accent);
     grow(tool);
     tool.setGravity(Gravity.CENTER);
     tool.setMinHeight(dp(42));
@@ -1304,7 +1337,7 @@ public class Main extends Activity {
   }
 
   TextView icon(LinearLayout parent, String symbol, String description) {
-    TextView button = label(parent, symbol, 26, GREEN);
+    TextView button = label(parent, symbol, 26, theme.accent);
     button.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
     button.setGravity(Gravity.CENTER);
     button.setContentDescription(description);
@@ -1312,7 +1345,7 @@ public class Main extends Activity {
   }
 
   void menu(Recipe r, View anchor) {
-    PopupMenu popup = new PopupMenu(this, anchor);
+    PopupMenu popup = theme.popup(this, anchor);
     popup.getMenu().add(0, 1, 0, "编辑菜谱");
     if (!r.url.isEmpty()) popup.getMenu().add(0, 2, 1, "查看来源链接");
     if (needsReading(r))
@@ -1325,7 +1358,7 @@ public class Main extends Activity {
           editor(r);
           break;
         case 2:
-          new AlertDialog.Builder(this).setTitle("原始链接").setMessage(r.url)
+          theme.dialog(this).setTitle("原始链接").setMessage(r.url)
               .setNeutralButton("复制链接", (d, w) -> {
                 android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                 cm.setPrimaryClip(ClipData.newPlainText("原始链接", r.url));
@@ -1351,7 +1384,7 @@ public class Main extends Activity {
           startExport(r);
           break;
         case 3:
-          new AlertDialog.Builder(this).setMessage("删除整篇《" + r.name() + "》及本地配图"
+          theme.dialog(this).setMessage("删除整篇《" + r.name() + "》及本地配图"
               + (localVideo(r).isFile() ? "和原视频" : "") + "？")
               .setNegativeButton("取消", null)
               .setPositiveButton("删除", (d, w) -> {
@@ -1411,7 +1444,7 @@ public class Main extends Activity {
 
   void gallery(LinearLayout p, Recipe r, int[] index, Runnable open, boolean onlyImages) {
     FrameLayout frame = new FrameLayout(this);
-    bg(frame, PALE, 18);
+    bg(frame, theme.placeholderBg, 18);
     frame.setClipToOutline(true);
     if (onlyImages) p.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
     else p.addView(frame, -1, Math.round(getResources().getDisplayMetrics().heightPixels * .22f));
@@ -1419,7 +1452,7 @@ public class Main extends Activity {
     frame.addView(photos, -1, -1);
     TextView count = new TextView(this);
     count.setTextSize(13);
-    count.setTextColor(WHITE);
+    count.setTextColor(Color.WHITE);
     bg(count, 0x99000000, 14);
     pad(count, 10, 4);
     FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
@@ -1449,7 +1482,7 @@ public class Main extends Activity {
 
   LinearLayout section(LinearLayout tabs, Swipe pages, String title) {
     int index = pages.getChildCount();
-    TextView tab = label(tabs, title, 16, GREEN);
+    TextView tab = label(tabs, title, 16, theme.accent);
     grow(tab);
     tab.setGravity(Gravity.CENTER);
     tab.setMinHeight(dp(48));
@@ -1470,20 +1503,18 @@ public class Main extends Activity {
       TextView tab = (TextView) tabs.getChildAt(i);
       tab.setSelected(i == index);
       tab.setTypeface(i == index ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-      tab.setTextColor(i == index ? GREEN : MUTED);
-      bg(tab, i == index ? PALE : Color.TRANSPARENT, 16);
+      tab.setTextColor(i == index ? theme.accent : theme.muted);
+      bg(tab, i == index ? theme.accentSoft : Color.TRANSPARENT, 16);
     }
   }
 
   LinearLayout card(LinearLayout list) {
     LinearLayout card = box(list, false);
-    bg(card, WHITE, 16);
+    theme.applyCard(card, dp(16), dp(1), dp(2));
     pad(card, 14, 12);
     gap(list, 10);
     return card;
   }
-
-  static final int BODY = 0xff343935;
 
   void checklist(LinearLayout list, List<String[]> items) {
     String group = null;
@@ -1492,18 +1523,18 @@ public class Main extends Activity {
       if (!item[0].equals(group)) {
         group = item[0];
         block = card(list);
-        if (!group.isEmpty()) label(block, group, 19, GREEN);
+        if (!group.isEmpty()) label(block, group, 19, theme.accent);
       }
       LinearLayout row = box(block, true);
       row.setMinimumHeight(dp(48));
       CheckBox check = new CheckBox(this);
       check.setText(item[1]);
       check.setTextSize(17);
-      check.setTextColor(BODY);
-      check.setButtonTintList(android.content.res.ColorStateList.valueOf(GREEN));
+      check.setTextColor(theme.body);
+      check.setButtonTintList(android.content.res.ColorStateList.valueOf(theme.accent));
       row.addView(check);
       grow(check);
-      TextView amount = label(row, item[2], 16, ORANGE);
+      TextView amount = label(row, item[2], 16, theme.warm);
       amount.setMaxWidth(getResources().getDisplayMetrics().widthPixels / 3);
       row.setOnClickListener(v -> check.toggle());
       check.setOnCheckedChangeListener((v, done) -> {
@@ -1519,15 +1550,15 @@ public class Main extends Activity {
     for (String[] step : steps) {
       LinearLayout row = box(card(list), true);
       row.setGravity(Gravity.TOP);
-      TextView number = label(row, String.valueOf(i++), 16, WHITE);
+      TextView number = label(row, String.valueOf(i++), 16, theme.onAccent);
       number.setGravity(Gravity.CENTER);
       number.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
-      bg(number, GREEN, 15);
+      bg(number, theme.accent, 15);
       row.addView(new Space(this), dp(12), 1);
       LinearLayout col = box(row, false);
       grow(col);
       if (!TextUtils.isEmpty(step[0])) {
-        label(col, "", 19, GREEN).setText(highlight(step[0]));
+        label(col, "", 19, theme.accent).setText(highlight(step[0]));
         gap(col, 4);
       }
       if (!step[1].isEmpty()) prose(col, compact(step[1]));
@@ -1548,12 +1579,12 @@ public class Main extends Activity {
     SpannableString styled = new SpannableString(text);
     Matcher m = HIGHLIGHT.matcher(text);
     while (m.find())
-      styled.setSpan(new ForegroundColorSpan(ORANGE), m.start(), m.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+      styled.setSpan(new ForegroundColorSpan(theme.warm), m.start(), m.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     return styled;
   }
 
   void prose(LinearLayout p, String text) {
-    TextView body = label(p, "", 17, BODY);
+    TextView body = label(p, "", 17, theme.body);
     body.setTextIsSelectable(true);
     body.setText(highlight(text));
     body.setLineSpacing(dp(5), 1);
@@ -1566,7 +1597,7 @@ public class Main extends Activity {
     LinearLayout header = box(page, true);
     pad(header, 10, 6);
     action(header, "‹ 返回", false, exit);
-    label(header, "   " + (i + 1) + " / " + r.images.size() + "   屏幕常亮", 17, INK);
+    label(header, "   " + (i + 1) + " / " + r.images.size() + "   屏幕常亮", 17, theme.ink);
     LinearLayout controls = box(page, false);
     pad(controls, 10, 4);
     pair(
@@ -1591,7 +1622,7 @@ public class Main extends Activity {
         i + 1 < r.images.size() ? () -> view(r, i + 1, exit) : null);
     page.addView(image, new LinearLayout.LayoutParams(-1, 0, 1));
     String swipeHint = r.images.size() > 1 ? "原图左右滑动切换，" : "";
-    TextView hint = label(page, swipeHint + "双指缩放或移动，放大后可单指拖动，双击放大或还原", 13, MUTED);
+    TextView hint = label(page, swipeHint + "双指缩放或移动，放大后可单指拖动，双击放大或还原", 13, theme.muted);
     hint.setGravity(Gravity.CENTER);
     pad(hint, 4, 6);
   }
@@ -1704,7 +1735,7 @@ public class Main extends Activity {
     imageHistory.clear();
     Runnable quit =
         () ->
-            new AlertDialog.Builder(this)
+            theme.dialog(this)
                 .setMessage("放弃本次编辑？")
                 .setNegativeButton("继续编辑", null)
                 .setPositiveButton(
@@ -1732,7 +1763,7 @@ public class Main extends Activity {
     LinearLayout head = box(layout, true);
     pad(head, 12, 6);
     action(head, "取消", false, quit);
-    grow(label(head, "  编辑菜谱", 19, INK));
+    grow(label(head, "  编辑菜谱", 19, theme.ink));
     ScrollView scroll = new ScrollView(this);
     layout.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     page = box(null, false);
@@ -1742,19 +1773,19 @@ public class Main extends Activity {
     show(layout, quit);
     page.requestFocus();
     if (!summary.isEmpty()) {
-      label(page, summary, 15, ORANGE);
+      label(page, summary, 15, theme.warm);
       gap(page, 12);
     }
-    label(page, "菜名", 15, GREEN);
+    label(page, "菜名", 15, theme.accent);
     String initialName = r.name();
     name = input(page, "菜名或合集标题", initialName, false);
-    if (!r.url.isEmpty() && !r.title.isEmpty()) label(page, "原题：" + r.title, 14, MUTED);
-    label(page, "类型（合集内的菜按各自做法自动分类）", 15, GREEN);
+    if (!r.url.isEmpty() && !r.title.isEmpty()) label(page, "原题：" + r.title, 14, theme.muted);
+    label(page, "类型（合集内的菜按各自做法自动分类）", 15, theme.accent);
     typeBar(page, "自动", r.category.isEmpty() ? "自动" : r.category,
         type -> r.category = type.equals("自动") ? "" : type);
-    label(page, "自定义标签", 15, GREEN);
+    label(page, "自定义标签", 15, theme.accent);
     tag = input(page, "例如：海鲜、快手菜", r.tag, false);
-    label(page, "正文", 15, GREEN);
+    label(page, "正文", 15, theme.accent);
     body = input(page, "食材、做法或原文", r.text, true);
     body.setMaxLines(6);
     body.setVerticalScrollBarEnabled(true);
@@ -1765,7 +1796,7 @@ public class Main extends Activity {
       return false;
     });
     if (!r.url.isEmpty()) {
-      label(page, "已保留来源链接", 14, MUTED);
+      label(page, "已保留来源链接", 14, theme.muted);
       gap(page, 8);
     }
     pics = box(page, false);
@@ -1832,28 +1863,30 @@ public class Main extends Activity {
     pics.removeAllViews();
     Recipe r = draft;
     if (r.images.isEmpty()) {
-      label(pics, "暂无配图，可直接保存或添加图片。", 15, MUTED);
+      label(pics, "暂无配图，可直接保存或添加图片。", 15, theme.muted);
       return;
     }
-    label(pics, "首张为封面 · 点图勾选，移除后保存生效", 14, MUTED);
+    label(pics, "首张为封面 · 点图勾选，移除后保存生效", 14, theme.muted);
     for (int i = 0; i < r.images.size(); i++) {
       int n = i;
       String file = r.images.get(i);
       gap(pics, 9);
       LinearLayout row = box(pics, true);
       pad(row, 6, 6);
-      bg(row, WHITE, 14);
+      theme.applyCard(row, dp(14), dp(1), 0);
       thumb(row, r, i);
       CheckBox check = new CheckBox(this);
       check.setText(i == 0 ? "封面" : String.valueOf(i + 1));
-      check.setTextColor(INK);
+      check.setTextColor(theme.ink);
+      check.setButtonTintList(android.content.res.ColorStateList.valueOf(theme.accent));
       row.addView(check);
       grow(check);
       row.setOnClickListener(v -> check.toggle());
       check.setOnCheckedChangeListener((v, checked) -> {
         if (checked) selectedImages.add(file);
         else selectedImages.remove(file);
-        bg(row, checked ? PALE : WHITE, 14);
+        if (checked) bg(row, theme.accentSoft, 14);
+        else theme.applyCard(row, dp(14), dp(1), 0);
         pictureActions();
       });
       action(row, "排序 / 裁图", false, () -> options(r, n));
@@ -1861,7 +1894,7 @@ public class Main extends Activity {
   }
 
   void options(Recipe r, int n) {
-    new AlertDialog.Builder(this)
+    theme.dialog(this)
         .setItems(
             new String[] {"设为封面", "向前移", "向后移", "裁剪宫格", "移除图片"},
             (d, which) -> {
@@ -1895,14 +1928,15 @@ public class Main extends Activity {
     preview.setImageBitmap(b);
     preview.setAdjustViewBounds(true);
     content.addView(preview, -1, dp(210));
-    TextView info = label(content, "跳过顶部 0%", 14, MUTED);
+    TextView info = label(content, "跳过顶部 0%", 14, theme.muted);
     SeekBar bar = new SeekBar(this);
     bar.setMax(60);
     content.addView(bar, -1, -2);
-    Spinner choices = new Spinner(this);
+    Context dialogCtx = theme.wrap(this);
+    Spinner choices = new Spinner(dialogCtx);
     choices.setAdapter(
         new ArrayAdapter<>(
-            this,
+            dialogCtx,
             android.R.layout.simple_spinner_dropdown_item,
             new String[] {"四宫格 · 2列2行", "六宫格 · 2列3行", "上下两张", "左右两张", "九宫格 · 3列3行", "仅裁掉顶部"}));
     content.addView(choices, -1, -2);
@@ -1948,7 +1982,7 @@ public class Main extends Activity {
 
           public void onStopTrackingTouch(SeekBar v) {}
         });
-    new AlertDialog.Builder(this)
+    theme.dialog(this)
         .setTitle("按绿框拆分此图")
         .setView(content)
         .setNegativeButton("取消", null)
@@ -2002,42 +2036,151 @@ public class Main extends Activity {
     }
   }
 
-  private void homeMenu(View anchor) {
-    PopupMenu popup = new PopupMenu(this, anchor);
-    popup.getMenu().add(0, 1, 0, "备份与恢复");
-    popup.getMenu().add(0, 2, 1, "视频导入设置");
-    popup.setOnMenuItemClickListener(item -> {
-      if (item.getItemId() == 1) backupPage();
-      else if (item.getItemId() == 2) videoSettings();
-      return true;
-    });
-    popup.show();
+  private void applyTheme(Theme next) {
+    if (theme == next) return;
+    theme = next;
+    theme.save(this);
+    theme.applyWindow(getWindow());
+    settingsPage();
+  }
+
+  private LinearLayout themeCard(LinearLayout row, Theme t) {
+    boolean on = theme == t;
+    LinearLayout card = box(row, false);
+    grow(card);
+    pad(card, 10, 10);
+    card.setBackground(theme.ripple(theme.surface, dp(14),
+        on ? theme.accent : theme.border, dp(on ? 2 : 1)));
+    card.setElevation(dp(on ? 3 : 1));
+    LinearLayout preview = box(card, false);
+    preview.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(74)));
+    pad(preview, 8, 8);
+    GradientDrawable bg = new GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM, new int[] {t.bg, t.bgBottom});
+    bg.setCornerRadius(dp(9));
+    bg.setStroke(dp(1), t.border);
+    preview.setBackground(bg);
+    LinearLayout top = box(preview, true);
+    View titleBar = new View(this);
+    titleBar.setBackground(t.shape(t.ink, dp(4), 0, 0));
+    top.addView(titleBar, new LinearLayout.LayoutParams(0, dp(7), 1));
+    top.addView(new Space(this), dp(14), 1);
+    View dot = new View(this);
+    dot.setBackground(t.shape(t.accent, dp(4), 0, 0));
+    top.addView(dot, dp(8), dp(8));
+    gap(preview, 7);
+    LinearLayout cols = box(preview, true);
+    for (int i = 0; i < 2; i++) {
+      if (i > 0) cols.addView(new Space(this), dp(5), 1);
+      View thumb = new View(this);
+      thumb.setBackground(t.shape(i == 0 ? t.surfaceAlt : t.placeholderBg, dp(5), t.border, dp(1)));
+      cols.addView(thumb, new LinearLayout.LayoutParams(0, dp(26), 1));
+    }
+    gap(preview, 7);
+    LinearLayout btns = box(preview, true);
+    View mainBtn = new View(this);
+    mainBtn.setBackground(t.shape(t.accent, dp(5), 0, 0));
+    btns.addView(mainBtn, dp(44), dp(9));
+    btns.addView(new Space(this), dp(5), 1);
+    View softBtn = new View(this);
+    softBtn.setBackground(t.shape(t.accentSoft, dp(5), t.border, dp(1)));
+    btns.addView(softBtn, dp(28), dp(9));
+    gap(card, 8);
+    LinearLayout titleRow = box(card, true);
+    TextView name = label(titleRow, t.name, 15, theme.ink);
+    name.setTypeface(Typeface.DEFAULT_BOLD);
+    grow(name);
+    if (on) {
+      TextView badge = label(titleRow, "当前", 11, theme.onAccent);
+      badge.setTypeface(Typeface.DEFAULT_BOLD);
+      pad(badge, 6, 2);
+      bg(badge, theme.accent, 8);
+    }
+    TextView sub = label(card, t.desc, 12, theme.muted);
+    sub.setSingleLine();
+    sub.setEllipsize(TextUtils.TruncateAt.END);
+    card.setOnClickListener(v -> applyTheme(t));
+    return card;
+  }
+
+  private void settingsRow(LinearLayout group, String title, String desc, Runnable click) {
+    LinearLayout row = box(group, true);
+    pad(row, 4, 12);
+    row.setBackground(theme.ripple(Color.TRANSPARENT, dp(10), 0, 0));
+    LinearLayout text = box(row, false);
+    grow(text);
+    TextView heading = label(text, title, 16, theme.ink);
+    heading.setTypeface(Typeface.DEFAULT_BOLD);
+    label(text, desc, 13, theme.muted);
+    label(row, "  ›", 20, theme.muted);
+    row.setOnClickListener(v -> click.run());
+  }
+
+  private String versionName() {
+    try {
+      return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+    } catch (Exception e) {
+      return "";
+    }
+  }
+
+  private void settingsPage() {
+    screen(this::home);
+    bar("设置", this::home);
+    LinearLayout head = box(page, true);
+    TextView themeHeading = label(head, "外观主题", 18, theme.ink);
+    themeHeading.setTypeface(Typeface.DEFAULT_BOLD);
+    grow(themeHeading);
+    label(head, "点击即时生效", 13, theme.muted);
+    gap(page, 10);
+    for (int i = 0; i < Theme.ALL.length; i += 2) {
+      LinearLayout row = box(page, true);
+      themeCard(row, Theme.ALL[i]);
+      row.addView(new Space(this), dp(10), 1);
+      if (i + 1 < Theme.ALL.length) themeCard(row, Theme.ALL[i + 1]);
+      else row.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
+      gap(page, 10);
+    }
+    gap(page, 10);
+    label(page, "功能与数据", 18, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
+    gap(page, 8);
+    LinearLayout group = card(page);
+    pad(group, 12, 4);
+    settingsRow(group, "视频导入设置", "Wi-Fi 下载、原视频保留与字幕识别", this::videoSettings);
+    View rule = new View(this);
+    rule.setBackgroundColor(theme.divider);
+    group.addView(rule, -1, dp(1));
+    settingsRow(group, "备份与恢复", "导出或恢复本机菜谱、图片与视频", this::backupPage);
+    gap(page, 22);
+    String ver = versionName();
+    TextView foot = label(page, "家常菜谱" + (ver.isEmpty() ? "" : "  v" + ver), 13, theme.muted);
+    foot.setGravity(Gravity.CENTER);
   }
 
   private void backupPage() {
-    screen(this::home);
-    bar("备份与恢复", this::home);
+    screen(this::settingsPage);
+    bar("备份与恢复", this::settingsPage);
     int photos = 0;
     for (Recipe r : book) photos += r.images.size();
     LinearLayout summary = card(page);
-    label(summary, "本机菜谱库", 19, INK);
+    label(summary, "本机菜谱库", 19, theme.ink);
     gap(summary, 6);
-    label(summary, "已收录 " + book.size() + " 道菜谱，共 " + photos + " 张图片", 16, GREEN);
+    label(summary, "已收录 " + book.size() + " 道菜谱，共 " + photos + " 张图片", 16, theme.accent);
     gap(summary, 8);
-    label(summary, "备份包含图片、原文、识别与校对文字、收藏状态、人数换算及保留的本地视频；恢复时支持整包备份或家人分享的单道菜谱。", 14, MUTED);
+    label(summary, "备份包含图片、原文、识别与校对文字、收藏状态、人数换算及保留的本地视频；恢复时支持整包备份或家人分享的单道菜谱。", 14, theme.muted);
     gap(page, 6);
     action(page, "导出全部菜谱", true, () -> startExport(null));
     gap(page, 10);
     action(page, "另存到其他位置", false, () -> startSaveAs(null));
     gap(page, 18);
-    label(page, "本机备份文件", 17, INK);
+    label(page, "本机备份文件", 17, theme.ink);
     gap(page, 8);
     backupListBox = box(page, false);
     refreshBackupList();
     gap(page, 14);
     action(page, "从其他位置选择备份文件", false, this::pickBackup);
     gap(page, 8);
-    label(page, "也可以在系统「文件管理」或微信中找到 .zip 备份文件，选择「用其他应用打开」或「分享 → 家常菜谱」直接恢复。", 13, MUTED);
+    label(page, "也可以在系统「文件管理」或微信中找到 .zip 备份文件，选择「用其他应用打开」或「分享 → 家常菜谱」直接恢复。", 13, theme.muted);
   }
 
   private String backupFileName(Recipe one) {
@@ -2147,7 +2290,7 @@ public class Main extends Activity {
   }
 
   private void showExportDone(Uri uri, String fileName, int count, String location) {
-    new AlertDialog.Builder(this)
+    theme.dialog(this)
         .setTitle("导出成功")
         .setMessage("已导出 " + count + " 道菜谱\n保存位置：" + location)
         .setPositiveButton("分享给家人", (d, w) -> shareBackup(uri, fileName))
@@ -2185,23 +2328,23 @@ public class Main extends Activity {
     LinearLayout target = backupListBox;
     if (target == null) return;
     target.removeAllViews();
-    label(target, "正在查找本机备份…", 14, MUTED);
+    label(target, "正在查找本机备份…", 14, theme.muted);
     worker.execute(() -> {
       List<BackupItem> items = loadLocalBackups();
       runOnUiThread(() -> {
         if (isDestroyed() || backupListBox != target) return;
         target.removeAllViews();
         if (items.isEmpty()) {
-          label(target, "暂未找到本机备份文件，点击上方「导出全部菜谱」即可生成。", 14, MUTED);
+          label(target, "暂未找到本机备份文件，点击上方「导出全部菜谱」即可生成。", 14, theme.muted);
           return;
         }
         java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA);
         for (BackupItem it : items) {
           LinearLayout c = card(target);
-          label(c, it.name, 15, INK);
+          label(c, it.name, 15, theme.ink);
           gap(c, 4);
           String info = formatSize(it.size) + (it.time > 0 ? "  ·  " + fmt.format(new Date(it.time)) : "");
-          label(c, info, 13, MUTED);
+          label(c, info, 13, theme.muted);
           gap(c, 8);
           pair(c, "分享", () -> shareBackup(it.uri, it.name), "恢复", () -> runScan(it.uri));
         }
@@ -2299,7 +2442,7 @@ public class Main extends Activity {
   private void confirmRestore(Uri uri, Backup.Scan scan) {
     int total = scan.entries.size();
     String msg = "共发现 " + total + " 道菜谱（新增 " + scan.newCount + " 道，本机已有 " + scan.dupCount + " 道）";
-    AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("确认恢复").setMessage(msg).setNegativeButton("取消", null);
+    AlertDialog.Builder b = theme.dialog(this).setTitle("确认恢复").setMessage(msg).setNegativeButton("取消", null);
     if (scan.dupCount == 0) b.setPositiveButton("导入全部（" + scan.newCount + " 道）", (d, w) -> runRestore(uri, scan, false));
     else if (scan.newCount > 0) {
       b.setPositiveButton("仅导入新增（" + scan.newCount + " 道）", (d, w) -> runRestore(uri, scan, false));
@@ -2330,14 +2473,14 @@ public class Main extends Activity {
 
   private void runBusy(String tip, String errTitle, boolean dialog, BusyTask task) {
     busy = true;
-    AlertDialog p = new AlertDialog.Builder(this).setMessage(tip).setCancelable(false).show();
+    AlertDialog p = theme.dialog(this).setMessage(tip).setCancelable(false).show();
     worker.execute(() -> {
       Runnable next;
       try { next = task.run(p); }
       catch (Exception e) {
         String msg = e.getMessage();
         String err = msg == null || msg.trim().isEmpty() ? "操作失败" : msg;
-        next = dialog ? () -> new AlertDialog.Builder(this).setTitle(errTitle).setMessage(err).setPositiveButton("知道了", null).show()
+        next = dialog ? () -> theme.dialog(this).setTitle(errTitle).setMessage(err).setPositiveButton("知道了", null).show()
             : () -> say(errTitle + err);
       }
       Runnable done = next;
@@ -2361,7 +2504,7 @@ public class Main extends Activity {
       if (a != null) uris.addAll(a);
     } else uris.add(data.getParcelableExtra(Intent.EXTRA_STREAM));
     Recipe r = draft;
-    AlertDialog p = new AlertDialog.Builder(this).setMessage("正在保存图片…").setCancelable(false).show();
+    AlertDialog p = theme.dialog(this).setMessage("正在保存图片…").setCancelable(false).show();
     worker.execute(
         () -> {
           int start = r.images.size();
@@ -2460,8 +2603,8 @@ public class Main extends Activity {
 
   private void emptyDay() {
     gap(page, 30);
-    page.addView(drawing(1, GREEN), -1, dp(64));
-    TextView tip = label(page, "今天还没选菜", 19, INK);
+    page.addView(drawing(1, theme.accent), -1, dp(64));
+    TextView tip = label(page, "今天还没选菜", 19, theme.ink);
     tip.setGravity(Gravity.CENTER);
     gap(page, 18);
     action(page, "去选菜", true, this::home);
@@ -2517,7 +2660,7 @@ public class Main extends Activity {
       titles.add(entry.getValue()[0]);
     }
     if (keys.isEmpty()) { say("没有其他可换的菜，先去菜谱添加吧"); return; }
-    new AlertDialog.Builder(this).setTitle("换成哪道菜？")
+    theme.dialog(this).setTitle("换成哪道菜？")
         .setItems(titles.toArray(new String[0]), (d, i) -> {
           picked.remove(key);
           picked.add(keys.get(i));
@@ -2528,8 +2671,8 @@ public class Main extends Activity {
 
   private void today(Runnable prev) {
     LinearLayout head = kitchen(1, "今日菜单", prev);
-    glyph(head, 1, GREEN, 22, "日期");
-    label(head, "  " + new java.text.SimpleDateFormat("M月d日 E", Locale.CHINA).format(new Date()), 15, INK);
+    glyph(head, 1, theme.accent, 22, "日期");
+    label(head, "  " + new java.text.SimpleDateFormat("M月d日 E", Locale.CHINA).format(new Date()), 15, theme.ink);
     if (picked.isEmpty()) { emptyDay(); return; }
     LinkedHashMap<String, String[]> all = choices();
     Map<String, Recipe> recipes = recipesById();
@@ -2559,7 +2702,8 @@ public class Main extends Activity {
     LinearLayout list = box(null, false);
     scroll.addView(list);
     FrameLayout banner = new FrameLayout(this);
-    bg(banner, 0xffdce5d3, 12);
+    banner.setBackground(theme.shape(theme.surfaceAlt, dp(12),
+        theme.framedCard ? theme.border : 0, theme.framedCard ? dp(1) : 0));
     banner.setClipToOutline(true);
     list.addView(banner, -1, -2);
     ImageView art = new ImageView(this);
@@ -2572,15 +2716,15 @@ public class Main extends Activity {
     content.setPadding(dp(14), dp(10), dp(deco + 2), dp(12));
     banner.addView(content, -1, -2);
     SpannableString title = new SpannableString("今晚吃这 " + dishes.size() + " 道");
-    title.setSpan(new ForegroundColorSpan(ORANGE), 5, title.length() - 2, 0);
-    label(content, "", 25, GREEN).setText(title);
-    label(content, TextUtils.join(" · ", counts), 15, INK);
+    title.setSpan(new ForegroundColorSpan(theme.warm), 5, title.length() - 2, 0);
+    label(content, "", 25, theme.accent).setText(title);
+    label(content, TextUtils.join(" · ", counts), 15, theme.ink);
     gap(content, 8);
     LinearLayout stats = box(content, true);
-    stats.addView(drawing(10, GREEN), dp(16), dp(16));
-    label(stats, "  预计 " + elapsed(dishes) + " 分钟   │", 13, GREEN);
-    glyph(stats, 2, GREEN, 18, "食材");
-    label(stats, "  " + shoppingItems(all).size() + " 种食材", 13, GREEN);
+    stats.addView(drawing(10, theme.accent), dp(16), dp(16));
+    label(stats, "  预计 " + elapsed(dishes) + " 分钟   │", 13, theme.accent);
+    glyph(stats, 2, theme.accent, 18, "食材");
+    label(stats, "  " + shoppingItems(all).size() + " 种食材", 13, theme.accent);
     gap(list, 6);
     for (String key : picked) {
       String[] item = all.get(key);
@@ -2596,38 +2740,38 @@ public class Main extends Activity {
       LinearLayout info = box(row, false);
       grow(info);
       info.setPadding(dp(12), 0, 0, 0);
-      TextView name = label(info, dish, 19, INK);
+      TextView name = label(info, dish, 19, theme.ink);
       name.setMaxLines(2);
       name.setEllipsize(TextUtils.TruncateAt.END);
       gap(info, 5);
       LinearLayout meta = box(info, true);
       String type = child ? childTypes.get(item[2] + ":" + dish) : key.endsWith("#all") ? "合集" : r.type(dish);
-      TextView tag = label(meta, type, 12, 0xffa24b15);
+      TextView tag = label(meta, type, 12, theme.warmInk);
       pad(tag, 7, 2);
-      bg(tag, 0xffffe5c6, 8);
+      bg(tag, theme.warmSoft, 8);
       List<List<Step>> parts = times.get(child ? item[2] + ":" + dish : item[2] + "#all");
-      if (parts != null) label(meta, "  ·  " + elapsed(parts) + " 分钟", 14, 0xff696d68);
+      if (parts != null) label(meta, "  ·  " + elapsed(parts) + " 分钟", 14, theme.muted);
       Runnable detail = () -> {
         if (!child) detail(r, null, () -> today(prev), true, "");
         else for (String[] d : r.children()) if (key.equals(d[3])) detail(r, d, () -> today(prev), true, "");
       };
       row.setOnClickListener(v -> detail.run());
       TextView more = icon(row, "⋯", "更多操作");
-      more.setTextColor(MUTED);
+      more.setTextColor(theme.muted);
       more.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(44)));
-      more.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(dish)
+      more.setOnClickListener(v -> theme.dialog(this).setTitle(dish)
           .setItems(new String[]{"查看详情", "换一道菜", "从今日移除", "清空今日菜单"}, (dialog, index) -> {
             if (index == 0) detail.run();
             else if (index == 1) replaceDish(key, all, prev);
             else if (index == 2) { picked.remove(key); savePlan(); today(prev); }
-            else new AlertDialog.Builder(this).setTitle("清空今天的选择？")
+            else theme.dialog(this).setTitle("清空今天的选择？")
                 .setMessage("将移除今日菜单里的全部菜品，菜谱会保留。")
                 .setNegativeButton("取消", null).setPositiveButton("清空", (d, which) -> {
                   picked.clear(); savePlan(); today(prev);
                 }).show();
           }).show());
       View line = new View(this);
-      line.setBackgroundColor(0xffe4e3df);
+      line.setBackgroundColor(theme.divider);
       list.addView(line, -1, dp(1));
     }
     TextView more = action(list, "＋  继续选菜", false, this::home);
@@ -2637,16 +2781,16 @@ public class Main extends Activity {
     pad(buttons, 0, 10);
     LinearLayout buy = box(buttons, true);
     grow(buy);
-    bg(buy, 0xffdfead8, 10);
+    buy.setBackground(theme.ripple(theme.accentSoft, dp(10), 0, 0));
     buy.setGravity(Gravity.CENTER);
     buy.setMinimumHeight(dp(46));
-    buy.addView(drawing(2, GREEN), dp(23), dp(23));
-    label(buy, "  买菜清单", 17, GREEN).setTypeface(Typeface.DEFAULT_BOLD);
+    buy.addView(drawing(2, theme.accent), dp(23), dp(23));
+    label(buy, "  买菜清单", 17, theme.accent).setTypeface(Typeface.DEFAULT_BOLD);
     buy.setOnClickListener(v -> navigate(2));
     buttons.addView(new Space(this), dp(9), 1);
     TextView cook = action(buttons, "开始做饭  →", true, () -> navigate(3));
     grow(cook);
-    bg(cook, GREEN, 10);
+    cook.setBackground(theme.ripple(theme.accent, dp(10), 0, 0));
     cook.setTypeface(Typeface.DEFAULT_BOLD);
     cook.setTextSize(17);
   }
@@ -2687,33 +2831,37 @@ public class Main extends Activity {
     scroll.addView(form);
     pad(form, 20, 10);
     EditText text = input(form, "填写具体做法", old == null ? "" : old.text, true);
-    label(form, "时长", 15, GREEN);
+    label(form, "时长", 15, theme.accent);
     LinearLayout time = box(form, true);
     EditText minutes = input(time, "0", old == null ? "" : String.valueOf(old.seconds / 60), false);
     grow(minutes);
     minutes.setInputType(InputType.TYPE_CLASS_NUMBER);
-    pad(label(time, "分", 15, GREEN), 6, 0);
+    pad(label(time, "分", 15, theme.accent), 6, 0);
     EditText seconds = input(time, "0", old == null ? "" : String.valueOf(old.seconds % 60), false);
     grow(seconds);
     seconds.setInputType(InputType.TYPE_CLASS_NUMBER);
-    pad(label(time, "秒", 15, GREEN), 6, 0);
+    pad(label(time, "秒", 15, theme.accent), 6, 0);
     gap(form, 10);
-    label(form, "步骤类型", 15, GREEN);
+    label(form, "步骤类型", 15, theme.accent);
     RadioGroup kinds = new RadioGroup(this);
     form.addView(kinds);
     for (String kind : STEP_KINDS) {
       RadioButton option = new RadioButton(this);
       option.setId(View.generateViewId());
       option.setText(kind);
+      option.setTextColor(theme.body);
+      option.setButtonTintList(android.content.res.ColorStateList.valueOf(theme.accent));
       kinds.addView(option);
     }
     kinds.check(kinds.getChildAt(old == null ? 0 : stepKind(old)).getId());
     CheckBox before = new CheckBox(this);
     if (old == null && !dish.isEmpty()) {
       before.setText("插到第 " + (index + 1) + " 步之前（默认之后）");
+      before.setTextColor(theme.body);
+      before.setButtonTintList(android.content.res.ColorStateList.valueOf(theme.accent));
       form.addView(before);
     }
-    AlertDialog.Builder builder = new AlertDialog.Builder(this)
+    AlertDialog.Builder builder = theme.dialog(this)
         .setTitle((old == null ? "添加步骤 · " : "修改步骤 · ") + name)
         .setView(scroll).setNegativeButton("取消", null).setPositiveButton("保存并重排", null);
     if (old != null) builder.setNeutralButton("删除步骤", (d, which) -> {
@@ -2791,9 +2939,9 @@ public class Main extends Activity {
     Dialog sheet = new Dialog(this);
     sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
     LinearLayout form = box(null, false);
-    bg(form, CREAM, 18);
+    bg(form, theme.bg, 18);
     pad(form, 18, 20);
-    label(form, "添加食材", 21, INK);
+    label(form, "添加食材", 21, theme.ink);
     gap(form, 14);
     EditText field = input(form, "食材和用量，如 葱花1把", "", false);
     pair(form, "取消", sheet::dismiss, "添加", () -> {
@@ -2824,7 +2972,7 @@ public class Main extends Activity {
     LinearLayout row = box(list, true);
     grow(row);
     row.setMinimumHeight(dp(56));
-    bg(row, WHITE, 10);
+    theme.applyCard(row, dp(10), dp(1), theme.framedCard ? dp(1) : 0);
     row.setPadding(dp(4), dp(3), dp(9), dp(3));
     int id = FoodArt.icon(this, item[0]);
     int size = Math.min(74, getResources().getConfiguration().screenWidthDp / 6);
@@ -2834,9 +2982,9 @@ public class Main extends Activity {
       picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
       row.addView(picture, dp(size), dp(48));
     } else {
-      TextView initial = label(row, item[0].isEmpty() ? "食" : item[0].substring(0, 1), 21, GREEN);
+      TextView initial = label(row, item[0].isEmpty() ? "食" : item[0].substring(0, 1), 21, theme.accent);
       initial.setGravity(Gravity.CENTER);
-      bg(initial, PALE, 20);
+      bg(initial, theme.accentSoft, 20);
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
       lp.leftMargin = lp.rightMargin = dp((size - 40) / 2);
       initial.setLayoutParams(lp);
@@ -2844,14 +2992,14 @@ public class Main extends Activity {
     LinearLayout detail = box(row, false);
     grow(detail);
     pad(detail, 5, 0);
-    TextView name = label(detail, item[0], 15, done ? MUTED : INK);
+    TextView name = label(detail, item[0], 15, done ? theme.muted : theme.ink);
     name.setTypeface(Typeface.DEFAULT_BOLD);
     if (done) name.setPaintFlags(name.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-    if (!item[1].isEmpty()) label(detail, item[1], 13, 0xff666963);
-    View mark = done ? drawing(8, GREEN) : new View(this);
+    if (!item[1].isEmpty()) label(detail, item[1], 13, theme.muted);
+    View mark = done ? drawing(8, theme.accent) : new View(this);
     if (!done) {
-      bg(mark, WHITE, 10);
-      ((GradientDrawable) mark.getBackground()).setStroke(dp(1), 0xff697a6e);
+      bg(mark, theme.surface, 10);
+      ((GradientDrawable) mark.getBackground()).setStroke(dp(1), theme.muted);
     }
     row.addView(mark, dp(18), dp(18));
     row.setOnClickListener(v -> {
@@ -2878,16 +3026,16 @@ public class Main extends Activity {
     LinearLayout summary = box(page, false);
     pad(summary, 4, 0);
     LinearLayout status = box(summary, true);
-    TextView count = label(status, "", 16, INK);
+    TextView count = label(status, "", 16, theme.ink);
     grow(count);
-    TextView menu = label(status, "今日菜单  ›", 15, GREEN);
+    TextView menu = label(status, "今日菜单  ›", 15, theme.accent);
     pad(menu, 2, 6);
     menu.setOnClickListener(v -> today(this::shoppingPage));
     FrameLayout track = new FrameLayout(this);
-    bg(track, PALE, 6);
+    bg(track, theme.progressTrack, 6);
     summary.addView(track, -1, dp(7));
     View fill = new View(this);
-    bg(fill, GREEN, 6);
+    bg(fill, theme.accent, 6);
     track.addView(fill, -1, -1);
     fill.setScaleX(0);
     HorizontalScrollView filters = new HorizontalScrollView(this);
@@ -2909,15 +3057,17 @@ public class Main extends Activity {
     int doneTab = GROUPS.length + 1;
     for (int i = 0; i <= doneTab; i++) {
       int index = i;
-      TextView tab = label(tabs, "", 15, INK);
+      TextView tab = label(tabs, "", theme.pillTabs ? 14 : 15, theme.ink);
       tab.setGravity(Gravity.CENTER);
-      tab.setLayoutParams(new LinearLayout.LayoutParams(-2, -2, 1));
+      LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2, 1);
+      if (theme.pillTabs) tlp.rightMargin = dp(5);
+      tab.setLayoutParams(tlp);
       tab.setOnClickListener(v -> {
         selected[0] = index;
         redraw[0].run();
         scroll.scrollTo(0, 0);
       });
-      pad(tab, 8, 9);
+      pad(tab, theme.pillTabs ? 10 : 8, theme.pillTabs ? 6 : 9);
     }
     boolean[] narrow = {getResources().getConfiguration().screenWidthDp < 340};
     page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -2955,7 +3105,7 @@ public class Main extends Activity {
         String tip = items.isEmpty() ? "暂未从文字中识别出食材，可在下方手动添加。"
             : done ? "还没有已买食材。" : remaining.isEmpty() ? "全部买齐了，可在「已买」中查看或撤销。"
             : "该分类暂无未买食材。";
-        pad(label(listBox, tip, 15, MUTED), 4, 12);
+        pad(label(listBox, tip, 15, theme.muted), 4, 12);
       }
       for (int i = 0; i < visible.size();) {
         LinearLayout row = box(listBox, true);
@@ -2970,7 +3120,7 @@ public class Main extends Activity {
           food.setOnLongClickListener(v -> {
             boolean manual = item.length == 3;
             String from = manual ? item[2] : TextUtils.join("、", sources.getOrDefault(item[0], Collections.emptyList()));
-            new AlertDialog.Builder(this).setTitle(item[0] + "  " + item[1]).setMessage("来源：" + from)
+            theme.dialog(this).setTitle(item[0] + "  " + item[1]).setMessage("来源：" + from)
                 .setNegativeButton("取消", null).setPositiveButton("从清单移除", (d, which) -> {
                   items.remove(item);
                   if (manual) saveManual(items);
@@ -2991,10 +3141,12 @@ public class Main extends Activity {
     };
     LinearLayout add = box(null, false);
     add.setGravity(Gravity.CENTER);
-    pad(add, 5, 5);
-    bg(add, 0xedf8f7f4, 15);
-    add.addView(drawing(9, GREEN), dp(38), dp(38));
-    label(add, "添加食材", 12, GREEN).setGravity(Gravity.CENTER);
+    pad(add, 6, 5);
+    add.setBackground(theme.shape(theme.translucentBg(), dp(15),
+        theme.framedCard ? theme.border : 0, theme.framedCard ? dp(1) : 0));
+    if (theme.framedCard) add.setElevation(dp(3));
+    add.addView(drawing(9, theme.accent), dp(38), dp(38));
+    label(add, "添加食材", 12, theme.accent).setGravity(Gravity.CENTER);
     panel.addView(add, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
     add.setOnClickListener(v -> addFood(items, () -> {
       selected[0] = 0;
@@ -3005,15 +3157,15 @@ public class Main extends Activity {
 
     if (!unknown.isEmpty()) {
       LinearLayout warn = card(body);
-      label(warn, "以下菜谱未识别出食材，请核对图片或手动补充：", 14, ORANGE);
-      for (String name : unknown) label(warn, "· " + name, 14, MUTED);
+      label(warn, "以下菜谱未识别出食材，请核对图片或手动补充：", 14, theme.warm);
+      for (String name : unknown) label(warn, "· " + name, 14, theme.muted);
     }
-    pad(label(body, "长按食材查看来源或移除", 12, MUTED), 4, 8);
+    pad(label(body, "长按食材查看来源或移除", 12, theme.muted), 4, 8);
     gap(body, 70);
     LinearLayout copy = box(head, true);
     copy.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
-    copy.addView(drawing(11, GREEN), dp(19), dp(19));
-    label(copy, "  复制未买", 15, GREEN);
+    copy.addView(drawing(11, theme.accent), dp(19), dp(19));
+    label(copy, "  复制未买", 15, theme.accent);
     pad(copy, 0, 9);
     copy.setOnClickListener(v -> {
       StringBuilder sb = new StringBuilder("今日买菜清单\n");

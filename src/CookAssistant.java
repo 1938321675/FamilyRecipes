@@ -1,7 +1,7 @@
 package cn.family.cookbook;
 
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.*;
@@ -12,7 +12,6 @@ import android.widget.*;
 import java.util.*;
 import org.json.*;
 import cn.family.cookbook.CookPlan.Step;
-import static cn.family.cookbook.Main.*;
 
 final class CookAssistant {
   private final Main m;
@@ -168,22 +167,22 @@ final class CookAssistant {
     if (count == 0) bar = page;
     else {
       LinearLayout line = m.box(page, true);
-      if (count > 1) m.label(line, count + " 项 ›  ", 14, GREEN);
+      if (count > 1) m.label(line, count + " 项 ›  ", 14, m.theme.accent);
       bar = count == 1 ? line : strip(line);
       for (Step s : timers.keySet()) {
         if (labels.containsKey(s)) continue;
         LinearLayout item = m.box(bar, true);
         item.setLayoutParams(new LinearLayout.LayoutParams(count == 1 ? -1 : -2, -2));
-        m.bg(item, PALE, 12);
+        m.bg(item, m.theme.accentSoft, 12);
         m.pad(item, 10, 6);
         item.setMinimumHeight(m.dp(42));
-        TextView name = m.label(item, "♨  " + s.dish + " · " + (s.waitOnly ? kind(s) : heading(s)), 15, INK);
+        TextView name = m.label(item, "♨  " + s.dish + " · " + (s.waitOnly ? kind(s) : heading(s)), 15, m.theme.ink);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         if (count == 1) m.grow(name);
         else name.setMaxWidth(m.dp(162));
-        labels.put(s, m.label(item, "", 19, GREEN));
+        labels.put(s, m.label(item, "", 19, m.theme.accent));
         item.setOnClickListener(v -> jump(s));
         if (overview) m.action(item, "取消", false, () -> cancel(s));
         if (count > 1) bar.addView(new Space(m), m.dp(8), 1);
@@ -203,7 +202,7 @@ final class CookAssistant {
             label.setTag(left);
             boolean large = label == countdown;
             label.setText(large ? clock(left) : "  " + (left > 0 ? clock(left) : "待确认") + " ›");
-            label.setTextColor(left <= 10 ? 0xffc83d26 : large ? ORANGE : GREEN);
+            label.setTextColor(left <= 10 ? m.theme.danger : large ? m.theme.warm : m.theme.accent);
           }
           // 负值保留截止时刻，标记已经提醒，但仍须手动确认完成。
           if (end > 0 && left <= 0 && page.hasWindowFocus()) {
@@ -224,7 +223,7 @@ final class CookAssistant {
   }
 
   private void cancel(Step s) {
-    new AlertDialog.Builder(m).setTitle("取消计时？").setMessage(title(s))
+    m.theme.dialog(m).setTitle("取消计时？").setMessage(title(s))
         .setNegativeButton("继续计时", null).setPositiveButton("取消计时", (d, i) -> {
           timers.remove(s);
           show();
@@ -237,12 +236,12 @@ final class CookAssistant {
     LinearLayout page = m.page;
     page.setKeepScreenOn(true);
     TextView back = m.icon(head, "←", "返回今日菜单");
-    back.setTextColor(INK);
+    back.setTextColor(m.theme.ink);
     back.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
     back.setOnClickListener(v -> m.planDay());
-    m.grow(m.label(head, "做菜助手", 21, INK));
+    m.grow(m.label(head, "做菜助手", 21, m.theme.ink));
     if (finished == 0 && current != null) {
-      TextView toggle = m.label(head, overview ? "跟着做" : "☷  全部步骤", 16, INK);
+      TextView toggle = m.label(head, overview ? "跟着做" : "☷  全部步骤", 16, m.theme.ink);
       toggle.setMinHeight(m.dp(44));
       toggle.setGravity(Gravity.CENTER);
       toggle.setOnClickListener(v -> {
@@ -254,12 +253,12 @@ final class CookAssistant {
     LinearLayout progress = m.box(page, true);
     LinearLayout track = m.box(progress, true);
     track.setLayoutParams(new LinearLayout.LayoutParams(0, m.dp(8), 1));
-    m.bg(track, 0xffe5e6df, 4);
+    m.bg(track, m.theme.progressTrack, 4);
     track.setWeightSum(Math.max(1, plan.size()));
     View fill = new View(m);
-    m.bg(fill, GREEN, 4);
+    m.bg(fill, m.theme.accent, 4);
     track.addView(fill, new LinearLayout.LayoutParams(0, -1, done.size()));
-    m.label(progress, "   " + done.size() + " / " + plan.size() + " 步", 14, MUTED);
+    m.label(progress, "   " + done.size() + " / " + plan.size() + " 步", 14, m.theme.muted);
     m.gap(page, 10);
     TextView countdown = new TextView(m);
     if (finished == 0) {
@@ -306,7 +305,7 @@ final class CookAssistant {
 
   private String heading(Step s) {
     String first = s.text.trim().split("[，,。；;：:\\n]", 2)[0];
-    if (!first.isEmpty() && first.length() <= 7 && !HIGHLIGHT.matcher(first).find()) return first;
+    if (!first.isEmpty() && first.length() <= 7 && !Main.HIGHLIGHT.matcher(first).find()) return first;
     Matcher action = ACTION.matcher(s.text);
     return !s.text.matches("(?s).*(不要|不用|无需|避免|切勿|不能).*") && action.find() ? action.group() : kind(s);
   }
@@ -316,12 +315,13 @@ final class CookAssistant {
     Recipe r = recipes.get(i);
     int image = images.get(i);
     LinearLayout caption = m.box(null, true);
-    if (r != null && image >= 0 && image < r.images.size()) {
+    boolean hasPhoto = r != null && image >= 0 && image < r.images.size();
+    if (hasPhoto) {
       m.cover(body, r, image, true);
       FrameLayout photo = (FrameLayout) body.getChildAt(body.getChildCount() - 1);
       int height = m.getResources().getConfiguration().screenHeightDp;
       photo.getLayoutParams().height = m.dp(Math.max(124, Math.min(220, height * 28 / 100)));
-      m.bg(photo, PALE, 19);
+      m.bg(photo, m.theme.placeholderBg, 19);
       photo.setClipToOutline(true);
       photo.setContentDescription("查看原图 · " + title(s));
       photo.setOnClickListener(v -> m.view(r, image, this::show));
@@ -330,35 +330,36 @@ final class CookAssistant {
       photo.addView(caption, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
     } else {
       body.addView(caption, -1, -2);
-      m.bg(caption, GREEN, 14);
+      m.bg(caption, m.theme.accent, 14);
       m.pad(caption, 14, 12);
     }
-    TextView dish = m.label(caption, s.dish, 20, WHITE);
+    int captionInk = hasPhoto ? Color.WHITE : m.theme.onAccent;
+    TextView dish = m.label(caption, s.dish, 20, captionInk);
     m.grow(dish);
     dish.setSingleLine();
     dish.setEllipsize(TextUtils.TruncateAt.END);
     List<Step> steps = dishes.get(i);
-    m.label(caption, "  第 " + (steps.indexOf(s) + 1) + " / " + steps.size() + " 步", 15, WHITE);
+    m.label(caption, "  第 " + (steps.indexOf(s) + 1) + " / " + steps.size() + " 步", 15, captionInk);
     m.gap(body, 12);
     LinearLayout head = m.box(body, true);
-    m.grow(m.label(head, heading(s), 32, INK));
+    m.grow(m.label(head, heading(s), 32, m.theme.ink));
     menu(head, s);
     m.gap(body, 6);
     SpannableString text = m.highlight(s.text);
     Matcher seasoning = SEASONING.matcher(s.text);
-    while (seasoning.find()) text.setSpan(new ForegroundColorSpan(ORANGE), seasoning.start(), seasoning.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    while (seasoning.find()) text.setSpan(new ForegroundColorSpan(m.theme.warm), seasoning.start(), seasoning.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     for (ForegroundColorSpan span : text.getSpans(0, text.length(), ForegroundColorSpan.class))
       text.setSpan(new StyleSpan(Typeface.BOLD), text.getSpanStart(span), text.getSpanEnd(span), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-    m.label(body, "", 20, INK).setText(text);
+    m.label(body, "", 20, m.theme.ink).setText(text);
     boolean timed = timers.containsKey(s), completed = done.contains(s);
     LinearLayout center = m.box(body, false);
     center.setGravity(Gravity.CENTER_HORIZONTAL);
-    if (completed) m.label(center, "✓ 已完成 · " + duration(s), 18, GREEN);
+    if (completed) m.label(center, "✓ 已完成 · " + duration(s), 18, m.theme.accent);
     else {
       countdown.setTextSize(58);
       countdown.setIncludeFontPadding(false);
       countdown.setTypeface(Typeface.DEFAULT_BOLD);
-      countdown.setTextColor(ORANGE);
+      countdown.setTextColor(m.theme.warm);
       countdown.setGravity(Gravity.CENTER);
       if (!timed) countdown.setText(clock(s.seconds));
       center.addView(countdown, -1, -2);
@@ -372,18 +373,18 @@ final class CookAssistant {
       m.pad(start, 40, 8);
       start.setTextSize(19);
       start.setTypeface(Typeface.DEFAULT_BOLD);
-      start.setTextColor(ORANGE);
-      m.bg(start, 0xffffead2, 28);
+      start.setTextColor(m.theme.warmInk);
+      start.setBackground(m.theme.ripple(m.theme.warmSoft, m.dp(28), 0, 0));
       if (s.waitOnly || s.estimated || timed) {
         String hint = s.waitOnly ? "可穿插做其他菜，留意火候和水量。到时请确认完成。" : "时间仅供参考，请核对火候和熟度。";
-        m.label(center, (s.estimated ? "预估 · " : "") + hint, 13, MUTED).setGravity(Gravity.CENTER);
+        m.label(center, (s.estimated ? "预估 · " : "") + hint, 13, m.theme.muted).setGravity(Gravity.CENTER);
       }
     }
     m.gap(body, 10);
     Step following = next(s);
     if (following != null) {
       String name = owner.get(following).equals(i) ? "" : following.dish + "  ";
-      TextView preview = m.label(body, "下一步  ·  " + name + following.text, 15, MUTED);
+      TextView preview = m.label(body, "下一步  ·  " + name + following.text, 15, m.theme.muted);
       preview.setGravity(Gravity.CENTER);
       preview.setMaxLines(2);
       preview.setEllipsize(TextUtils.TruncateAt.END);
@@ -401,7 +402,7 @@ final class CookAssistant {
     TextView forward = m.action(nav, button + "  →", true, () -> {
       if (completed) advance(s);
       else if (timers.getOrDefault(s, 0L) > System.currentTimeMillis())
-        new AlertDialog.Builder(m).setTitle("计时未结束，确认提前完成？")
+        m.theme.dialog(m).setTitle("计时未结束，确认提前完成？")
             .setNegativeButton("继续计时", null).setPositiveButton("确认完成", (d, n) -> complete(s)).show();
       else complete(s);
     });
@@ -451,8 +452,8 @@ final class CookAssistant {
 
   private void timeline(LinearLayout body, LinearLayout page) {
     int total = CookPlan.totalMinutes(plan), saved = CookPlan.savedMinutes(plan);
-    m.label(body, "一人双锅 · 预计 " + total + " 分钟 · 节约 " + saved + " 分钟", 15, GREEN);
-    m.label(body, "点步骤跳转，不会标记完成。调整仅用于本次做菜，不改原谱。", 13, MUTED);
+    m.label(body, "一人双锅 · 预计 " + total + " 分钟 · 节约 " + saved + " 分钟", 15, m.theme.accent);
+    m.label(body, "点步骤跳转，不会标记完成。调整仅用于本次做菜，不改原谱。", 13, m.theme.muted);
     for (int i = 0; i < dishes.size(); i++) if (dishes.get(i).isEmpty() && (filter < 0 || filter == i)) {
       int id = i;
       m.action(body, "＋ 为「" + names.get(i) + "」添加步骤", false,
@@ -462,19 +463,21 @@ final class CookAssistant {
       if (filter >= 0 && filter != owner.get(s)) continue;
       m.gap(body, 3);
       LinearLayout row = m.box(body, true);
-      m.bg(row, s == current ? PALE : WHITE, 12);
+      if (s == current) m.bg(row, m.theme.accentSoft, 12);
+      else row.setBackground(m.theme.shape(m.theme.surface, m.dp(12),
+          m.theme.framedCard ? m.theme.border : 0, m.theme.framedCard ? m.dp(1) : 0));
       m.pad(row, 9, 2);
       LinearLayout text = m.box(row, false);
       m.grow(text);
       LinearLayout line = m.box(text, true);
-      TextView dish = m.label(line, s.dish, 14, GREEN);
+      TextView dish = m.label(line, s.dish, 14, m.theme.accent);
       m.grow(dish);
       dish.setSingleLine();
       dish.setEllipsize(TextUtils.TruncateAt.END);
       String status = done.contains(s) ? "✓" : timers.containsKey(s) ? "待确认" : s == current ? "当前" : kind(s);
       int number = dishes.get(owner.get(s)).indexOf(s) + 1;
-      m.label(line, " 第" + number + "步 · " + status + " · " + stepSpan(s), 13, GREEN).setSingleLine();
-      TextView summary = m.label(text, s.text, 16, INK);
+      m.label(line, " 第" + number + "步 · " + status + " · " + stepSpan(s), 13, m.theme.accent).setSingleLine();
+      TextView summary = m.label(text, s.text, 16, m.theme.ink);
       summary.setSingleLine();
       summary.setEllipsize(TextUtils.TruncateAt.END);
       if (s == current) {
@@ -494,11 +497,11 @@ final class CookAssistant {
       int index = dish.indexOf(s);
       List<String> options = new ArrayList<>(Arrays.asList("修改步骤", "添加步骤", "删除步骤"));
       if (done.contains(s)) options.add("撤销完成");
-      new AlertDialog.Builder(m).setTitle(title(s)).setItems(options.toArray(new String[0]), (d, i) -> {
+      m.theme.dialog(m).setTitle(title(s)).setItems(options.toArray(new String[0]), (d, i) -> {
         if (i == 3) { done.remove(s); show(); return; }
         if (i != 1 && timers.containsKey(s)) { m.say("请先取消该步计时"); return; }
         if (i == 2) {
-          new AlertDialog.Builder(m).setTitle("删除这一步？").setMessage(s.text)
+          m.theme.dialog(m).setTitle("删除这一步？").setMessage(s.text)
               .setNegativeButton("取消", null).setPositiveButton("删除", (dialog, n) -> {
                 dish.remove(s);
                 edited();
@@ -526,15 +529,15 @@ final class CookAssistant {
 
   private void summary(LinearLayout body) {
     LinearLayout card = m.card(body);
-    m.bg(card, PALE, 18);
-    TextView cheer = m.label(card, "✦  全部完成，开饭啦！", 24, GREEN);
+    m.bg(card, m.theme.accentSoft, 18);
+    TextView cheer = m.label(card, "✦  全部完成，开饭啦！", 24, m.theme.accent);
     cheer.setGravity(Gravity.CENTER);
     cheer.setScaleX(.86f);
     cheer.setScaleY(.86f);
     cheer.animate().scaleX(1).scaleY(1).setDuration(420)
         .setInterpolator(new android.view.animation.OvershootInterpolator()).start();
-    m.label(card, "实际用时 " + clock(Math.max(0, finished - started) / 1000) + "（分:秒）", 17, INK);
-    for (String name : names) m.label(card, "✓  " + name, 19, INK);
+    m.label(card, "实际用时 " + clock(Math.max(0, finished - started) / 1000) + "（分:秒）", 17, m.theme.ink);
+    for (String name : names) m.label(card, "✓  " + name, 19, m.theme.ink);
     m.gap(body, 12);
     if (current != null) m.action(body, "撤销完成 · " + title(current), false, () -> {
       done.remove(current);
