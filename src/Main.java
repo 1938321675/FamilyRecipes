@@ -3,10 +3,15 @@ package cn.family.cookbook;
 import cn.family.cookbook.CookPlan.Step;
 import android.app.*;
 import android.content.*;
+import android.content.res.AssetFileDescriptor;
+import android.database.Cursor;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.*;
+import android.provider.DocumentsContract;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.text.*;
 import android.view.*;
 import android.view.animation.TranslateAnimation;
@@ -34,6 +39,9 @@ public class Main extends Activity {
   String query = "", homeType = "全部";
   boolean favorites, busy;
   Recipe draft, videoPreview, exporting;
+  LinearLayout backupListBox;
+  static final Uri DOWNLOADS_URI = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload");
+  static final String BACKUP_PREFS = "backup_history", BACKUP_DIR = "家常菜谱";
   EditText name, body, tag;
   LinearLayout pics, pictureBar;
   final ArrayDeque<ArrayList<String>> imageHistory = new ArrayDeque<>();
@@ -134,6 +142,7 @@ public class Main extends Activity {
 
   void show(View content, Runnable prev) {
     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    backupListBox = null;
     back = prev;
     content.setBackgroundColor(CREAM);
     content.setOnApplyWindowInsetsListener(
@@ -184,16 +193,39 @@ public class Main extends Activity {
     root.mkdirs();
     home();
     Intent i = getIntent();
-    if (state != null || i.getType() == null) return;
-    if (Intent.ACTION_SEND.equals(i.getAction()) && i.getType().equals("text/plain")) {
-      CharSequence v = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
-      if (v != null) receive(v.toString());
-    } else if (i.getType().startsWith("image/")
-        && (Intent.ACTION_SEND.equals(i.getAction())
-            || Intent.ACTION_SEND_MULTIPLE.equals(i.getAction()))) {
+    if (state != null || i == null) return;
+    String action = i.getAction(), type = i.getType();
+    if (Intent.ACTION_SEND.equals(action)) {
+      if ("text/plain".equals(type)) {
+        CharSequence v = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (v != null) receive(v.toString());
+      } else if (type != null && type.startsWith("image/")) {
+        editor(newRecipe());
+        attach(i);
+      } else if (isBackupMime(type)) {
+        Uri u = sendUri(i);
+        if (u != null) runScan(u);
+      }
+    } else if (Intent.ACTION_SEND_MULTIPLE.equals(action) && type != null && type.startsWith("image/")) {
       editor(newRecipe());
       attach(i);
+    } else if (Intent.ACTION_VIEW.equals(action)) {
+      Uri u = i.getData();
+      if (u != null && "content".equals(u.getScheme())) runScan(u);
     }
+  }
+
+  private boolean isBackupMime(String type) {
+    return type == null || "application/zip".equals(type)
+        || "application/x-zip-compressed".equals(type) || "application/octet-stream".equals(type);
+  }
+
+  private Uri sendUri(Intent i) {
+    Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+    if (u == null && i.getClipData() != null && i.getClipData().getItemCount() > 0)
+      u = i.getClipData().getItemAt(0).getUri();
+    if (u == null) u = i.getData();
+    return u != null && "content".equals(u.getScheme()) ? u : null;
   }
 
   Recipe newRecipe() {
@@ -1959,7 +1991,12 @@ public class Main extends Activity {
     else if (req == 43 || req == 44) {
       Recipe one = req == 44 ? exporting : null;
       exporting = null;
-      if (result == RESULT_OK && data != null && data.getData() != null) runExport(data.getData(), one);
+      if (result == RESULT_OK && data != null && data.getData() != null) {
+        Uri uri = data.getData();
+        try { getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (Exception ignored) {}
+        runExport(uri, one);
+      }
     } else if (req == 45 && result == RESULT_OK && data != null && data.getData() != null) {
       runScan(data.getData());
     }
@@ -1990,21 +2027,77 @@ public class Main extends Activity {
     label(summary, "备份包含图片、原文、识别与校对文字、收藏状态、人数换算及保留的本地视频；恢复时支持整包备份或家人分享的单道菜谱。", 14, MUTED);
     gap(page, 6);
     action(page, "导出全部菜谱", true, () -> startExport(null));
-    gap(page, 12);
-    action(page, "从备份文件恢复", false, this::pickBackup);
+    gap(page, 10);
+    action(page, "另存到其他位置", false, () -> startSaveAs(null));
+    gap(page, 18);
+    label(page, "本机备份文件", 17, INK);
+    gap(page, 8);
+    backupListBox = box(page, false);
+    refreshBackupList();
+    gap(page, 14);
+    action(page, "从其他位置选择备份文件", false, this::pickBackup);
+    gap(page, 8);
+    label(page, "也可以在系统「文件管理」或微信中找到 .zip 备份文件，选择「用其他应用打开」或「分享 → 家常菜谱」直接恢复。", 13, MUTED);
+  }
+
+  private String backupFileName(Recipe one) {
+    return one == null
+        ? "家常菜谱备份-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.CHINA).format(new Date()) + ".zip"
+        : Backup.safeFileName(one.name()) + "-菜谱.zip";
   }
 
   private void startExport(Recipe one) {
     if (busy) { say("正在处理，请稍候"); return; }
     if (one == null && book.isEmpty()) { say("还没有可导出的菜谱"); return; }
+    if (Build.VERSION.SDK_INT >= 29) exportToDownloads(one);
+    else startSaveAs(one);
+  }
+
+  private void exportToDownloads(Recipe one) {
+    if (Build.VERSION.SDK_INT < 29) { startSaveAs(one); return; }
+    ArrayList<File> dirs = exportDirs(one);
+    String fileName = backupFileName(one);
+    runBusy("正在导出菜谱…", "导出失败：", false, p -> {
+      ContentResolver cr = getContentResolver();
+      ContentValues v = new ContentValues();
+      v.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+      v.put(MediaStore.Downloads.MIME_TYPE, "application/zip");
+      v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + BACKUP_DIR);
+      v.put(MediaStore.Downloads.IS_PENDING, 1);
+      Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+      if (uri == null) throw new IOException("无法在下载目录创建备份文件");
+      try {
+        int count;
+        try (OutputStream out = cr.openOutputStream(uri)) {
+          if (out == null) throw new IOException("无法写入备份文件");
+          count = Backup.export(dirs, out, (d, t) -> runOnUiThread(() -> {
+            if (!isDestroyed()) p.setMessage("正在导出菜谱  " + d + " / " + t);
+          }));
+        }
+        ContentValues done = new ContentValues();
+        done.put(MediaStore.Downloads.IS_PENDING, 0);
+        cr.update(uri, done, null, null);
+        String actualName = queryMeta(uri, fileName)[0];
+        return () -> {
+          if (backupListBox != null) refreshBackupList();
+          showExportDone(uri, actualName, count, "下载/" + BACKUP_DIR + "/" + actualName);
+        };
+      } catch (Exception e) {
+        try { cr.delete(uri, null, null); } catch (Exception ignored) {}
+        throw e;
+      }
+    });
+  }
+
+  private void startSaveAs(Recipe one) {
+    if (busy) { say("正在处理，请稍候"); return; }
+    if (one == null && book.isEmpty()) { say("还没有可导出的菜谱"); return; }
     exporting = one;
-    String name = one == null
-        ? "家常菜谱备份-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmm", Locale.CHINA).format(new Date()) + ".zip"
-        : Backup.safeFileName(one.name()) + "-菜谱.zip";
     Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
         .addCategory(Intent.CATEGORY_OPENABLE)
         .setType("application/zip")
-        .putExtra(Intent.EXTRA_TITLE, name);
+        .putExtra(Intent.EXTRA_TITLE, backupFileName(one))
+        .putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOADS_URI);
     try {
       startActivityForResult(i, one == null ? 43 : 44);
     } catch (Exception e) {
@@ -2018,7 +2111,7 @@ public class Main extends Activity {
     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
         .addCategory(Intent.CATEGORY_OPENABLE)
         .setType("*/*")
-        .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"});
+        .putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOADS_URI);
     try {
       startActivityForResult(i, 45);
     } catch (Exception e) {
@@ -2026,18 +2119,172 @@ public class Main extends Activity {
     }
   }
 
-  private void runExport(Uri uri, Recipe one) {
+  private ArrayList<File> exportDirs(Recipe one) {
     ArrayList<File> dirs = new ArrayList<>();
     if (one != null) dirs.add(one.dir); else for (Recipe r : book) dirs.add(r.dir);
+    return dirs;
+  }
+
+  private void runExport(Uri uri, Recipe one) {
+    ArrayList<File> dirs = exportDirs(one);
+    String fallbackName = backupFileName(one);
     runBusy("正在导出菜谱…", "导出失败：", false, p -> {
+      int count;
       try (OutputStream out = getContentResolver().openOutputStream(uri)) {
         if (out == null) throw new IOException("无法写入所选文件");
-        int count = Backup.export(dirs, out, (d, t) -> runOnUiThread(() -> {
+        count = Backup.export(dirs, out, (d, t) -> runOnUiThread(() -> {
           if (!isDestroyed()) p.setMessage("正在导出菜谱  " + d + " / " + t);
         }));
-        return () -> say("已导出 " + count + " 道菜谱");
       }
+      String[] meta = queryMeta(uri, fallbackName);
+      String name = meta[0];
+      recordBackupHistory(uri, name, Long.parseLong(meta[1]), System.currentTimeMillis());
+      return () -> {
+        if (backupListBox != null) refreshBackupList();
+        showExportDone(uri, name, count, name);
+      };
     });
+  }
+
+  private void showExportDone(Uri uri, String fileName, int count, String location) {
+    new AlertDialog.Builder(this)
+        .setTitle("导出成功")
+        .setMessage("已导出 " + count + " 道菜谱\n保存位置：" + location)
+        .setPositiveButton("分享给家人", (d, w) -> shareBackup(uri, fileName))
+        .setNegativeButton("知道了", null)
+        .show();
+  }
+
+  private void shareBackup(Uri uri, String fileName) {
+    Intent i = new Intent(Intent.ACTION_SEND)
+        .setType("application/zip")
+        .putExtra(Intent.EXTRA_STREAM, uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    if (fileName != null && !fileName.isEmpty()) {
+      i.putExtra(Intent.EXTRA_SUBJECT, fileName);
+      i.putExtra(Intent.EXTRA_TITLE, fileName);
+      i.setClipData(ClipData.newRawUri(fileName, uri));
+    }
+    try {
+      startActivity(Intent.createChooser(i, "分享菜谱备份"));
+    } catch (Exception e) {
+      say("无法发起分享，可在「下载/" + BACKUP_DIR + "」中找到文件手动发送");
+    }
+  }
+
+  private static final class BackupItem {
+    final Uri uri;
+    final String name;
+    final long size, time;
+    BackupItem(Uri uri, String name, long size, long time) {
+      this.uri = uri; this.name = name; this.size = size; this.time = time;
+    }
+  }
+
+  private void refreshBackupList() {
+    LinearLayout target = backupListBox;
+    if (target == null) return;
+    target.removeAllViews();
+    label(target, "正在查找本机备份…", 14, MUTED);
+    worker.execute(() -> {
+      List<BackupItem> items = loadLocalBackups();
+      runOnUiThread(() -> {
+        if (isDestroyed() || backupListBox != target) return;
+        target.removeAllViews();
+        if (items.isEmpty()) {
+          label(target, "暂未找到本机备份文件，点击上方「导出全部菜谱」即可生成。", 14, MUTED);
+          return;
+        }
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA);
+        for (BackupItem it : items) {
+          LinearLayout c = card(target);
+          label(c, it.name, 15, INK);
+          gap(c, 4);
+          String info = formatSize(it.size) + (it.time > 0 ? "  ·  " + fmt.format(new Date(it.time)) : "");
+          label(c, info, 13, MUTED);
+          gap(c, 8);
+          pair(c, "分享", () -> shareBackup(it.uri, it.name), "恢复", () -> runScan(it.uri));
+        }
+      });
+    });
+  }
+
+  private List<BackupItem> loadLocalBackups() {
+    LinkedHashMap<String, BackupItem> map = new LinkedHashMap<>();
+    if (Build.VERSION.SDK_INT >= 29) {
+      String[] proj = {MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
+          MediaStore.Downloads.SIZE, MediaStore.Downloads.DATE_MODIFIED};
+      String sel = MediaStore.Downloads.IS_PENDING + "=0 AND " + MediaStore.Downloads.DISPLAY_NAME + " LIKE '%.zip'";
+      try (Cursor c = getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+          proj, sel, null, MediaStore.Downloads.DATE_MODIFIED + " DESC")) {
+        if (c != null) while (c.moveToNext()) {
+          Uri u = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0));
+          String n = c.getString(1);
+          long size = c.getLong(2), mod = c.getLong(3) * 1000L;
+          if (n != null && !n.isEmpty()) map.put(u.toString(), new BackupItem(u, n, size, mod));
+        }
+      } catch (Exception ignored) {}
+    }
+    try {
+      String raw = getSharedPreferences(BACKUP_PREFS, MODE_PRIVATE).getString("items", "[]");
+      org.json.JSONArray arr = new org.json.JSONArray(raw);
+      for (int i = 0; i < arr.length(); i++) {
+        org.json.JSONObject o = arr.optJSONObject(i);
+        if (o == null) continue;
+        String us = o.optString("uri", "");
+        if (us.isEmpty() || map.containsKey(us)) continue;
+        Uri u = Uri.parse(us);
+        long size = o.optLong("size", 0), time = o.optLong("time", 0);
+        try (AssetFileDescriptor afd = getContentResolver().openAssetFileDescriptor(u, "r")) {
+          if (afd == null) continue;
+          if (size <= 0 && afd.getLength() > 0) size = afd.getLength();
+        } catch (Exception e) { continue; }
+        String n = queryMeta(u, o.optString("name", "菜谱备份.zip"))[0];
+        map.put(us, new BackupItem(u, n, size, time));
+      }
+    } catch (Exception ignored) {}
+    ArrayList<BackupItem> list = new ArrayList<>(map.values());
+    Collections.sort(list, (a, b) -> Long.compare(b.time, a.time));
+    return list.size() > 10 ? new ArrayList<>(list.subList(0, 10)) : list;
+  }
+
+  private void recordBackupHistory(Uri uri, String name, long size, long time) {
+    try {
+      SharedPreferences sp = getSharedPreferences(BACKUP_PREFS, MODE_PRIVATE);
+      org.json.JSONArray old = new org.json.JSONArray(sp.getString("items", "[]"));
+      org.json.JSONArray next = new org.json.JSONArray();
+      next.put(new org.json.JSONObject().put("uri", uri.toString()).put("name", name).put("size", size).put("time", time));
+      for (int i = 0; i < old.length() && next.length() < 10; i++) {
+        org.json.JSONObject o = old.optJSONObject(i);
+        if (o != null && !uri.toString().equals(o.optString("uri"))) next.put(o);
+      }
+      sp.edit().putString("items", next.toString()).apply();
+    } catch (Exception ignored) {}
+  }
+
+  private String[] queryMeta(Uri uri, String fallbackName) {
+    String name = fallbackName;
+    long size = 0;
+    try (Cursor c = getContentResolver().query(uri,
+        new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+      if (c != null && c.moveToFirst()) {
+        if (!c.isNull(0) && !c.getString(0).trim().isEmpty()) name = c.getString(0);
+        if (!c.isNull(1)) size = c.getLong(1);
+      }
+    } catch (Exception ignored) {}
+    if (size <= 0) {
+      try (AssetFileDescriptor afd = getContentResolver().openAssetFileDescriptor(uri, "r")) {
+        if (afd != null && afd.getLength() > 0) size = afd.getLength();
+      } catch (Exception ignored) {}
+    }
+    return new String[] {name, String.valueOf(size)};
+  }
+
+  private String formatSize(long bytes) {
+    if (bytes <= 0) return "大小未知";
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return Math.round(bytes / 1024f) + " KB";
+    return String.format(Locale.CHINA, "%.1f MB", bytes / 1048576.0);
   }
 
   private void runScan(Uri uri) {
