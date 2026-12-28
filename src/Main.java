@@ -26,7 +26,22 @@ public class Main extends Activity {
   Theme theme;
   final ArrayList<Recipe> book = new ArrayList<>();
   final ExecutorService worker = Executors.newSingleThreadExecutor();
-  final android.util.LruCache<String, Bitmap> thumbs = new android.util.LruCache<>(30);
+  final ExecutorService thumbPool = Executors.newFixedThreadPool(
+      Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors())));
+  final android.util.LruCache<String, Bitmap> thumbs = createThumbCache();
+  static volatile boolean inForeground;
+  volatile boolean bookDirty = true;
+
+  void markBookDirty() { bookDirty = true; }
+
+  private static android.util.LruCache<String, Bitmap> createThumbCache() {
+    int sizeKb = Math.max(4 * 1024, Math.min(24 * 1024, (int) (Runtime.getRuntime().maxMemory() / 1024 / 8)));
+    return new android.util.LruCache<String, Bitmap>(sizeKb) {
+      @Override protected int sizeOf(String key, Bitmap value) {
+        return Math.max(1, value.getAllocationByteCount() / 1024);
+      }
+    };
+  }
   File root;
   LinearLayout page;
   Runnable back;
@@ -172,9 +187,13 @@ public class Main extends Activity {
     else finish();
   }
 
+  @Override protected void onResume() { super.onResume(); inForeground = true; }
+  @Override protected void onPause() { inForeground = false; super.onPause(); }
+
   @Override
   public void onDestroy() {
     worker.shutdownNow();
+    thumbPool.shutdownNow();
     if (videoPreview != null) videoPreview.clean(true);
     super.onDestroy();
   }
@@ -511,21 +530,24 @@ public class Main extends Activity {
 
   void home() {
     draft = null;
-    book.clear();
-    File[] dirs = root.listFiles();
-    if (dirs != null)
-      for (File f : dirs) {
-        Recipe r = new Recipe(f);
-        try {
-          r.load();
-          book.add(r);
-        } catch (Exception ignored) {
+    if (bookDirty) {
+      book.clear();
+      File[] dirs = root.listFiles();
+      if (dirs != null)
+        for (File f : dirs) {
+          Recipe r = new Recipe(f);
+          try {
+            r.load();
+            book.add(r);
+          } catch (Exception ignored) {
+          }
         }
-      }
-    book.sort(
-        (a, b) ->
-            Long.compare(
-                b.data().getBaseFile().lastModified(), a.data().getBaseFile().lastModified()));
+      book.sort(
+          (a, b) ->
+              Long.compare(
+                  b.data().getBaseFile().lastModified(), a.data().getBaseFile().lastModified()));
+      bookDirty = false;
+    }
     loadPlan();
     Map<String, String[]> options = choices();
     // 旧逐图合集曾按单菜保存，升级后仍代表整篇。
@@ -592,6 +614,7 @@ public class Main extends Activity {
     });
     page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     refresh.run();
+    final Runnable[] pendingSearch = new Runnable[1];
     search.addTextChangedListener(
         new TextWatcher() {
           public void beforeTextChanged(CharSequence s, int i, int j, int k) {}
@@ -600,7 +623,10 @@ public class Main extends Activity {
 
           public void afterTextChanged(Editable s) {
             query = s.toString();
-            refresh.run();
+            if (pendingSearch[0] != null) search.removeCallbacks(pendingSearch[0]);
+            if (query.isEmpty()) { pendingSearch[0] = null; refresh.run(); return; }
+            pendingSearch[0] = () -> { pendingSearch[0] = null; refresh.run(); };
+            search.postDelayed(pendingSearch[0], 150);
           }
         });
   }
@@ -907,7 +933,8 @@ public class Main extends Activity {
         boolean now = getLocalVisibleRect(bounds);
         if (visible != now) {
           visible = now;
-          setImageBitmap(now ? thumbnail(r, index) : null);
+          if (now) bindThumb(this, r, index);
+          else { setTag(null); setImageBitmap(null); }
         }
         return true;
       };
@@ -917,6 +944,9 @@ public class Main extends Activity {
       }
       protected void onDetachedFromWindow() {
         getViewTreeObserver().removeOnPreDrawListener(update);
+        visible = false;
+        setTag(null);
+        setImageBitmap(null);
         super.onDetachedFromWindow();
       }
     };
@@ -930,17 +960,28 @@ public class Main extends Activity {
     bg(v, theme.accentSoft, 12);
     v.setClipToOutline(true);
     row.addView(v, dp(86), dp(86));
-    v.setImageBitmap(thumbnail(r, i));
+    v.post(() -> { if (v.isAttachedToWindow()) bindThumb(v, r, i); });
   }
 
-  private Bitmap thumbnail(Recipe r, int i) {
-    String key = r.images.get(i);
-    Bitmap b = thumbs.get(key);
-    if (b == null) {
-      b = r.bitmap(i, 384);
-      if (b != null) thumbs.put(key, b);
-    }
-    return b;
+  private void bindThumb(ImageView v, Recipe r, int i) {
+    if (i < 0 || i >= r.images.size()) return;
+    String key = r.dir.getName() + "/" + r.images.get(i);
+    v.setTag(key);
+    Bitmap hit = thumbs.get(key);
+    if (hit != null) { v.setImageBitmap(hit); return; }
+    v.setImageBitmap(null);
+    if (thumbPool.isShutdown()) return;
+    try {
+      thumbPool.execute(() -> {
+        Bitmap b = r.bitmap(i, 384);
+        if (b != null) thumbs.put(key, b);
+        runOnUiThread(() -> {
+          if (b != null && !isFinishing() && !isDestroyed()
+              && v.isAttachedToWindow() && key.equals(v.getTag()))
+            v.setImageBitmap(b);
+        });
+      });
+    } catch (RejectedExecutionException ignored) {}
   }
 
   void addPage() {
@@ -950,6 +991,8 @@ public class Main extends Activity {
     gap(page, 10);
     EditText v = input(page, "粘贴小红书或抖音分享文案、链接…", "", true);
     action(page, "识别链接并导入", true, () -> receive(v.getText().toString()));
+    gap(page, 8);
+    action(page, "从剪贴板导入文字菜谱", false, this::importClipboard);
     gap(page, 12);
     label(page, "图文自动保存，视频先在本机识别，预览后手动保存。仅支持公开内容。", 14, theme.muted);
     gap(page, 12);
@@ -966,12 +1009,43 @@ public class Main extends Activity {
         });
   }
 
+  private void importClipboard() {
+    String raw = "";
+    try {
+      android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+      ClipData clip = cm == null ? null : cm.getPrimaryClip();
+      if (clip != null && clip.getItemCount() > 0) {
+        CharSequence cs = clip.getItemAt(0).coerceToText(this);
+        if (cs != null) raw = cs.toString();
+      }
+    } catch (Exception ignored) {}
+    if (raw.trim().isEmpty()) { say("剪贴板为空，请先复制菜谱文字或链接"); return; }
+    receive(raw);
+  }
+
+  private void previewPlainText(String raw) {
+    Import.ParsedText p = Import.parsePlainText(raw);
+    String title = p.title.isEmpty() ? "未命名菜谱" : p.title;
+    String cat = "其他".equals(p.category) ? "" : p.category;
+    String snippet = p.text.length() > 140 ? p.text.substring(0, 140) + "…" : p.text;
+    String msg = "菜名：" + title + "\n分类：" + p.category + "\n识别到：" + p.foodCount + " 项食材 · " + p.stepCount + " 个步骤"
+        + (snippet.isEmpty() ? "" : "\n\n" + snippet);
+    theme.dialog(this).setTitle("识别到文字菜谱").setMessage(msg).setNegativeButton("取消", null)
+        .setNeutralButton("编辑微调", (d, w) -> {
+          Recipe r = newRecipe(); r.title = p.title; r.category = cat; r.text = p.text; editor(r);
+        })
+        .setPositiveButton("直接保存", (d, w) -> {
+          Recipe r = newRecipe(); r.title = title; r.category = cat; r.text = p.text;
+          try { r.save(); } catch (Exception e) { say("保存失败，请检查存储空间后重试"); return; }
+          markBookDirty(); detail(r); say("已保存文字菜谱");
+        }).show();
+  }
+
   void receive(String raw) {
     String link = Import.link(raw);
     if (link.isEmpty()) {
-      Recipe r = newRecipe();
-      r.text = raw;
-      editor(r);
+      if (raw == null || raw.trim().isEmpty()) { editor(newRecipe()); return; }
+      previewPlainText(raw);
       return;
     }
     screen(this::home);
@@ -1051,6 +1125,7 @@ public class Main extends Activity {
             }
             if (!r.images.isEmpty() || !r.text.isEmpty()) {
               r.save();
+              markBookDirty();
               saved = true;
             }
           } catch (Exception ignored) {
@@ -1124,6 +1199,7 @@ public class Main extends Activity {
     r.readings.putAll(added);
     try {
       r.save();
+      markBookDirty();
       return "已识别 " + added.size() + " 张图，请对照原图核对";
     } catch (Exception e) {
       if (old != null) r.readings.put(redoImage, old);
@@ -1285,7 +1361,7 @@ public class Main extends Activity {
   }
 
   private void toggleStar(Recipe r, String[] dish, Runnable changed) {
-    try { r.toggleStar(dish); }
+    try { r.toggleStar(dish); markBookDirty(); }
     catch (Exception e) { say("保存失败"); return; }
     changed.run();
   }
@@ -1328,7 +1404,7 @@ public class Main extends Activity {
           pair[i] = Integer.parseInt(value);
         }
       }
-      try { r.setServings(key, pair); }
+      try { r.setServings(key, pair); markBookDirty(); }
       catch (Exception e) { say("保存失败，请检查存储空间后重试"); return; }
       dialog.dismiss();
       refresh.run();
@@ -1342,7 +1418,7 @@ public class Main extends Activity {
     LinearLayout form = box(null, false); pad(form, 20, 10);
     EditText edit = input(form, "火候、咸淡、下次想怎么调…", old, true); edit.setMinLines(3);
     java.util.function.Consumer<String> save = val -> {
-      try { r.setNote(key, val); } catch (Exception e) { say("保存失败"); return; }
+      try { r.setNote(key, val); markBookDirty(); } catch (Exception e) { say("保存失败"); return; }
       if (!val.trim().isEmpty()) say("已保存复盘笔记");
       if (after != null) after.run();
     };
@@ -1565,6 +1641,7 @@ public class Main extends Activity {
                   String old = updated.isEmpty() ? r.readings.remove(image) : r.readings.put(image, updated);
                   try {
                     r.save();
+                    markBookDirty();
                   } catch (Exception e) {
                     r.readings.put(image, old);
                     say("保存失败");
@@ -1676,6 +1753,7 @@ public class Main extends Activity {
               .setNegativeButton("取消", null)
               .setPositiveButton("删除", (d, w) -> {
                 r.clean(true);
+                markBookDirty();
                 home();
               }).show();
       }
@@ -2052,6 +2130,7 @@ public class Main extends Activity {
                       if (videoPreview == r) {
                         videoPreview = null;
                         r.clean(true);
+                        markBookDirty();
                         home();
                         return;
                       }
@@ -2060,7 +2139,7 @@ public class Main extends Activity {
                         r.clean(false);
                         detail(r);
                       } catch (Exception e) {
-                        if (!r.data().getBaseFile().exists()) r.clean(true);
+                        if (!r.data().getBaseFile().exists()) { r.clean(true); markBookDirty(); }
                         home();
                       }
                     })
@@ -2161,6 +2240,7 @@ public class Main extends Activity {
       r.tag = tag.getText().toString();
       try {
         r.save();
+        markBookDirty();
       } catch (Exception e) {
         say("保存失败，请检查存储空间后重试");
         return;
@@ -2803,6 +2883,7 @@ public class Main extends Activity {
         }));
         return () -> {
           thumbs.evictAll();
+          markBookDirty();
           home();
           say("恢复完成：新增 " + res.added + " 道，覆盖 " + res.overwritten + " 道，跳过 " + res.skipped + " 道");
         };

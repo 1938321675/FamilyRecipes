@@ -896,4 +896,43 @@ final class Import {
     if (note != null && !note.trim().isEmpty()) out.append("\n\n我的复盘：\n").append(note.trim());
     return out.toString();
   }
+
+  static final class ParsedText {
+    final String title, category, text; final int foodCount, stepCount;
+    ParsedText(String title, String category, String text, int foodCount, int stepCount) {
+      this.title = title; this.category = category; this.text = text; this.foodCount = foodCount; this.stepCount = stepCount;
+    }
+  }
+
+  static ParsedText parsePlainText(String raw) {
+    if (raw == null || raw.trim().isEmpty()) return new ParsedText("", "其他", "", 0, 0);
+    String norm = raw.replace("\r\n", "\n").replace('\r', '\n')
+        .replace('\u00a0', ' ').replace('\u3000', ' ').replace("\u200b", "").trim();
+    StringBuilder cleaned = new StringBuilder();
+    String first = "";
+    int blanks = 0;
+    for (String line : norm.split("\n", -1)) {
+      String t = line.replace("[话题]", "").trim();
+      if (t.matches("(?:[#＃][^#＃\\s]+[#＃]?\\s*)+")) continue;
+      t = t.replaceAll("(?:\\s*[#＃][^#＃\\s]+[#＃]?)+$", "").trim();
+      if (t.isEmpty()) { if (cleaned.length() > 0 && ++blanks == 1) cleaned.append('\n'); continue; }
+      blanks = 0;
+      if (first.isEmpty() && !FOOD.matcher(stripDecor(t)).matches()
+          && !METHOD.matcher(stripDecor(t)).matches() && !STEP.matcher(stripDecor(t)).matches()
+          && !PORTION.matcher(stripDecor(t)).matches() && !END.matcher(stripDecor(t)).matches())
+        first = t;
+      if (cleaned.length() > 0) cleaned.append('\n');
+      cleaned.append(t);
+    }
+    String body = cleaned.toString().trim();
+    if (body.isEmpty()) body = norm;
+    String name = shortName(first, norm);
+    if (name.isEmpty() && !first.isEmpty()) {
+      String f = stripDecor(first).replaceAll("[《》【】「」]", "").trim();
+      if (f.length() >= 2 && f.length() <= 20 && !NOISE.matcher(f).matches()) name = f;
+    }
+    Detail d = detail(name, body, Collections.emptyList());
+    String cat = type(name, body);
+    return new ParsedText(name, cat, body, d.foods.size(), d.steps.size());
+  }
 }

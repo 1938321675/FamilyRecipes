@@ -43,6 +43,8 @@ final class CookAssistant {
   private boolean overview;
   private int filter = -1;
   private RingTimerView activeRing;
+  private static volatile View activeTimerBar;
+  static boolean isTimerVisible() { return activeTimerBar != null; }
 
   private static final class RingTimerView extends View {
     private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -108,11 +110,26 @@ final class CookAssistant {
     Recipe r = recorded.contains(i) || dishes.get(i).isEmpty() || !done.containsAll(dishes.get(i)) ? null : ownerRecipe(i);
     if (r == null) return;
     recorded.add(i);
-    try { r.recordCooked(itemKey(i)); }
+    try { r.recordCooked(itemKey(i)); m.markBookDirty(); }
     catch (Exception e) { recorded.remove(i); m.say("记录做菜次数失败"); }
   }
 
+  private int alarmId(Step s) {
+    Integer idx = owner.get(s);
+    int h = (key + "#" + (idx == null ? 0 : idx) + ":" + s.text).hashCode() & 0x7fffffff;
+    return h == 0 ? 1 : h;
+  }
+
+  private void scheduleAlarm(Step s, long atMs) {
+    String summary = s.text.replace('\n', ' ').trim();
+    if (summary.length() > 40) summary = summary.substring(0, 40) + "…";
+    CookTimerReceiver.schedule(m, alarmId(s), atMs, "炖煮计时时间到", s.dish + " · " + summary);
+  }
+
+  private void cancelAlarm(Step s) { CookTimerReceiver.cancel(m, alarmId(s)); }
+
   private void reset() {
+    for (Step s : timers.keySet()) cancelAlarm(s);
     dishes.clear();
     for (List<Step> dish : original) dishes.add(new ArrayList<>(dish));
     done.clear();
@@ -289,6 +306,7 @@ final class CookAssistant {
           // 负值保留截止时刻，标记已经提醒，但仍须手动确认完成。
           if (end > 0 && left <= 0) {
             timers.put(s, -end);
+            cancelAlarm(s);
             alertTimer();
             m.say(title(s) + " 时间到，请检查火候和熟度");
             save();
@@ -299,10 +317,13 @@ final class CookAssistant {
       }
     };
     bar.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-      public void onViewAttachedToWindow(View v) { v.post(tick); }
-      public void onViewDetachedFromWindow(View v) { v.removeCallbacks(tick); }
+      public void onViewAttachedToWindow(View v) { activeTimerBar = v; v.post(tick); }
+      public void onViewDetachedFromWindow(View v) {
+        if (activeTimerBar == v) activeTimerBar = null;
+        v.removeCallbacks(tick);
+      }
     });
-    if (bar.isAttachedToWindow()) bar.post(tick);
+    if (bar.isAttachedToWindow()) { activeTimerBar = bar; bar.post(tick); }
   }
 
   private void alertTimer() {
@@ -324,14 +345,17 @@ final class CookAssistant {
   private void extend(Step s, int extraSeconds) {
     long now = System.currentTimeMillis();
     long end = timers.getOrDefault(s, 0L);
-    timers.put(s, (end > now ? end : now) + extraSeconds * 1000L);
+    long nextEnd = (end > now ? end : now) + extraSeconds * 1000L;
+    timers.put(s, nextEnd);
     s.seconds += extraSeconds;
+    scheduleAlarm(s, nextEnd);
     show();
   }
 
   private void cancel(Step s) {
     m.theme.dialog(m).setTitle("取消计时？").setMessage(title(s))
         .setNegativeButton("继续计时", null).setPositiveButton("取消计时", (d, i) -> {
+          cancelAlarm(s);
           timers.remove(s);
           show();
         }).show();
@@ -467,7 +491,10 @@ final class CookAssistant {
     else {
       Runnable toggle = () -> {
         if (timed) { cancel(s); return; }
-        timers.put(s, System.currentTimeMillis() + s.seconds * 1000L);
+        long end = System.currentTimeMillis() + s.seconds * 1000L;
+        timers.put(s, end);
+        scheduleAlarm(s, end);
+        CookTimerReceiver.requestPermissionOnce(m);
         Step other = next(s);
         jump(s.waitOnly && other != null ? other : s);
       };
@@ -557,6 +584,7 @@ final class CookAssistant {
   }
 
   private void complete(Step s) {
+    cancelAlarm(s);
     timers.remove(s);
     done.add(s);
     int idx = owner.get(s);
