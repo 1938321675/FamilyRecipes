@@ -17,6 +17,44 @@ final class Recipe {
   }
   boolean star;
   final Set<String> dishStars = new HashSet<>();
+  // 单菜用空键，合集复用篇内收藏键，不跟随目录顺序变化。
+  final Map<String, int[]> servings = new HashMap<>();
+
+  void setServings(String key, int[] value) throws Exception {
+    int[] old = servings.get(key);
+    if (value == null) servings.remove(key);
+    else servings.put(key, value);
+    try { save(); }
+    catch (Exception e) {
+      if (old == null) servings.remove(key);
+      else servings.put(key, old);
+      throw e;
+    }
+  }
+
+  List<String> pages(String key, int image) {
+    List<String> pages = new ArrayList<>();
+    if (!key.startsWith("photo:")) {
+      for (int i = 0; i < images.size(); i++) {
+        if (!key.isEmpty() && i != image) continue;
+        String value = readings.get(images.get(i));
+        if (value != null && !value.trim().isEmpty()) pages.add(value);
+      }
+    }
+    return pages;
+  }
+
+  Import.Detail adjusted(String[] item) {
+    boolean child = item.length > 3;
+    String key = child ? item[5] : "";
+    int[] counts = servings.get(key);
+    if (counts == null) return null;
+    Import.Detail detail = Import.detail(child ? item[3] : title, item[1],
+        pages(key, child ? Integer.parseInt(item[4]) : -1));
+    if (detail.empty()) return null;
+    detail.adjust(counts);
+    return detail;
+  }
 
   // 菜名、独立正文、原图下标、今日选择键、篇内收藏键。旧编号 #1 指向末道。
   List<String[]> children() {
@@ -108,6 +146,14 @@ final class Recipe {
     tag = o.optString("tag");
     category = o.optString("category", TYPES.contains(tag) ? tag : "");
     star = o.optBoolean("star");
+    servings.clear();
+    JSONObject portions = o.optJSONObject("servings");
+    if (portions != null) for (Iterator<String> keys = portions.keys(); keys.hasNext();) {
+      String key = keys.next();
+      JSONArray pair = portions.optJSONArray(key);
+      if (pair != null && pair.optInt(0) > 0 && pair.optInt(1) > 0)
+        servings.put(key, new int[] {pair.optInt(0), pair.optInt(1)});
+    }
     dishStars.clear();
     JSONArray stars = o.optJSONArray("dishStars");
     if (stars != null) for (int i = 0; i < stars.length(); i++) dishStars.add(stars.optString(i));
@@ -137,6 +183,12 @@ final class Recipe {
             .put("id", id)
             .put("images", new JSONArray(images));
     if (!dishStars.isEmpty()) o.put("dishStars", new JSONArray(dishStars));
+    if (!servings.isEmpty()) {
+      JSONObject portions = new JSONObject();
+      for (Map.Entry<String, int[]> e : servings.entrySet())
+        portions.put(e.getKey(), new JSONArray(e.getValue()));
+      o.put("servings", portions);
+    }
     if (videoSource) o.put("videoSource", true);
     if (!readings.isEmpty()) {
       JSONObject pages = new JSONObject();

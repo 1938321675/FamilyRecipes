@@ -8,7 +8,7 @@ final class Shopping {
   private static final String UNIT =
       "kg|千克|公斤|g|克|ml|毫升|l|升|斤|两|大汤勺|汤勺|汤匙|茶勺|茶匙|大勺|小勺|勺|个|只|颗|根|段|片|块|瓣|把|碗|杯|盒|袋|包|瓶|滴|张|条|棵|枚|粒|朵";
   private static final String NUM = "(?:[0-9]+(?:\\.[0-9]+)?|大半|半|两|[一二三四五六七八九十]+)";
-  private static final Pattern QTY = Pattern.compile(
+  static final Pattern QTY = Pattern.compile(
       "(" + NUM + "(?:\\s*[-~～至—]\\s*" + NUM + ")?)\\s*(" + UNIT + ")"
           + "|(适量|少许|少量|若干|一点点)", Pattern.CASE_INSENSITIVE);
   private static final Pattern LEAD = Pattern.compile(
@@ -30,7 +30,11 @@ final class Shopping {
 
   private Shopping() {}
 
-  private static double number(String s) {
+  static boolean seasoning(String food) {
+    return food.matches(".*(酱|醋|油$|盐|糖|味精|鸡精|料酒|生抽|老抽|胡椒|花椒|八角|桂皮|香叶|淀粉|辣椒粉|孜然|调料).*");
+  }
+
+  static double number(String s) {
     if (s.equals("半")) return 0.5;
     if (s.equals("两")) return 2;
     if (s.matches("[0-9.]+")) return Double.parseDouble(s);
@@ -71,12 +75,12 @@ final class Shopping {
   }
 
   private static void add(Map<String, LinkedHashMap<String, Double>> nums,
-      Map<String, LinkedHashSet<String>> loose, String name, String amount) {
+      Map<String, LinkedHashSet<String>> loose, String name, String amount, boolean adjusted) {
     nums.putIfAbsent(name, new LinkedHashMap<>());
     loose.putIfAbsent(name, new LinkedHashSet<>());
     Matcher m = QTY.matcher(amount);
     if (!m.matches() || m.group(3) != null || m.group(1).matches("大半|.*[-~～至—].*")) {
-      loose.get(name).add(amount.startsWith("少") ? "适量" : amount);
+      loose.get(name).add(!adjusted && amount.startsWith("少") ? "适量" : amount);
       return;
     }
     double v = number(m.group(1));
@@ -162,12 +166,22 @@ final class Shopping {
   }
 
   static List<String[]> build(List<String> texts) {
+    return build(texts, Collections.emptyMap());
+  }
+
+  static List<String[]> build(List<String> texts, Map<Integer, List<String[]>> adjusted) {
     Map<String, LinkedHashMap<String, Double>> nums = new LinkedHashMap<>();
     Map<String, LinkedHashSet<String>> loose = new LinkedHashMap<>();
     if (texts == null) return new ArrayList<>();
-    for (String text : texts) {
-      if (text == null || text.trim().isEmpty()) continue;
+    for (int i = 0; i < texts.size(); i++) {
+      String text = texts.get(i);
+      if (!adjusted.containsKey(i) && (text == null || text.trim().isEmpty())) continue;
       Map<String, List<String>> foods = new LinkedHashMap<>(), steps = new LinkedHashMap<>();
+      // 已换算的食材表含截图中的水、油等明确用量，不再从原文重复推断。
+      if (adjusted.containsKey(i)) for (String[] food : adjusted.get(i)) {
+        foods.putIfAbsent(food[1], new ArrayList<>());
+        if (!food[2].isEmpty()) foods.get(food[1]).add(food[2]);
+      }
       boolean inFood = false;
       for (String raw : text.split("[\\r\\n]+|[，,。;； ]+(?=(?:做法|制作步骤|步骤)\\s*[：:])")) {
         String t = raw.replaceAll("[\\u00a0\\u3000]", " ").replace("\u200b", "").trim();
@@ -192,12 +206,13 @@ final class Shopping {
       for (Map.Entry<String, List<String>> e : steps.entrySet()) {
         if (e.getKey().equals("蛋液") && e.getValue().isEmpty()
             && (foods.containsKey("鸡蛋") || steps.containsKey("鸡蛋"))) continue;
+        if (adjusted.containsKey(i) && e.getValue().isEmpty()) continue;
         List<String> listed = foods.get(e.getKey());
         if (listed == null || listed.isEmpty()) foods.put(e.getKey(), e.getValue());
       }
       for (Map.Entry<String, List<String>> e : foods.entrySet()) {
-        if (e.getValue().isEmpty()) add(nums, loose, e.getKey(), "适量");
-        for (String amount : e.getValue()) add(nums, loose, e.getKey(), amount);
+        if (e.getValue().isEmpty()) add(nums, loose, e.getKey(), "适量", false);
+        for (String amount : e.getValue()) add(nums, loose, e.getKey(), amount, adjusted.containsKey(i));
       }
     }
     List<String[]> out = new ArrayList<>();

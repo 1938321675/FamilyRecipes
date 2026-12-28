@@ -1053,6 +1053,44 @@ public class Main extends Activity {
     return r.images.size() == count + 1 ? number : 0;
   }
 
+  private void servingDialog(Recipe r, String key, String hint, Runnable refresh) {
+    int[] old = r.servings.get(key);
+    LinearLayout form = box(null, false);
+    pad(form, 20, 10);
+    label(form, "原人数", 15, GREEN);
+    EditText base = input(form, "未标明，请确认原人数", old == null ? hint : String.valueOf(old[0]), false);
+    label(form, "目标人数", 15, GREEN);
+    EditText target = input(form, "这次几人吃？", old == null ? "" : String.valueOf(old[1]), false);
+    base.setInputType(InputType.TYPE_CLASS_NUMBER);
+    target.setInputType(InputType.TYPE_CLASS_NUMBER);
+    label(form, "仅换算明确用量，调味料请酌量添加。原文和图片保持不变。", 14, MUTED);
+    AlertDialog dialog = new AlertDialog.Builder(this).setTitle("按人数换算").setView(form)
+        .setPositiveButton("确定", null).setNegativeButton("取消", null)
+        .setNeutralButton(old == null ? null : "重置", null).show();
+    View.OnClickListener save = v -> {
+      int[] pair = null;
+      if (v == dialog.getButton(AlertDialog.BUTTON_POSITIVE)) {
+        pair = new int[2];
+        for (int i = 0; i < 2; i++) {
+          EditText field = i == 0 ? base : target;
+          String value = field.getText().toString().trim();
+          if (!value.matches("[1-9][0-9]?")) {
+            field.setError("请填写 1 至 99 的整数");
+            field.requestFocus();
+            return;
+          }
+          pair[i] = Integer.parseInt(value);
+        }
+      }
+      try { r.setServings(key, pair); }
+      catch (Exception e) { say("保存失败，请检查存储空间后重试"); return; }
+      dialog.dismiss();
+      refresh.run();
+    };
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(save);
+    if (old != null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(save);
+  }
+
   void detail(Recipe r, String[] child, Runnable prev, boolean readOnly, String result) {
     boolean whole = child == null;
     String title = whole ? r.name() : child[0], text = whole ? r.text : child[1];
@@ -1100,13 +1138,8 @@ public class Main extends Activity {
     }
     boolean photos = !pictures.images.isEmpty();
     String raw = compact(text);
-    List<String> readings = new ArrayList<>();
-    if (whole || !child[4].startsWith("photo:")) {
-      for (String image : pictures.images) {
-        String value = r.readings.get(image);
-        if (value != null && !value.trim().isEmpty()) readings.add(value);
-      }
-    }
+    String servingKey = whole ? "" : child[4];
+    List<String> readings = r.pages(servingKey, whole ? -1 : Integer.parseInt(child[2]));
     boolean hasReadings = whole && !readings.isEmpty();
     boolean photoCollection = !dishes.isEmpty() && dishes.get(0)[4].startsWith("photo:");
     int[] index = {0};
@@ -1125,6 +1158,14 @@ public class Main extends Activity {
           LinearLayout list = section(tabs, pages, "菜谱");
           if (recipe.fromImage || !whole && child[4].startsWith("photo:"))
             label(list, "图片识别内容，请对照原图核实用量和时间。", 13, MUTED);
+          int[] counts = r.servings.get(servingKey);
+          if (counts != null) recipe.adjust(counts);
+          if (!readOnly) {
+            String hint = recipe.original(title, text + "\n" + TextUtils.join("\n", readings));
+            action(list, counts == null ? "按人数换算" : "调整人数 · " + counts[0] + "人 → " + counts[1] + "人",
+                false, () -> servingDialog(r, servingKey, hint, () -> detail(r, child, prev, false, "")));
+          }
+          if (counts != null) label(list, "按 " + counts[1] + " 人备菜 · 调味料保留原量，请酌量添加。", 14, MUTED);
           if (!recipe.foods.isEmpty()) {
             label(list, recipe.portion.isEmpty() ? "食材" : "食材 · " + recipe.portion, 19, GREEN);
             checklist(list, recipe.foods);
@@ -1992,7 +2033,7 @@ public class Main extends Activity {
       List<String[]> ds = r.children();
       if (!ds.isEmpty()) {
         for (String[] d : ds)
-          map.put(d[3], new String[] {display + " · " + d[0], d[1], r.dir.getName(), d[0], d[2]});
+          map.put(d[3], new String[] {display + " · " + d[0], d[1], r.dir.getName(), d[0], d[2], d[4]});
         // 合集整体也提供快捷选择，方便整篇都要买时勾选。
         map.put(r.dir.getName() + "#all", new String[] {display + "（整篇合集）", r.text, r.dir.getName()});
       } else {
@@ -2051,7 +2092,7 @@ public class Main extends Activity {
         int image = child ? Integer.parseInt(item[4]) : finishedPhoto(recipe);
         sources.add(child ? recipe.singleImage(image) : recipe);
         images.add(image < 0 || recipe.images.isEmpty() ? -1 : child ? 0 : image);
-        dishes.add(new ArrayList<>(CookPlan.parse(dish, item[1], photos)));
+        dishes.add(CookPlan.parse(dish, item[1], photos, recipe.adjusted(item)));
       } else {
         for (int i = 0; i < parts.size(); i++) {
           String[] part = parts.get(i);
@@ -2065,9 +2106,7 @@ public class Main extends Activity {
   }
 
   private int elapsed(List<List<Step>> dishes) {
-    int minutes = 0;
-    for (Step step : CookPlan.schedule(dishes)) minutes = Math.max(minutes, step.start + step.minutes);
-    return minutes;
+    return CookPlan.totalMinutes(CookPlan.schedule(dishes));
   }
 
   private void replaceDish(String key, Map<String, String[]> all, Runnable prev) {
@@ -2310,19 +2349,10 @@ public class Main extends Activity {
     });
   }
 
-  private List<String> planTexts(java.util.LinkedHashMap<String, String[]> all) {
-    List<String> texts = new ArrayList<>();
-    for (Map.Entry<String, String[]> e : all.entrySet()) {
-      String[] item = e.getValue();
-      if (included(e.getKey(), item[2])) texts.add(item[1]);
-    }
-    return texts;
-  }
-
   private static final String[] GROUPS = {"肉蛋", "蔬菜", "水产", "调料", "其他"};
 
   private int group(String food) {
-    if (food.matches(".*(酱|醋|油$|盐|糖|味精|鸡精|料酒|生抽|老抽|胡椒|花椒|八角|桂皮|香叶|淀粉|辣椒粉|孜然|调料).*")) return 3;
+    if (Shopping.seasoning(food)) return 3;
     if (food.matches(".*(鱼|虾|蟹|贝|蛤|蚝|鲍|海参|海带|紫菜|鱿|章鱼|海蜇|海鲜).*")) return 2;
     if (food.matches(".*(菜|瓜|茄|椒|萝卜|土豆|番薯|红薯|豆角|豌豆|毛豆|芹|笋|菇|菌|木耳|葱|姜|蒜|藕|山药|玉米|西红柿|芋|豆芽|西兰花|香椿|秋葵|茭白).*")) return 1;
     if (food.matches(".*(肉|鸡|鸭|鹅|牛(?!奶)|羊|猪|蛋(?!白粉)|排骨|里脊|五花|腊肠|火腿|培根|香肠|肥肠|大骨).*")) return 0;
@@ -2334,7 +2364,17 @@ public class Main extends Activity {
   }
 
   private List<String[]> shoppingItems(LinkedHashMap<String, String[]> all) {
-    List<String[]> items = new ArrayList<>(Shopping.build(planTexts(all)));
+    Map<String, Recipe> recipes = recipesById();
+    List<String> texts = new ArrayList<>();
+    Map<Integer, List<String[]>> adjusted = new HashMap<>();
+    for (Map.Entry<String, String[]> e : all.entrySet()) {
+      String[] item = e.getValue();
+      if (!included(e.getKey(), item[2])) continue;
+      Import.Detail detail = recipes.get(item[2]).adjusted(item);
+      if (detail != null) adjusted.put(texts.size(), detail.foods);
+      texts.add(detail == null ? item[1] : detail.actions());
+    }
+    List<String[]> items = Shopping.build(texts, adjusted);
     Set<String> removed = buyPrefs().getStringSet("removed", Collections.emptySet());
     items.removeIf(it -> removed.contains(itemKey(it)));
     for (String line : buyPrefs().getString("manual", "").split("\n")) {

@@ -443,13 +443,15 @@ final class CookAssistant {
     }
   }
 
+  private String stepSpan(Step s) {
+    if (s.seconds < 60) return (s.estimated ? "约" : "") + s.seconds + "秒";
+    int from = (s.startSeconds + 30) / 60, to = (s.startSeconds + s.seconds + 30) / 60;
+    return from + "–" + Math.max(from + 1, to) + "分";
+  }
+
   private void timeline(LinearLayout body, LinearLayout page) {
-    int total = 0, serial = 0;
-    for (Step s : plan) {
-      total = Math.max(total, s.start + s.minutes);
-      serial += s.minutes;
-    }
-    m.label(body, "一人双锅 · 预计 " + total + " 分钟 · 节约 " + (serial - total) + " 分钟", 15, GREEN);
+    int total = CookPlan.totalMinutes(plan), saved = CookPlan.savedMinutes(plan);
+    m.label(body, "一人双锅 · 预计 " + total + " 分钟 · 节约 " + saved + " 分钟", 15, GREEN);
     m.label(body, "点步骤跳转，不会标记完成。调整仅用于本次做菜，不改原谱。", 13, MUTED);
     for (int i = 0; i < dishes.size(); i++) if (dishes.get(i).isEmpty() && (filter < 0 || filter == i)) {
       int id = i;
@@ -471,7 +473,7 @@ final class CookAssistant {
       dish.setEllipsize(TextUtils.TruncateAt.END);
       String status = done.contains(s) ? "✓" : timers.containsKey(s) ? "待确认" : s == current ? "当前" : kind(s);
       int number = dishes.get(owner.get(s)).indexOf(s) + 1;
-      m.label(line, " 第" + number + "步 · " + status + " · " + s.start + "–" + (s.start + s.minutes) + "分", 13, GREEN).setSingleLine();
+      m.label(line, " 第" + number + "步 · " + status + " · " + stepSpan(s), 13, GREEN).setSingleLine();
       TextView summary = m.label(text, s.text, 16, INK);
       summary.setSingleLine();
       summary.setEllipsize(TextUtils.TruncateAt.END);
