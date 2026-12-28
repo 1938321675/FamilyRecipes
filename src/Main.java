@@ -32,6 +32,8 @@ public class Main extends Activity {
   Runnable back;
   String query = "", homeType = "全部";
   boolean favorites, busy;
+  int heroIndex;
+  TextView todayBadge;
   Recipe draft, videoPreview, exporting;
   LinearLayout backupListBox;
   static final Uri DOWNLOADS_URI = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload");
@@ -309,8 +311,30 @@ public class Main extends Activity {
     };
   }
 
+  private void updateTodayBadge() {
+    if (todayBadge == null) return;
+    int n = picked.size();
+    todayBadge.setVisibility(n > 0 ? View.VISIBLE : View.GONE);
+    todayBadge.setText(n > 99 ? "99+" : String.valueOf(n));
+  }
+
+  private String greeting() {
+    if (!theme.heroCard) return "今晚，吃点什么？";
+    int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+    return h >= 5 && h <= 10 ? "早安，今天吃点什么？" : h >= 11 && h <= 13 ? "午间烟火，吃点什么？"
+        : h >= 14 && h <= 16 ? "下午好，备点什么菜？" : h >= 17 && h <= 21 ? "今晚，吃点什么？"
+        : "夜深了，来点暖胃的？";
+  }
+
+  private void noClip(ViewGroup v) {
+    v.setClipChildren(false);
+    v.setClipToPadding(false);
+  }
+
   LinearLayout kitchen(int active, String title, Runnable prev) {
+    todayBadge = null;
     LinearLayout layout = box(null, false);
+    if (theme.floatingNav) noClip(layout);
     page = box(null, false);
     LinearLayout.LayoutParams content = new LinearLayout.LayoutParams(-1, 0, 1);
     boolean cooking = active == 3 && !picked.isEmpty();
@@ -328,14 +352,24 @@ public class Main extends Activity {
       heading.setGravity(Gravity.CENTER_VERTICAL);
       grow(heading);
       gap(page, 6);
-      if (theme.framedCard) {
+      if (!theme.floatingNav && theme.framedCard) {
         View navLine = new View(this);
         navLine.setBackgroundColor(theme.divider);
         layout.addView(navLine, -1, dp(1));
       }
-      LinearLayout nav = box(layout, true);
-      nav.setBackgroundColor(theme.navBg);
-      pad(nav, 4, 2);
+      LinearLayout nav = box(null, true);
+      if (theme.floatingNav) {
+        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(-1, -2);
+        navLp.setMargins(dp(12), dp(4), dp(12), dp(8));
+        layout.addView(nav, navLp);
+        nav.setBackground(theme.shape(theme.navBg, dp(22), theme.border, dp(1)));
+        nav.setElevation(dp(6));
+        pad(nav, 6, 4);
+      } else {
+        layout.addView(nav, -1, -2);
+        nav.setBackgroundColor(theme.navBg);
+        pad(nav, 4, 2);
+      }
       String[] names = {"菜谱", "今日", "买菜", "做菜"};
       for (int i = 0; i < names.length; i++) {
         final int tab = i;
@@ -343,10 +377,23 @@ public class Main extends Activity {
         LinearLayout link = box(nav, false);
         grow(link);
         link.setGravity(Gravity.CENTER);
-        pad(link, 0, 3);
+        pad(link, 0, theme.floatingNav ? 5 : 3);
+        if (theme.floatingNav && on) bg(link, theme.accentSoft, 18);
         link.setSelected(on);
         if (!on) link.setOnClickListener(v -> navigate(tab));
-        link.addView(drawing(tab, on ? theme.accent : theme.muted), dp(24), dp(24));
+        View icon = drawing(tab, on ? theme.accent : theme.muted);
+        if (theme.floatingNav && tab == 1) {
+          FrameLayout slot = new FrameLayout(this);
+          slot.addView(icon, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+          todayBadge = new TextView(this);
+          todayBadge.setTextSize(10); todayBadge.setTextColor(Color.WHITE);
+          todayBadge.setTypeface(Typeface.DEFAULT_BOLD); todayBadge.setGravity(Gravity.CENTER);
+          todayBadge.setMinWidth(dp(16)); todayBadge.setPadding(dp(4), 0, dp(4), 0);
+          bg(todayBadge, theme.warm, 8);
+          slot.addView(todayBadge, new FrameLayout.LayoutParams(-2, dp(16), Gravity.TOP | Gravity.END));
+          link.addView(slot, dp(44), dp(24));
+          updateTodayBadge();
+        } else link.addView(icon, dp(24), dp(24));
         TextView text = label(link, names[tab], 13, on ? theme.accent : theme.muted);
         text.setGravity(Gravity.CENTER);
         if (on) text.setTypeface(Typeface.DEFAULT_BOLD);
@@ -453,11 +500,13 @@ public class Main extends Activity {
         image = Integer.parseInt(options.get(key)[4]);
       }
       FrameLayout frame = photo(photos, r, image, 32, 32, 16);
+      if (theme.framedCard) frame.setForeground(theme.shape(Color.TRANSPARENT, dp(16), theme.surface, dp(2)));
       frame.setElevation(dp(4 - photos.getChildCount()));
       if (photos.getChildCount() > 1) ((LinearLayout.LayoutParams) frame.getLayoutParams()).leftMargin = -dp(10);
       if (photos.getChildCount() == 3) break;
     }
     row.getChildAt(1).setVisibility(picked.isEmpty() ? View.GONE : View.VISIBLE);
+    updateTodayBadge();
   }
 
   void home() {
@@ -489,7 +538,7 @@ public class Main extends Activity {
     }
     picked.retainAll(options.keySet());
     if (!saved.equals(picked)) savePlan();
-    LinearLayout head = kitchen(0, "今晚，吃点什么？", null);
+    LinearLayout head = kitchen(0, greeting(), null);
     View favorite = glyph(head, favorites ? 6 : 5, favorites ? theme.warm : theme.ink, 25, favorites ? "查看全部" : "只看收藏");
     favorite.setOnClickListener(v -> { favorites = !favorites; home(); });
     glyph(head, 9, theme.accent, 27, "导入菜谱").setOnClickListener(v -> addPage());
@@ -530,7 +579,8 @@ public class Main extends Activity {
     selectedBar(count);
     ScrollView scroll = new ScrollView(this);
     LinearLayout results = box(null, false);
-    results.setPadding(0, 0, 0, dp(18));
+    if (theme.framedCard) { noClip(scroll); noClip(results); results.setPadding(dp(2), dp(2), dp(2), dp(18)); }
+    else results.setPadding(0, 0, 0, dp(18));
     scroll.addView(results);
     Runnable refresh = () -> {
       showList(results, count);
@@ -555,10 +605,97 @@ public class Main extends Activity {
         });
   }
 
+  private List<Recipe> heroCandidates() {
+    List<Recipe> withPhoto = new ArrayList<>();
+    for (Recipe r : book) if (!r.images.isEmpty()) withPhoto.add(r);
+    return withPhoto.size() >= 2 ? withPhoto : book;
+  }
+
+  private void renderHero(
+      FrameLayout slot, TextView count, List<Recipe> candidates,
+      Map<String, Runnable> pickUpdaters, Runnable[] heroRefresh) {
+    slot.removeAllViews();
+    Recipe r = candidates.get(heroIndex % candidates.size());
+    List<String[]> ds = r.children();
+    boolean collection = !ds.isEmpty();
+    String id = r.dir.getName();
+    String type = collection ? "合集 · " + ds.size() + " 道" : r.type(r.name());
+    LinearLayout hero = box(null, true);
+    theme.applyCard(hero, dp(16), dp(1), dp(3));
+    pad(hero, 10, 10);
+    FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(-1, -2);
+    hlp.bottomMargin = dp(10);
+    slot.addView(hero, hlp);
+    FrameLayout cover = photo(hero, r, finishedPhoto(r), 76, 76, 12);
+    cover.setForeground(theme.shape(Color.TRANSPARENT, dp(12), theme.border, dp(1)));
+    hero.addView(new Space(this), dp(10), 1);
+    LinearLayout info = box(hero, false);
+    grow(info);
+    LinearLayout meta = box(info, true);
+    TextView badge = label(meta, "今日灵感", 10, theme.accent);
+    badge.setTypeface(Typeface.DEFAULT_BOLD);
+    bg(badge, theme.accentSoft, 8);
+    pad(badge, 6, 2);
+    TextView typeLabel = label(meta, "  " + type, 11, theme.muted);
+    typeLabel.setMaxLines(1); typeLabel.setEllipsize(TextUtils.TruncateAt.END);
+    gap(info, 3);
+    TextView nameView = label(info, r.name(), 15, theme.ink);
+    nameView.setTypeface(Typeface.DEFAULT_BOLD);
+    nameView.setMaxLines(1); nameView.setEllipsize(TextUtils.TruncateAt.END);
+    if (!collection && !r.tag.isEmpty() && !type.equals(r.tag)) {
+      TextView tagView = label(info, r.tag, 11, theme.muted);
+      tagView.setMaxLines(1); tagView.setEllipsize(TextUtils.TruncateAt.END);
+    }
+    gap(info, 6);
+    LinearLayout btns = box(info, true);
+    TextView swap = label(btns, "换一道 ↻", 12, theme.body);
+    swap.setBackground(theme.ripple(Color.TRANSPARENT, dp(14), theme.border, dp(1)));
+    pad(swap, 10, 4);
+    swap.setOnClickListener(v -> {
+      heroIndex = (heroIndex + 1) % candidates.size();
+      renderHero(slot, count, candidates, pickUpdaters, heroRefresh);
+    });
+    btns.addView(new Space(this), dp(6), 1);
+    TextView addBtn = label(btns, "", 12, theme.accent);
+    addBtn.setTypeface(Typeface.DEFAULT_BOLD);
+    pad(addBtn, 11, 4);
+    Runnable refreshAdd = () -> {
+      boolean on = picked.contains(id);
+      if (collection) for (String k : picked) if (k.startsWith(id + "#")) on = true;
+      addBtn.setText(on ? "已选 ✓" : "加入今日");
+      addBtn.setTextColor(on ? theme.onAccent : theme.accent);
+      addBtn.setBackground(theme.ripple(on ? theme.accent : theme.accentSoft, dp(14), 0, 0));
+    };
+    refreshAdd.run();
+    heroRefresh[0] = refreshAdd;
+    Runnable sync = () -> {
+      refreshAdd.run();
+      selectedBar(count);
+      Runnable cardUpdate = pickUpdaters.get(id);
+      if (cardUpdate != null) cardUpdate.run();
+    };
+    addBtn.setOnClickListener(v -> {
+      if (collection) { chooseDishes(r, sync); return; }
+      selectDish(picked, id, !picked.contains(id));
+      savePlan();
+      sync.run();
+      pulse(v);
+    });
+    hero.setOnClickListener(v -> detail(r));
+  }
+
   void showList(LinearLayout p, TextView count) {
     LinearLayout line = null;
     p.removeAllViews();
     String q = query.trim().toLowerCase(Locale.ROOT);
+    Map<String, Runnable> pickUpdaters = new HashMap<>();
+    Runnable[] heroRefresh = new Runnable[1];
+    if (theme.heroCard && q.isEmpty() && !favorites && homeType.equals("全部") && book.size() >= 2) {
+      FrameLayout heroSlot = new FrameLayout(this);
+      noClip(heroSlot);
+      p.addView(heroSlot, -1, -2);
+      renderHero(heroSlot, count, heroCandidates(), pickUpdaters, heroRefresh);
+    }
     for (Recipe r : book) {
       List<String[]> ds = r.children();
       List<String[]> rows = matches(r, ds, q, homeType, favorites);
@@ -569,6 +706,7 @@ public class Main extends Activity {
         if (line == null) {
           line = box(p, true);
           line.setGravity(Gravity.TOP);
+          if (theme.framedCard) noClip(line);
           gap(p, 9);
         } else line.addView(new Space(this), dp(8), 1);
         LinearLayout tile = box(line, false);
@@ -580,12 +718,27 @@ public class Main extends Activity {
         int height = Math.min(190, (getResources().getConfiguration().screenWidthDp - 30) * 13 / 40);
         FrameLayout frame = photo(tile, r, dish == null ? finishedPhoto(r) : Integer.parseInt(dish[2]),
             -1, height, theme.framedCard ? 0 : 10);
+        if (theme.framedCard) {
+          TextView pill = new TextView(this);
+          pill.setText(collection ? "合集 · " + ds.size() + " 道" : type);
+          pill.setTextSize(10); pill.setTextColor(Color.WHITE);
+          pill.setMaxLines(1); pill.setEllipsize(TextUtils.TruncateAt.END);
+          bg(pill, 0x75000000, 10); pad(pill, 7, 2);
+          FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+          plp.setMargins(dp(7), 0, dp(7), dp(7));
+          frame.addView(pill, plp);
+        }
         FrameLayout heart = new FrameLayout(this);
         frame.addView(heart, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.END));
         Runnable star = () -> {
           heart.removeAllViews();
+          if (theme.framedCard) {
+            View disc = new View(this);
+            bg(disc, 0x55000000, 14);
+            heart.addView(disc, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
+          }
           heart.addView(drawing(r.starred(dish) ? 6 : 5, r.starred(dish) ? theme.warm : Color.WHITE),
-              new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+              new FrameLayout.LayoutParams(dp(theme.framedCard ? 18 : 20), dp(theme.framedCard ? 18 : 20), Gravity.CENTER));
           heart.setContentDescription(r.starred(dish) ? "取消收藏" : "收藏");
         };
         star.run();
@@ -602,12 +755,19 @@ public class Main extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        String sub = collection ? "合集 · " + ds.size() + " 道" : type;
-        if (dish != null) sub += " · " + r.name();
-        else if (!r.tag.isEmpty() && !type.equals(r.tag)) sub += "  " + r.tag;
-        TextView category = label(tools, sub, 12, theme.muted);
-        category.setMaxLines(1);
-        category.setEllipsize(TextUtils.TruncateAt.END);
+        String sub;
+        if (theme.framedCard) {
+          sub = dish != null ? r.name() : (!r.tag.isEmpty() && !type.equals(r.tag) ? r.tag : "");
+        } else {
+          sub = collection ? "合集 · " + ds.size() + " 道" : type;
+          if (dish != null) sub += " · " + r.name();
+          else if (!r.tag.isEmpty() && !type.equals(r.tag)) sub += "  " + r.tag;
+        }
+        if (!sub.isEmpty()) {
+          TextView category = label(tools, sub, theme.framedCard ? 11 : 12, theme.muted);
+          category.setMaxLines(1);
+          category.setEllipsize(TextUtils.TruncateAt.END);
+        }
         FrameLayout pick = new FrameLayout(this);
         caption.addView(pick, dp(36), dp(38));
         String id = dish == null ? r.dir.getName() : dish[3];
@@ -619,9 +779,14 @@ public class Main extends Activity {
           pick.setContentDescription(collection ? "选择合集中的菜" : on ? "从今日移除" : "加入今日");
         };
         update.run();
+        if (dish == null) pickUpdaters.put(id, update);
         Runnable changed = () -> {
           if (rows.size() > 1) showList(p, count);
-          else { update.run(); pulse(pick); }
+          else {
+            update.run();
+            pulse(pick);
+            if (heroRefresh[0] != null) heroRefresh[0].run();
+          }
           selectedBar(count);
         };
         pick.setOnClickListener(v -> {
@@ -1214,7 +1379,7 @@ public class Main extends Activity {
     if (whole && !readOnly && !result.isEmpty()) say(result);
     LinearLayout tabs = box(content, true);
     Swipe pages = new Swipe();
-    TextView method = null;
+    View method = null;
     if (!raw.isEmpty() || hasReadings || !dishes.isEmpty()) {
       content.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
       if (dishes.isEmpty()) {
@@ -1232,16 +1397,29 @@ public class Main extends Activity {
           }
           if (counts != null) label(list, "按 " + counts[1] + " 人备菜 · 调味料保留原量，请酌量添加。", 14, theme.muted);
           if (!recipe.foods.isEmpty()) {
-            label(list, recipe.portion.isEmpty() ? "食材" : "食材 · " + recipe.portion, 19, theme.accent);
+            sectionHeading(list, recipe.portion.isEmpty() ? "食材" : "食材 · " + recipe.portion);
             checklist(list, recipe.foods);
           }
           if (!recipe.steps.isEmpty()) {
-            method = label(list, "做法", 19, theme.accent);
+            method = sectionHeading(list, "做法");
             instructions(list, recipe.steps);
           }
           if (!recipe.tips.isEmpty()) {
-            label(list, "技巧", 19, theme.accent);
-            prose(card(list), recipe.tips);
+            sectionHeading(list, "技巧");
+            if (theme.framedCard) {
+              LinearLayout tip = box(list, false);
+              android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(
+                  new android.graphics.drawable.Drawable[] {
+                      theme.shape(theme.surfaceAlt, dp(14), theme.border, dp(1)),
+                      theme.shape(theme.warm, dp(2), 0, 0)});
+              ld.setLayerWidth(1, dp(4));
+              ld.setLayerGravity(1, Gravity.START | Gravity.FILL_VERTICAL);
+              ld.setLayerInset(1, dp(10), dp(12), 0, dp(12));
+              tip.setBackground(ld);
+              tip.setPadding(dp(22), dp(12), dp(14), dp(12));
+              prose(tip, recipe.tips);
+              gap(list, 10);
+            } else prose(card(list), recipe.tips);
           }
         }
       } else {
@@ -1315,7 +1493,7 @@ public class Main extends Activity {
     pad(footer, 14, 10);
     TextView start = action(footer, "开始做菜  ·  " + (photos ? "大图" : "文字") + "常亮", true, open);
     if (!photos) {
-      TextView target = method;
+      View target = method;
       start.setOnClickListener(v -> {
         boolean on = !layout.getKeepScreenOn();
         layout.setKeepScreenOn(on);
@@ -1444,7 +1622,12 @@ public class Main extends Activity {
 
   void gallery(LinearLayout p, Recipe r, int[] index, Runnable open, boolean onlyImages) {
     FrameLayout frame = new FrameLayout(this);
-    bg(frame, theme.placeholderBg, 18);
+    if (theme.framedCard) {
+      bg(frame, theme.placeholderBg, 16);
+      frame.setForeground(theme.shape(Color.TRANSPARENT, dp(16), theme.border, dp(1)));
+    } else {
+      bg(frame, theme.placeholderBg, 18);
+    }
     frame.setClipToOutline(true);
     if (onlyImages) p.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
     else p.addView(frame, -1, Math.round(getResources().getDisplayMetrics().heightPixels * .22f));
@@ -1453,7 +1636,7 @@ public class Main extends Activity {
     TextView count = new TextView(this);
     count.setTextSize(13);
     count.setTextColor(Color.WHITE);
-    bg(count, 0x99000000, 14);
+    bg(count, theme.framedCard ? 0x88000000 : 0x99000000, theme.framedCard ? 12 : 14);
     pad(count, 10, 4);
     FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
     corner.setMargins(0, 0, dp(10), dp(10));
@@ -1506,6 +1689,20 @@ public class Main extends Activity {
       tab.setTextColor(i == index ? theme.accent : theme.muted);
       bg(tab, i == index ? theme.accentSoft : Color.TRANSPARENT, 16);
     }
+  }
+
+  private View sectionHeading(LinearLayout list, String title) {
+    if (!theme.framedCard) return label(list, title, 19, theme.accent);
+    LinearLayout row = box(list, true);
+    pad(row, 2, 4);
+    View bar = new View(this);
+    bg(bar, theme.accent, 2);
+    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(4), dp(16));
+    blp.rightMargin = dp(8);
+    row.addView(bar, blp);
+    TextView tv = label(row, title, 20, theme.ink);
+    tv.setTypeface(Typeface.DEFAULT_BOLD);
+    return row;
   }
 
   LinearLayout card(LinearLayout list) {
@@ -2982,9 +3179,17 @@ public class Main extends Activity {
       picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
       row.addView(picture, dp(size), dp(48));
     } else {
-      TextView initial = label(row, item[0].isEmpty() ? "食" : item[0].substring(0, 1), 21, theme.accent);
+      String ch = item[0].isEmpty() ? "食" : item[0].substring(0, 1);
+      TextView initial = label(row, ch, theme.framedCard ? 19 : 21, theme.accent);
       initial.setGravity(Gravity.CENTER);
-      bg(initial, theme.accentSoft, 20);
+      if (theme.framedCard) {
+        int[] colors = theme.categoryColors(group(item[0]));
+        initial.setTextColor(colors[1]);
+        initial.setTypeface(Typeface.DEFAULT_BOLD);
+        bg(initial, colors[0], 20);
+      } else {
+        bg(initial, theme.accentSoft, 20);
+      }
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
       lp.leftMargin = lp.rightMargin = dp((size - 40) / 2);
       initial.setLayoutParams(lp);
@@ -3003,6 +3208,7 @@ public class Main extends Activity {
     }
     row.addView(mark, dp(18), dp(18));
     row.setOnClickListener(v -> {
+      v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
       if (done) checkedItems.remove(itemKey(item)); else checkedItems.add(itemKey(item));
       savePlan();
       redraw.run();
@@ -3035,7 +3241,14 @@ public class Main extends Activity {
     bg(track, theme.progressTrack, 6);
     summary.addView(track, -1, dp(7));
     View fill = new View(this);
-    bg(fill, theme.accent, 6);
+    if (theme.framedCard) {
+      GradientDrawable grad = new GradientDrawable(
+          GradientDrawable.Orientation.LEFT_RIGHT, new int[] {theme.accent, theme.warm});
+      grad.setCornerRadius(dp(6));
+      fill.setBackground(grad);
+    } else {
+      bg(fill, theme.accent, 6);
+    }
     track.addView(fill, -1, -1);
     fill.setScaleX(0);
     HorizontalScrollView filters = new HorizontalScrollView(this);

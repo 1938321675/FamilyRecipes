@@ -1,7 +1,10 @@
 package cn.family.cookbook;
 
 import android.content.SharedPreferences;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.*;
@@ -29,6 +32,38 @@ final class CookAssistant {
   private long started, finished;
   private boolean overview;
   private int filter = -1;
+  private RingTimerView activeRing;
+
+  private static final class RingTimerView extends View {
+    private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint arc = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF oval = new RectF();
+    private final float stroke;
+    private float progress = 1f;
+
+    RingTimerView(android.content.Context c, float strokePx, int trackColor, int arcColor) {
+      super(c);
+      stroke = strokePx;
+      track.setStyle(Paint.Style.STROKE); track.setStrokeWidth(stroke); track.setColor(trackColor);
+      arc.setStyle(Paint.Style.STROKE); arc.setStrokeWidth(stroke);
+      arc.setStrokeCap(Paint.Cap.ROUND); arc.setColor(arcColor);
+    }
+
+    void setState(float p, int color) {
+      float clamped = Math.max(0f, Math.min(1f, p));
+      if (progress == clamped && arc.getColor() == color) return;
+      progress = clamped;
+      arc.setColor(color);
+      invalidate();
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+      float half = stroke / 2f + 1f;
+      oval.set(half, half, getWidth() - half, getHeight() - half);
+      canvas.drawOval(oval, track);
+      if (progress > 0f) canvas.drawArc(oval, -90f, 360f * progress, false, arc);
+    }
+  }
 
   CookAssistant(Main m, List<List<Step>> dishes, List<String> names, List<Recipe> recipes,
       List<Integer> images, String planKey) {
@@ -167,13 +202,20 @@ final class CookAssistant {
     if (count == 0) bar = page;
     else {
       LinearLayout line = m.box(page, true);
+      if (m.theme.ringTimer) { line.setClipChildren(false); line.setClipToPadding(false); m.pad(line, 2, 2); }
       if (count > 1) m.label(line, count + " 项 ›  ", 14, m.theme.accent);
       bar = count == 1 ? line : strip(line);
+      if (m.theme.ringTimer && bar != line) { bar.setClipChildren(false); bar.setClipToPadding(false); m.pad(bar, 2, 2); }
       for (Step s : timers.keySet()) {
         if (labels.containsKey(s)) continue;
         LinearLayout item = m.box(bar, true);
         item.setLayoutParams(new LinearLayout.LayoutParams(count == 1 ? -1 : -2, -2));
-        m.bg(item, m.theme.accentSoft, 12);
+        if (m.theme.ringTimer) {
+          item.setBackground(m.theme.shape(m.theme.accentSoft, m.dp(12), m.theme.border, m.dp(1)));
+          item.setElevation(m.dp(2));
+        } else {
+          m.bg(item, m.theme.accentSoft, 12);
+        }
         m.pad(item, 10, 6);
         item.setMinimumHeight(m.dp(42));
         TextView name = m.label(item, "♨  " + s.dish + " · " + (s.waitOnly ? kind(s) : heading(s)), 15, m.theme.ink);
@@ -182,7 +224,9 @@ final class CookAssistant {
         name.setTypeface(Typeface.DEFAULT_BOLD);
         if (count == 1) m.grow(name);
         else name.setMaxWidth(m.dp(162));
-        labels.put(s, m.label(item, "", 19, m.theme.accent));
+        TextView t = m.label(item, "", 19, m.theme.accent);
+        t.setFontFeatureSettings("tnum");
+        labels.put(s, t);
         item.setOnClickListener(v -> jump(s));
         if (overview) m.action(item, "取消", false, () -> cancel(s));
         if (count > 1) bar.addView(new Space(m), m.dp(8), 1);
@@ -203,6 +247,10 @@ final class CookAssistant {
             boolean large = label == countdown;
             label.setText(large ? clock(left) : "  " + (left > 0 ? clock(left) : "待确认") + " ›");
             label.setTextColor(left <= 10 ? m.theme.danger : large ? m.theme.warm : m.theme.accent);
+            if (large && activeRing != null) {
+              float p = s.seconds > 0 ? (float) left / s.seconds : 0f;
+              activeRing.setState(p, left <= 10 ? m.theme.danger : m.theme.warm);
+            }
           }
           // 负值保留截止时刻，标记已经提醒，但仍须手动确认完成。
           if (end > 0 && left <= 0 && page.hasWindowFocus()) {
@@ -232,6 +280,7 @@ final class CookAssistant {
 
   void show() {
     save();
+    activeRing = null;
     LinearLayout head = m.kitchen(3, "做菜助手", m::planDay);
     LinearLayout page = m.page;
     page.setKeepScreenOn(true);
@@ -356,19 +405,44 @@ final class CookAssistant {
     center.setGravity(Gravity.CENTER_HORIZONTAL);
     if (completed) m.label(center, "✓ 已完成 · " + duration(s), 18, m.theme.accent);
     else {
-      countdown.setTextSize(58);
+      Runnable toggle = () -> {
+        if (timed) { cancel(s); return; }
+        timers.put(s, System.currentTimeMillis() + s.seconds * 1000L);
+        Step other = next(s);
+        jump(s.waitOnly && other != null ? other : s);
+      };
+      countdown.setFontFeatureSettings("tnum");
       countdown.setIncludeFontPadding(false);
       countdown.setTypeface(Typeface.DEFAULT_BOLD);
       countdown.setTextColor(m.theme.warm);
       countdown.setGravity(Gravity.CENTER);
       if (!timed) countdown.setText(clock(s.seconds));
-      center.addView(countdown, -1, -2);
-      TextView start = m.action(center, timed ? "取消计时" : "▶   开始计时", false, () -> {
-        if (timed) { cancel(s); return; }
-        timers.put(s, System.currentTimeMillis() + s.seconds * 1000L);
-        Step other = next(s);
-        jump(s.waitOnly && other != null ? other : s);
-      });
+      if (m.theme.ringTimer) {
+        FrameLayout dial = new FrameLayout(m);
+        RingTimerView ring = new RingTimerView(m, m.dp(9), m.theme.warmSoft, m.theme.warm);
+        activeRing = ring;
+        dial.addView(ring, -1, -1);
+        LinearLayout inner = m.box(null, false);
+        inner.setGravity(Gravity.CENTER);
+        countdown.setTextSize(34);
+        countdown.setSingleLine();
+        countdown.setAutoSizeTextTypeUniformWithConfiguration(20, 34, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        inner.addView(countdown, new LinearLayout.LayoutParams(m.dp(116), -2));
+        TextView sub = m.label(inner, s.waitOnly ? kind(s) : timed ? "计时中" : "点击开始", 12, m.theme.muted);
+        sub.setGravity(Gravity.CENTER);
+        dial.addView(inner, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        dial.setBackground(m.theme.ripple(Color.TRANSPARENT, m.dp(76), 0, 0));
+        dial.setContentDescription(timed ? "取消计时" : "开始计时");
+        dial.setOnClickListener(v -> toggle.run());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(m.dp(152), m.dp(152));
+        dlp.topMargin = m.dp(6);
+        dlp.bottomMargin = m.dp(8);
+        center.addView(dial, dlp);
+      } else {
+        countdown.setTextSize(58);
+        center.addView(countdown, -1, -2);
+      }
+      TextView start = m.action(center, timed ? "取消计时" : "▶   开始计时", false, toggle);
       start.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
       m.pad(start, 40, 8);
       start.setTextSize(19);

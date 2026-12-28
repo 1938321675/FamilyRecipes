@@ -145,7 +145,7 @@ final class Theme {
 
   void applyWindow(Window w) {
     w.setStatusBarColor(bg);
-    w.setNavigationBarColor(navBg);
+    w.setNavigationBarColor(floatingNav ? bgBottom : navBg);
     View decor = w.getDecorView();
     int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
     int flags = decor.getSystemUiVisibility();
@@ -192,5 +192,14 @@ final class Theme {
 
   Typeface titleTypeface() {
     return serifTitle ? Typeface.create(Typeface.SERIF, Typeface.BOLD) : Typeface.DEFAULT_BOLD;
+  }
+
+  // 0 肉蛋 / 1 蔬菜 / 2 水产 / 3 调料 / 4 其他；返回 {底色, 前景色}
+  int[] categoryColors(int group) {
+    int[][] light = {{0xffFCE6E2, 0xffB53D2A}, {0xffE3F1E5, 0xff2A6B3F},
+        {0xffE0EEF7, 0xff1F5E87}, {0xffFBF0DA, 0xff9A5B10}, {0xffEEECE8, 0xff5A5550}};
+    int[][] night = {{0xff3A2220, 0xffF2A194}, {0xff1E3326, 0xff8FD1A6},
+        {0xff1D2E3B, 0xff89C4EB}, {0xff382D1C, 0xffF0BE73}, {0xff2B2E36, 0xffB8BCC6}};
+    return (dark ? night : light)[(group >= 0 && group < 5) ? group : 4];
   }
 }
