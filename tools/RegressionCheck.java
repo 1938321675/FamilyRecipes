@@ -280,7 +280,109 @@ public class RegressionCheck {
     checkCookPlan(byId);
     checkVideoClean(byId);
     checkMultiSearch(byId);
+    checkAutoMenuAndFormat(byId);
+    checkParsePlainText(byId);
+    checkTagsAndQuickDish(byId);
+    checkBackupRemind();
     System.out.printf("REGRESSION RESULT: PASS=%d FAIL=%d%n", passed, failed);
     if (failed > 0) System.exit(1);
+  }
+
+  static void checkAutoMenuAndFormat(Map<Integer, Rec> byId) {
+    check(CookPlan.autoMenu(null, 0, new Random(1)).isEmpty(), "autoMenu null候选", "");
+    check(CookPlan.autoMenu(Collections.emptyList(), 1, new Random(1)).isEmpty(), "autoMenu 空库", "");
+    List<String[]> small = Collections.singletonList(new String[] {"a", "小炒", "0", "10"});
+    check(CookPlan.autoMenu(small, 1, new Random(1)).equals(Collections.singletonList("a")), "autoMenu 1道小库", "");
+    List<String[]> two = Arrays.asList(new String[] {"a", "小炒", "0", "10"}, new String[] {"b", "汤", "0", "20"});
+    check(CookPlan.autoMenu(two, 0, new Random(1)).size() == 2, "autoMenu 2道不超限", "");
+    List<String[]> cands = Arrays.asList(
+        new String[] {"s_old", "烧炖", "1", "40"}, new String[] {"s_new", "烧炖", "0", "45"},
+        new String[] {"c_old", "小炒", "1", "10"}, new String[] {"c_new1", "小炒", "0", "12"},
+        new String[] {"c_new2", "凉菜", "0", "8"}, new String[] {"c_slow", "小炒", "0", "35"},
+        new String[] {"t_old", "汤", "1", "30"}, new String[] {"t_new", "汤", "0", "15"},
+        new String[] {"m_fast", "主食", "0", "9"}
+    );
+    List<String> m0 = CookPlan.autoMenu(cands, 0, new Random(42));
+    check(m0.size() == 3 && new HashSet<>(m0).size() == 3, "autoMenu 两菜一汤3道去重", m0.toString());
+    check(m0.contains("s_new") && m0.contains("t_new") && !m0.contains("c_old"), "autoMenu 避开近期做过", m0.toString());
+    List<String> m1 = CookPlan.autoMenu(cands, 1, new Random(42));
+    check(m1.size() == 4 && new HashSet<>(m1).size() == 4, "autoMenu 三菜一汤4道去重", m1.toString());
+    check(m1.contains("s_new") && m1.contains("t_new") && !m1.contains("c_old"), "autoMenu 三菜避开近期", m1.toString());
+    List<String> m2 = CookPlan.autoMenu(cands, 2, new Random(42));
+    check(m2.size() == 2 && new HashSet<>(m2).size() == 2 && !m2.contains("c_slow") && m2.contains("t_new"),
+        "autoMenu 快手一人食偏好短耗时", m2.toString());
+    Rec r12 = byId.get(12);
+    Import.Detail d12 = Import.detail(r12.name(), r12.text, pagesOf(r12));
+    String fmt = Import.formatRecipeText(r12.name(), d12, r12.text, "少放盐更香");
+    check(fmt.startsWith("【" + r12.name() + "】") && fmt.contains("食材：") && fmt.contains("做法：")
+        && fmt.contains("我的复盘：\n少放盐更香"), "formatRecipeText 结构化+复盘", fmt);
+    String fmtFb = Import.formatRecipeText("简易煎蛋", new Import.Detail(), "锅热倒油\n\n打蛋煎熟", "下次加葱花");
+    check(fmtFb.contains("【简易煎蛋】") && fmtFb.contains("锅热倒油\n打蛋煎熟")
+        && fmtFb.contains("我的复盘：\n下次加葱花"), "formatRecipeText 空详情回退", fmtFb);
+    String fmtNull = Import.formatRecipeText(null, null, null, null);
+    eq(fmtNull, "【】", "formatRecipeText 全null安全");
+  }
+
+  static void checkParsePlainText(Map<Integer, Rec> byId) {
+    Import.ParsedText empty = Import.parsePlainText("");
+    check(empty.title.isEmpty() && "其他".equals(empty.category) && empty.foodCount == 0 && empty.stepCount == 0,
+        "parsePlainText 空文本", empty.title + "/" + empty.category);
+    Import.ParsedText nul = Import.parsePlainText("   \r\n  ");
+    check(nul.title.isEmpty() && nul.text.isEmpty() && nul.foodCount == 0 && nul.stepCount == 0,
+        "parsePlainText 纯空白", "");
+    String wechat = "蒜蓉西兰花\n食材：\n西兰花 1颗\n蒜 4瓣\n生抽 1勺\n做法：\n1. 西兰花切小朵焯水1分钟捞出。\n2. 蒜末炒香倒入西兰花和生抽翻炒出锅。\n#家常菜[话题]# #减脂餐";
+    Import.ParsedText pw = Import.parsePlainText(wechat);
+    check("蒜蓉西兰花".equals(pw.title) && pw.foodCount >= 3 && pw.stepCount >= 2
+        && !pw.text.contains("#家常菜") && !pw.text.contains("[话题]"),
+        "parsePlainText 公众号结构化去标签", pw.title + " f=" + pw.foodCount + " s=" + pw.stepCount);
+    Import.ParsedText stepsOnly = Import.parsePlainText("1. 热锅凉油下蛋液炒散。\n2. 倒入切块的西红柿翻炒2分钟加盐出锅。");
+    check(stepsOnly.stepCount >= 2 && !stepsOnly.text.isEmpty(), "parsePlainText 纯步骤", "s=" + stepsOnly.stepCount);
+    Rec r24 = byId.get(24), r27 = byId.get(27);
+    Import.ParsedText p24 = Import.parsePlainText(r24.text), p27 = Import.parsePlainText(r27.text);
+    check(!p24.text.isEmpty() && !p27.text.isEmpty(), "parsePlainText 合集文案非空", "");
+    for (Rec r : byId.values()) {
+      Import.ParsedText p = Import.parsePlainText(r.text);
+      check(p != null && p.foodCount >= 0 && p.stepCount >= 0 && p.category != null && !p.category.isEmpty(),
+          "parsePlainText 样本 #" + r.idx, "");
+      if (!r.text.trim().isEmpty()) check(!p.text.isEmpty(), "parsePlainText 非空正文 #" + r.idx, "");
+    }
+  }
+
+  static void checkTagsAndQuickDish(Map<Integer, Rec> byId) {
+    check(Recipe.splitTags(null).isEmpty() && Recipe.splitTags("").isEmpty()
+        && Recipe.splitTags(" ,，、;；#＃ ").isEmpty(), "splitTags 空与纯分隔符", "");
+    List<String> tags = Recipe.splitTags("#快手，下饭, 减脂、快手;夜宵；#减脂 ＃周末");
+    check(tags.equals(Arrays.asList("快手", "下饭", "减脂", "夜宵", "周末")), "splitTags 多分隔符去重保序", tags.toString());
+    check(CookPlan.estimateDishMinutes("空菜", "", "") == 0, "estimateDishMinutes 无步骤=0", "");
+    check(!CookPlan.isQuickDish(0) && !CookPlan.isQuickDish(-1) && CookPlan.isQuickDish(1)
+        && CookPlan.isQuickDish(15) && !CookPlan.isQuickDish(16), "isQuickDish 边界", "");
+    int qm = CookPlan.estimateDishMinutes("快手拌黄瓜", "1. 黄瓜拍碎切段。\n2. 加蒜末、生抽、香醋拌匀即可。", "");
+    check(CookPlan.isQuickDish(qm), "快手菜预计1..15分", "actual=" + qm);
+    Rec r12 = byId.get(12), r15 = byId.get(15);
+    int m12 = CookPlan.estimateDishMinutes(r12.name(), r12.text, r12.photoText);
+    int m15 = CookPlan.estimateDishMinutes(r15.name(), r15.text, r15.photoText);
+    check(m12 > 15 && !CookPlan.isQuickDish(m12), "#12 长耗时非快手", "actual=" + m12);
+    check(m15 > 15 && !CookPlan.isQuickDish(m15), "#15 长耗时非快手", "actual=" + m15);
+  }
+
+  static void checkBackupRemind() {
+    long day = 86400000L, now = 100L * day;
+    check(!Backup.shouldRemindBackup(0, 0, 0, 0, now), "提醒: 0道不提醒", "");
+    check(!Backup.shouldRemindBackup(4, 0, 0, 0, now), "提醒: 4道不提醒", "");
+    check(Backup.shouldRemindBackup(5, 0, 0, 0, now), "提醒: 5道从未备份提醒", "");
+    check(!Backup.shouldRemindBackup(5, now - 13 * day, 5, 0, now), "提醒: 13天不提醒", "");
+    check(Backup.shouldRemindBackup(5, now - 14 * day, 5, 0, now), "提醒: 14天整提醒", "");
+    check(!Backup.shouldRemindBackup(9, now - day, 5, 0, now), "提醒: 新增4道不提醒", "");
+    check(Backup.shouldRemindBackup(10, now - day, 5, 0, now), "提醒: 新增5道提醒", "");
+    check(!Backup.shouldRemindBackup(10, 0, 0, now + 1000, now), "提醒: 从未备份静默期不提醒", "");
+    check(!Backup.shouldRemindBackup(10, now - 20 * day, 5, now + 1, now), "提醒: 超期静默期不提醒", "");
+    check(Backup.shouldRemindBackup(10, now - 20 * day, 5, now, now), "提醒: 静默期刚好到期提醒", "");
+    check(Backup.shouldRemindBackup(10, now - 20 * day, 5, now - 1, now), "提醒: 静默期已过提醒", "");
+    eq(Backup.backupStatusText(0, 0, now), "尚未备份过", "备份文案: 从未备份");
+    eq(Backup.backupStatusText(now, 12, now), "上次备份：今天（共 12 道）", "备份文案: 今天");
+    eq(Backup.backupStatusText(now - (day - 1000), 12, now), "上次备份：今天（共 12 道）", "备份文案: 不足24h今天");
+    eq(Backup.backupStatusText(now + day, 12, now), "上次备份：今天（共 12 道）", "备份文案: 时钟回拨今天");
+    eq(Backup.backupStatusText(now - day, 8, now), "上次备份：1 天前（共 8 道）", "备份文案: 1天前");
+    eq(Backup.backupStatusText(now - 14 * day, 20, now), "上次备份：14 天前（共 20 道）", "备份文案: 14天前");
   }
 }

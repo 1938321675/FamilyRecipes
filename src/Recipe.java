@@ -26,6 +26,22 @@ final class Recipe {
   int cookCount(String key) { long[] e = cookLog.get(key); return e == null ? 0 : (int) e[0]; }
   long lastCooked(String key) { long[] e = cookLog.get(key); return e == null ? 0L : e[1]; }
 
+  int totalCookCount() {
+    int sum = 0;
+    for (long[] e : cookLog.values()) if (e != null && e[0] > 0) sum += (int) e[0];
+    return sum;
+  }
+
+  static List<String> splitTags(String tagText) {
+    if (tagText == null || tagText.trim().isEmpty()) return Collections.emptyList();
+    LinkedHashSet<String> out = new LinkedHashSet<>();
+    for (String part : tagText.split("[,，、;；\\s#＃]+")) {
+      String clean = part.trim();
+      if (!clean.isEmpty()) out.add(clean);
+    }
+    return new ArrayList<>(out);
+  }
+
   void setNote(String key, String value) throws Exception {
     String old = notes.get(key), clean = value == null ? "" : value.trim();
     if (clean.isEmpty()) notes.remove(key); else notes.put(key, clean);

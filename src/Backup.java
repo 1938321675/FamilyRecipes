@@ -13,6 +13,8 @@ import org.json.*;
 final class Backup {
   static final String FORMAT = "family-recipes-backup";
   static final int VERSION = 1;
+  static final long REMIND_INTERVAL_MS = 14L * 86400000L;
+  static final long SNOOZE_MS = 7L * 86400000L;
   private static final int BUF = 8192, MAX_JSON = 4 * 1024 * 1024, MAX_RECIPES = 10000, MAX_ENTRIES = 200000;
   private static final Pattern SAFE = Pattern.compile("[A-Za-z0-9._-]+");
   private static final Pattern BAD_FILE = Pattern.compile("[\\\\/:*?\"<>|\\p{Cntrl}]+");
@@ -55,6 +57,19 @@ final class Backup {
 
   static boolean safeRecipeFile(String s) {
     return safeName(s) && ("recipe.json".equals(s) || "video.mp4".equals(s) || (s.endsWith(".pic") && s.length() > 4));
+  }
+
+  static boolean shouldRemindBackup(int recipeCount, long lastBackupAt, int lastBackupCount, long snoozeUntil, long nowMs) {
+    if (recipeCount < 5 || nowMs < snoozeUntil) return false;
+    if (lastBackupAt <= 0) return true;
+    return nowMs - lastBackupAt >= REMIND_INTERVAL_MS || recipeCount - lastBackupCount >= 5;
+  }
+
+  static String backupStatusText(long lastBackupAt, int lastBackupCount, long nowMs) {
+    if (lastBackupAt <= 0) return "尚未备份过";
+    long days = Math.max(0L, (nowMs - lastBackupAt) / 86400000L);
+    return days == 0 ? "上次备份：今天（共 " + lastBackupCount + " 道）"
+        : "上次备份：" + days + " 天前（共 " + lastBackupCount + " 道）";
   }
 
   static int export(List<File> dirs, OutputStream rawOut, BiConsumer<Integer, Integer> progress) throws Exception {

@@ -32,7 +32,8 @@ public class Main extends Activity {
   static volatile boolean inForeground;
   volatile boolean bookDirty = true;
 
-  void markBookDirty() { bookDirty = true; }
+  final Map<String, Integer> estMinsCache = new HashMap<>();
+  void markBookDirty() { bookDirty = true; estMinsCache.clear(); }
 
   private static android.util.LruCache<String, Bitmap> createThumbCache() {
     int sizeKb = Math.max(4 * 1024, Math.min(24 * 1024, (int) (Runtime.getRuntime().maxMemory() / 1024 / 8)));
@@ -45,14 +46,17 @@ public class Main extends Activity {
   File root;
   LinearLayout page;
   Runnable back;
-  String query = "", homeType = "全部";
+  String query = "", homeType = "全部", homeTag = "";
+  int homeSort, heroIndex;
   boolean favorites, busy;
-  int heroIndex;
   TextView todayBadge;
   Recipe draft, videoPreview, exporting;
   LinearLayout backupListBox;
+  Runnable refreshBackupUi;
   static final Uri DOWNLOADS_URI = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload");
-  static final String BACKUP_PREFS = "backup_history", BACKUP_DIR = "家常菜谱";
+  static final String BACKUP_PREFS = "backup_history", BACKUP_DIR = "家常菜谱",
+      KEY_LAST_BACKUP_AT = "last_full_backup_at", KEY_LAST_BACKUP_COUNT = "last_full_backup_count",
+      KEY_BACKUP_SNOOZE = "backup_remind_snooze_until";
   EditText name, body, tag;
   LinearLayout pics, pictureBar;
   final ArrayDeque<ArrayList<String>> imageHistory = new ArrayDeque<>();
@@ -155,6 +159,7 @@ public class Main extends Activity {
   void show(View content, Runnable prev) {
     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     backupListBox = null;
+    refreshBackupUi = null;
     back = prev;
     theme.applyBackground(content);
     content.setOnApplyWindowInsetsListener(
@@ -564,9 +569,17 @@ public class Main extends Activity {
     View favorite = glyph(head, favorites ? 6 : 5, favorites ? theme.warm : theme.ink, 25, favorites ? "查看全部" : "只看收藏");
     favorite.setOnClickListener(v -> { favorites = !favorites; home(); });
     glyph(head, 9, theme.accent, 27, "导入菜谱").setOnClickListener(v -> addPage());
-    View settings = glyph(head, 12, theme.ink, 24, "设置");
-    ((LinearLayout.LayoutParams) settings.getLayoutParams()).rightMargin = dp(4);
-    settings.setOnClickListener(v -> settingsPage());
+    FrameLayout settingsBox = new FrameLayout(this);
+    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(30), dp(30));
+    slp.leftMargin = dp(9); slp.rightMargin = dp(1);
+    head.addView(settingsBox, slp);
+    settingsBox.addView(drawing(12, theme.ink), new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+    if (needBackupRemind()) {
+      View dot = new View(this); bg(dot, theme.warm, 4);
+      settingsBox.addView(dot, new FrameLayout.LayoutParams(dp(7), dp(7), Gravity.TOP | Gravity.END));
+    }
+    settingsBox.setContentDescription("设置");
+    settingsBox.setOnClickListener(v -> settingsPage());
     LinearLayout field = box(page, true);
     field.setBackground(theme.shape(theme.surface, dp(11), theme.border, dp(1)));
     glyph(field, 4, theme.muted, 19, "搜索");
@@ -612,6 +625,7 @@ public class Main extends Activity {
       homeType = type;
       refresh.run();
     });
+    sortTagBar(page, refresh);
     page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     refresh.run();
     final Runnable[] pendingSearch = new Runnable[1];
@@ -629,6 +643,73 @@ public class Main extends Activity {
             search.postDelayed(pendingSearch[0], 150);
           }
         });
+  }
+
+  private void chipStyle(TextView v, boolean on) {
+    v.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+    v.setTextColor(on ? theme.accent : theme.muted);
+    v.setBackground(theme.ripple(on ? theme.accentSoft : theme.surface, dp(12),
+        on ? theme.accent : theme.border, dp(1)));
+  }
+
+  private List<String> allTags() {
+    LinkedHashSet<String> tags = new LinkedHashSet<>();
+    for (Recipe r : book) tags.addAll(Recipe.splitTags(r.tag));
+    return new ArrayList<>(tags);
+  }
+
+  private int estMins(Recipe r, String[] dish) {
+    String key = dish == null ? r.dir.getName() : dish[3];
+    Integer v = estMinsCache.get(key);
+    if (v != null) return v;
+    int mins = dish == null ? CookPlan.estimateDishMinutes(r.name(), r.text, r.photoText())
+        : CookPlan.estimateDishMinutes(dish[0], dish[1], "");
+    estMinsCache.put(key, mins);
+    return mins;
+  }
+
+  private void sortTagBar(LinearLayout parent, Runnable refresh) {
+    List<String> tags = allTags();
+    if (!homeTag.isEmpty() && !tags.contains(homeTag)) homeTag = "";
+    HorizontalScrollView scroll = new HorizontalScrollView(this);
+    scroll.setHorizontalScrollBarEnabled(false);
+    parent.addView(scroll, -1, -2);
+    LinearLayout row = box(null, true);
+    row.setPadding(0, dp(2), 0, dp(6));
+    scroll.addView(row);
+    String[] modes = {"最新", "最常做", "15分快手"};
+    List<TextView> sBtns = new ArrayList<>(), tBtns = new ArrayList<>();
+    for (int i = 0; i < modes.length; i++) {
+      final int mode = i;
+      TextView b = label(row, modes[i], 12, theme.muted); pad(b, 10, 4);
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+      lp.rightMargin = dp(6); b.setLayoutParams(lp);
+      chipStyle(b, homeSort == mode);
+      b.setOnClickListener(v -> {
+        if (homeSort == mode) return;
+        homeSort = mode;
+        for (int j = 0; j < sBtns.size(); j++) chipStyle(sBtns.get(j), j == mode);
+        refresh.run();
+      });
+      sBtns.add(b);
+    }
+    if (!tags.isEmpty()) {
+      View div = new View(this); div.setBackgroundColor(theme.divider);
+      LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(1), dp(14));
+      dlp.setMargins(dp(2), 0, dp(8), 0); row.addView(div, dlp);
+      for (String t : tags) {
+        TextView b = label(row, "#" + t, 12, theme.muted); pad(b, 10, 4);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.rightMargin = dp(6); b.setLayoutParams(lp); b.setTag(t);
+        chipStyle(b, homeTag.equals(t));
+        b.setOnClickListener(v -> {
+          homeTag = homeTag.equals(t) ? "" : t;
+          for (TextView tb : tBtns) chipStyle(tb, tb.getTag().equals(homeTag));
+          refresh.run();
+        });
+        tBtns.add(b);
+      }
+    }
   }
 
   private List<Recipe> heroCandidates() {
@@ -715,15 +796,23 @@ public class Main extends Activity {
     String q = query.trim().toLowerCase(Locale.ROOT);
     Map<String, Runnable> pickUpdaters = new HashMap<>();
     Runnable[] heroRefresh = new Runnable[1];
-    if (theme.heroCard && q.isEmpty() && !favorites && homeType.equals("全部") && book.size() >= 2) {
+    if (theme.heroCard && q.isEmpty() && !favorites && homeType.equals("全部")
+        && homeSort == 0 && homeTag.isEmpty() && book.size() >= 2) {
       FrameLayout heroSlot = new FrameLayout(this);
       noClip(heroSlot);
       p.addView(heroSlot, -1, -2);
       renderHero(heroSlot, count, heroCandidates(), pickUpdaters, heroRefresh);
     }
-    for (Recipe r : book) {
+    List<Recipe> ordered = book;
+    if (homeSort == 1) {
+      ordered = new ArrayList<>(book);
+      ordered.sort((a, b) -> Integer.compare(b.totalCookCount(), a.totalCookCount()));
+    }
+    for (Recipe r : ordered) {
+      if (!homeTag.isEmpty() && !Recipe.splitTags(r.tag).contains(homeTag)) continue;
       List<String[]> ds = r.children();
       List<String[]> rows = matches(r, ds, q, homeType, favorites);
+      if (homeSort == 2) rows.removeIf(d -> !CookPlan.isQuickDish(estMins(r, d)));
       for (String[] dish : rows) {
         boolean collection = dish == null && !ds.isEmpty();
         String display = dish == null ? r.name() : dish[0];
@@ -788,6 +877,13 @@ public class Main extends Activity {
           if (dish != null) sub += " · " + r.name();
           else if (!r.tag.isEmpty() && !type.equals(r.tag)) sub += "  " + r.tag;
         }
+        if (homeSort == 1) {
+          int cc = dish == null ? r.totalCookCount() : r.cookCount(dish[4]);
+          if (cc > 0) sub = "已做 " + cc + " 次" + (sub.isEmpty() ? "" : " · " + sub);
+        } else if (homeSort == 2) {
+          int m = estMins(r, dish);
+          if (m > 0) sub = "约 " + m + " 分钟" + (sub.isEmpty() ? "" : " · " + sub);
+        }
         if (!sub.isEmpty()) {
           TextView category = label(tools, sub, theme.framedCard ? 11 : 12, theme.muted);
           category.setMaxLines(1);
@@ -844,6 +940,8 @@ public class Main extends Activity {
         query = "";
         favorites = false;
         homeType = "全部";
+        homeSort = 0;
+        homeTag = "";
         home();
       });
     }
@@ -1459,7 +1557,7 @@ public class Main extends Activity {
       if (key.endsWith("#all") || r == null) continue;
       boolean child = item.length > 3; String dish = child ? item[3] : item[0];
       long last = r.lastCooked(child ? item[5] : "");
-      int est = CookPlan.totalMinutes(CookPlan.schedule(Collections.singletonList(CookPlan.parse(dish, item[1], child ? "" : r.photoText()))));
+      int est = CookPlan.estimateDishMinutes(dish, item[1], child ? "" : r.photoText());
       candidates.add(new String[] {key, child ? Import.type(dish, item[1]) : r.type(dish), last > 0 && now - last < 259200000L ? "1" : "0", String.valueOf(est)});
     }
     if (candidates.isEmpty()) { say("先添加几道菜谱再来配一桌吧"); return; }
@@ -2545,9 +2643,51 @@ public class Main extends Activity {
     }
   }
 
+  private boolean needBackupRemind() {
+    SharedPreferences sp = getSharedPreferences(BACKUP_PREFS, MODE_PRIVATE);
+    return Backup.shouldRemindBackup(book.size(), sp.getLong(KEY_LAST_BACKUP_AT, 0L),
+        sp.getInt(KEY_LAST_BACKUP_COUNT, 0), sp.getLong(KEY_BACKUP_SNOOZE, 0L), System.currentTimeMillis());
+  }
+
+  private void recordFullBackup(int count) {
+    getSharedPreferences(BACKUP_PREFS, MODE_PRIVATE).edit()
+        .putLong(KEY_LAST_BACKUP_AT, System.currentTimeMillis())
+        .putInt(KEY_LAST_BACKUP_COUNT, count)
+        .remove(KEY_BACKUP_SNOOZE).apply();
+  }
+
+  private String backupStatus() {
+    SharedPreferences sp = getSharedPreferences(BACKUP_PREFS, MODE_PRIVATE);
+    return Backup.backupStatusText(sp.getLong(KEY_LAST_BACKUP_AT, 0L),
+        sp.getInt(KEY_LAST_BACKUP_COUNT, 0), System.currentTimeMillis());
+  }
+
+  private void addBackupRemindCard(Runnable refresh) {
+    if (!needBackupRemind()) return;
+    LinearLayout boxCard = box(page, false);
+    boxCard.setBackground(theme.shape(theme.warmSoft, dp(12), theme.warm, dp(1)));
+    pad(boxCard, 12, 10);
+    ((LinearLayout.LayoutParams) boxCard.getLayoutParams()).bottomMargin = dp(10);
+    label(boxCard, "备份提醒：" + backupStatus(), 14, theme.warmInk).setTypeface(Typeface.DEFAULT_BOLD);
+    label(boxCard, "建议定期导出备份，避免换机或误删丢失菜谱与图片。", 12, theme.muted);
+    gap(boxCard, 8);
+    LinearLayout btns = box(boxCard, true);
+    TextView go = action(btns, "立即备份", true, () -> startExport(null));
+    pad(go, 12, 6); go.setMinHeight(dp(34)); go.setTextSize(13);
+    btns.addView(new Space(this), dp(8), 1);
+    TextView snooze = action(btns, "7 天后再提醒", false, () -> {
+      getSharedPreferences(BACKUP_PREFS, MODE_PRIVATE).edit()
+          .putLong(KEY_BACKUP_SNOOZE, System.currentTimeMillis() + Backup.SNOOZE_MS).apply();
+      refresh.run();
+    });
+    pad(snooze, 12, 6); snooze.setMinHeight(dp(34)); snooze.setTextSize(13);
+  }
+
   private void settingsPage() {
     screen(this::home);
+    refreshBackupUi = this::settingsPage;
     bar("设置", this::home);
+    addBackupRemindCard(this::settingsPage);
     LinearLayout head = box(page, true);
     TextView themeHeading = label(head, "外观主题", 18, theme.ink);
     themeHeading.setTypeface(Typeface.DEFAULT_BOLD);
@@ -2571,7 +2711,7 @@ public class Main extends Activity {
     View rule = new View(this);
     rule.setBackgroundColor(theme.divider);
     group.addView(rule, -1, dp(1));
-    settingsRow(group, "备份与恢复", "导出或恢复本机菜谱、图片与视频", this::backupPage);
+    settingsRow(group, "备份与恢复", backupStatus(), this::backupPage);
     gap(page, 22);
     String ver = versionName();
     TextView foot = label(page, "家常菜谱" + (ver.isEmpty() ? "" : "  v" + ver), 13, theme.muted);
@@ -2580,7 +2720,9 @@ public class Main extends Activity {
 
   private void backupPage() {
     screen(this::settingsPage);
+    refreshBackupUi = this::backupPage;
     bar("备份与恢复", this::settingsPage);
+    addBackupRemindCard(this::backupPage);
     int photos = 0;
     for (Recipe r : book) photos += r.images.size();
     LinearLayout summary = card(page);
@@ -2641,9 +2783,11 @@ public class Main extends Activity {
         ContentValues done = new ContentValues();
         done.put(MediaStore.Downloads.IS_PENDING, 0);
         cr.update(uri, done, null, null);
+        if (one == null) recordFullBackup(count);
         String actualName = queryMeta(uri, fileName)[0];
         return () -> {
-          if (backupListBox != null) refreshBackupList();
+          if (refreshBackupUi != null) refreshBackupUi.run();
+          else if (backupListBox != null) refreshBackupList();
           showExportDone(uri, actualName, count, "下载/" + BACKUP_DIR + "/" + actualName);
         };
       } catch (Exception e) {
@@ -2700,11 +2844,13 @@ public class Main extends Activity {
           if (!isDestroyed()) p.setMessage("正在导出菜谱  " + d + " / " + t);
         }));
       }
+      if (one == null) recordFullBackup(count);
       String[] meta = queryMeta(uri, fallbackName);
       String name = meta[0];
       recordBackupHistory(uri, name, Long.parseLong(meta[1]), System.currentTimeMillis());
       return () -> {
-        if (backupListBox != null) refreshBackupList();
+        if (refreshBackupUi != null) refreshBackupUi.run();
+        else if (backupListBox != null) refreshBackupList();
         showExportDone(uri, name, count, name);
       };
     });

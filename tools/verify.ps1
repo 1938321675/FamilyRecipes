@@ -17,13 +17,14 @@ try {
         (Join-Path $root 'src\Import.java'),
         (Join-Path $root 'src\CookPlan.java'),
         (Join-Path $root 'src\Recipe.java'),
+        (Join-Path $root 'src\Backup.java'),
         (Join-Path $root 'src\LocalOcr.java'),
         (Join-Path $root 'src\VideoFrames.java'),
         (Join-Path $PSScriptRoot 'RegressionCheck.java')
     )
     & "$java\javac.exe" -encoding UTF-8 --release 8 -cp "$android;$out\classes.jar" -d $out @sources
     if($LASTEXITCODE -ne 0){ throw "javac failed: $LASTEXITCODE" }
-    & "$java\java.exe" "-Dfile.encoding=UTF-8" -cp $out cn.family.cookbook.RegressionCheck (Join-Path $PSScriptRoot 'samples.tsv')
+    & "$java\java.exe" "-Dfile.encoding=UTF-8" -cp "$out;$android" cn.family.cookbook.RegressionCheck (Join-Path $PSScriptRoot 'samples.tsv')
     $code=$LASTEXITCODE
 } finally {
     if(Test-Path $out){ Remove-Item -LiteralPath $out -Recurse -Force }

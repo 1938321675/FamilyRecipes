@@ -449,6 +449,16 @@ final class CookPlan {
     return (total + 59) / 60;
   }
 
+  static int estimateDishMinutes(String dish, String text, String photoText) {
+    List<Step> steps = parse(dish == null ? "" : dish, text == null ? "" : text, photoText == null ? "" : photoText);
+    if (steps.isEmpty() || (steps.size() == 1 && "请参照原菜谱补充做法".equals(steps.get(0).text))) return 0;
+    return totalMinutes(schedule(Collections.singletonList(steps)));
+  }
+
+  static boolean isQuickDish(int minutes) {
+    return minutes > 0 && minutes <= 15;
+  }
+
   static int savedMinutes(List<Step> plan) {
     int total = 0, serial = 0;
     for (Step s : plan) {
