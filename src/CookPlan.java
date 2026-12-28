@@ -30,7 +30,7 @@ final class CookPlan {
 
   private static final String NUMBER = "(?:[0-9]{1,5}(?:\\.[0-9]+)?|半|[一二两三四五六七八九十]{1,3})";
   private static final Pattern TIME = Pattern.compile("(?:" + NUMBER + "\\s*[-~～至到—]\\s*)?(" + NUMBER
-      + ")\\s*个?\\s*(半?小时半?|分钟半?|秒钟?|分(?!量|成|开|之|熟))");
+      + ")\\s*个?\\s*(半?小时半?|分钟半?|min(?![a-zA-Z])|秒钟?|sec(?![a-zA-Z])|分(?!量|成|开|之|熟))", Pattern.CASE_INSENSITIVE);
   private static final Pattern WAIT = Pattern.compile("腌(?!制?[好过完料菜的])制?|浸泡|泡发|泡(?=水|在|入|软|\\s*"
       + NUMBER + ")|静置|醒面|发酵|冷藏|晾凉");
   private static final Pattern NO_WAIT = Pattern.compile("(?:无需|不用|不需[要]?|不要|不必|免|不)(?:再|提前)?(?:腌制?|浸泡?|泡发?|静置|醒面|发酵|冷藏|晾凉)");
@@ -53,12 +53,12 @@ final class CookPlan {
   private static final Pattern ACTION = Pattern.compile("[洗切剁拍拌搅揉抓捞沥倒淋撒捣煮焯炒煎煸炖炸烤蒸焖烫烧腌浸泡撇熬煲剖挖撕剥掰削剪冲漂淘滤筛划]|刮(?!油|脂)|水开|沸腾|^加|^下(?!面|次|一步)|^放盐|[转改]小火"
       + "|改刀|勾芡|回锅|复炸|熄火|留底油|装碗|揭盖|开盖|备用"
       + "|备料|备菜|准备|去皮|去瓤|去籽|打散|打发|加盐|加水|加入|放入|下入|入锅|下锅|热锅|热油|开火|关火|调味|收汁|出锅|装盘|盛出|盛入"
-      + "|翻面|裹粉|抹匀|码放|摆盘|盖盖|盖上|取出|挤干|控水|调匀|调汁|调酱|翻拌|炒熟|定型|断生");
-  private static final Pattern PROMO = Pattern.compile(".*(?:点赞|收藏|关注|转发|强烈推荐|赶紧学|太好吃|超好吃|一学就会|这样做|这样炒|这样煮|这样炖|分享一道|低卡低脂|清热|祛湿|刮油|解腻|减脂|营养丰富|美容养颜|开胃下饭|下饭神器|口感[脆嫩爽滑鲜]|全家都爱|大人小孩).*");
+      + "|翻面|裹粉|裹(?!满|匀)|抹匀|码放|摆盘|盖盖|盖上|取出|挤干|控水|调匀|调汁|调酱|翻拌|炒熟|定型|断生|放点|放少许|浇");
+  private static final Pattern PROMO = Pattern.compile(".*(?:点赞|收藏|关注|转发|强烈推荐|赶紧学|太好吃|超好吃|一学就会|这样做|这样炒|这样煮|这样炖|分享一道|低卡低脂|清热|祛湿|刮油|解腻|减脂|营养丰富|美容养颜|开胃下饭|下饭神器|口感[脆嫩爽滑鲜]|全家都爱|大人小孩|适合周末|更适合|问题往往|不仅不腥不老|气血是人体的根本|气xue是人体的根本|真的不是夸张|一会儿就被夹光|越吃越上头|一定要试试|厨房小白也能|今晚配饭|想喝点热乎|你更爱|夏天的快乐|甜咸不腻|尝?试新菜的过程|简单，上手快|口感嫩到脱骨|虾肉Q弹多汁|配米饭我都能多干|拌着?米饭|巨下饭|记得多留|杏鲍菇口感厚实|炒出来不老不柴|先炒[:：]|这样.*不需要焯水|不用放料酒).*");
   private static final Pattern PURE_INGREDIENT = Pattern.compile("^(?:少量|少许|适量|若干).*");
-  private static final Pattern COOK_OP = Pattern.compile("[加放倒淋撒拌抓切洗炒煮炖蒸煎炸烤焖捞沥挤打热留关出盛装焯腌泡剖挖撕剥掰削剪冲]|刮(?!油|脂)");
+  private static final Pattern COOK_OP = Pattern.compile("[加放倒淋撒拌抓切洗炒煮炖蒸煎炸烤焖捞沥挤打热留关出盛装焯腌泡剖挖撕剥掰削剪冲裹]|刮(?!油|脂)");
   private static final Pattern SHORT_LEAD = Pattern.compile("(?:(?:锅内|锅中)?(?:留底油|热锅|热油|少油|放油|倒油)|加入?|放入?|加盐|倒入?|撒入?|淋入?|下(?!面|次|一步)).*");
-  private static final Pattern SPLIT_NUM = Pattern.compile("(?m)^[ \\t]*(?:步骤\\s*)?(?:([①-⑳])|第([一二三四五六七八九十0-9]+)步|([0-9]{1,2})(?:[.．](?![0-9])|[、:：)）]))[ \\t]*");
+  private static final Pattern SPLIT_NUM = Pattern.compile("(?m)^[ \\t]*(?:步骤\\s*)?(?:([①-⑳])|第([一二三四五六七八九十0-9]+)步|([0-9]{1,2})(?:[.．](?![0-9])|[、:：)）]|\\uFE0F?\\u20E3))[ \\t]*");
 
   private static final Pattern SIMMER = Pattern.compile("[炖煲]|慢煮|小火(?:熬|煮)|熬汤|煮汤");
   private static final Pattern HANDS = Pattern.compile("[焯炒煎炸搅翻撇]|收汁|大火|烧开|煮开|煮沸|沸腾|看火|看守|不停|不断");
@@ -158,8 +158,8 @@ final class CookPlan {
       }
       if (!steps.isEmpty()) break;
     }
-    if (steps.isEmpty() && photoText != null) split(steps, dish, photoText);
     if (steps.isEmpty() && text != null) split(steps, dish, text);
+    if (steps.isEmpty() && photoText != null) split(steps, dish, photoText);
     if (steps.isEmpty()) steps.add(new Step(dish, "请参照原菜谱补充做法", 10, false, true));
     boolean soup = dish.contains("汤");
     for (Step step : steps) soup |= SIMMER.matcher(step.text).find();
@@ -196,17 +196,48 @@ final class CookPlan {
     String[] lines = body.split("[\\r\\n]+");
     int from = 0;
     for (int i = 0; i < lines.length; i++)
-      if (Import.METHOD.matcher(lines[i].trim()).matches()) from = i + 1;
+      if (Import.METHOD.matcher(Import.stripDecor(lines[i])).matches()) from = i + 1;
     StringBuilder trimmed = new StringBuilder();
+    boolean skipHead = false, inFood = false;
     for (int i = from; i < lines.length; i++) {
-      String line = lines[i].trim();
-      if (Import.END.matcher(line).matches()) break;
+      String raw = lines[i].trim();
+      String line = Import.stripDecor(raw);
+      if (line.isEmpty() || line.matches("^[（(]?[#＃].*")) continue;
+      if (line.matches("^[0-9一二两三四五六七八九十~～至–-]+\\s*人份?配餐量.*")) {
+        inFood = false;
+        continue;
+      }
+      if (Import.END.matcher(line).matches()) {
+        if (trimmed.length() > 0) break;
+        skipHead = true;
+        inFood = false;
+        continue;
+      }
       if (Import.EMOJI_LINE.matcher(line).matches()) {
         if (trimmed.length() > 0 && !ACTION.matcher(line).find() && !HOT.matcher(line).find()) break;
         continue;
       }
+      if (Import.FOOD.matcher(line).matches()) {
+        if (trimmed.length() > 0 && inFood) continue;
+        if (trimmed.length() == 0) { inFood = true; skipHead = false; continue; }
+      }
+      if (skipHead) {
+        if (SPLIT_NUM.matcher(line).find() || Import.METHOD.matcher(line).matches()) skipHead = false;
+        else continue;
+      }
+      if (inFood) {
+        if (SPLIT_NUM.matcher(line).find() || (!raw.equals(line) && (ACTION.matcher(line).find() || HOT.matcher(line).find()))
+            || (line.length() > 16 && (ACTION.matcher(line).find() || HOT.matcher(line).find()))) inFood = false;
+        else continue;
+      }
+      if (line.matches(".*[？?].*") && (trimmed.length() == 0 || i >= lines.length - 4)) continue;
+      // 跳过带前置装饰符的短小标题（如“🔥 单面定型3分钟再翻”），避免与正文重复计时。
+      if (!raw.equals(line) && line.length() <= 14 && !line.matches(".*[。；;]$")
+          && !SPLIT_NUM.matcher(line).find() && i + 1 < lines.length
+          && !lines[i + 1].trim().isEmpty() && !Import.END.matcher(Import.stripDecor(lines[i + 1])).matches())
+        continue;
       if (trimmed.length() > 0) trimmed.append('\n');
-      trimmed.append(lines[i]);
+      trimmed.append(line);
     }
     body = trimmed.toString();
     // 图片可能从中间一页开始，编号不连续时仍保留各段边界；从第 1 步开始则丢弃前言段。
@@ -242,16 +273,19 @@ final class CookPlan {
     group = group.replaceAll("(?m)^[ \\t]*【?(?:食材清单|食材准备|准备食材|所需食材|食材|用料|材料|主料|配料|辅料|调料|调味料|腌料)】?[ \\t]*(?:[:：](?![^。；;\\r\\n]*(?:洗净|切[片段丝块末丁]|抓匀|拌匀|翻炒))[^。；;\\r\\n]*?(?=做法|步骤|[。；;]|$)|$)", "");
     // 连写的“腌制20分钟后焯水30秒”也要分开，保留“1小时30分钟”等连续时长。
     group = group.replaceAll("[\\r\\n]+\\s*(?=" + TIME + ")", "");
-    String[] clauses = group.split("[，,。；;！!\\r\\n]+|然后|接着|后(?=[将把放加倒切洗焯煮炒腌捞下浸取蒸煎烤撇])"
+    String[] clauses = group.split("[，,。；;！!\\r\\n]+|然后|接着|(?<!最)后(?=[将把放加倒切洗焯煮炒腌捞下浸取蒸煎烤撇])"
         + "|(?<=烧开|煮开|煮沸|沸腾|浮沫|水开)后?(?=转|改|小火|慢炖|炖|煲|撇)"
         + "|(?<=分钟|小时|秒钟|秒)\\s*(?:之?后)?再?\\s*(?=[捞取倒放加焯煮炒煎蒸烤切洗拌下入装出关盛焖炖腌浸泡翻转撇])");
     String pending = "";
     for (int idx = 0; idx < clauses.length; idx++) {
-      String line = clauses[idx].trim().replaceFirst("^【?(?:做法|步骤|制作步骤|烹饪步骤|做法步骤|制作方法|制作过程)】?[:：]?\\s*", "");
-      if (line.isEmpty() || line.startsWith("#") || line.equals(dish)) continue;
+      String line = Import.stripDecor(clauses[idx]).replaceFirst("^【?(?:做法|步骤|制作步骤|烹饪步骤|做法步骤|制作方法|制作过程)】?[:：]?\\s*", "")
+          .replaceAll("\\s*[#＃][^#＃\\r\\n]+[#＃]?\\s*", "").trim();
+      if (line.isEmpty() || line.matches("^[（(]?[#＃].*") || line.equals(dish)
+          || line.startsWith(dish + "丨") || line.startsWith(dish + "|")) continue;
       if (Import.METHOD.matcher(line).matches() || Import.FOOD.matcher(line).matches()
           || Import.END.matcher(line).matches() || Import.EMOJI_LINE.matcher(line).matches()
           || PROMO.matcher(line).matches()) continue;
+      if (line.matches(".*[？?].*")) continue;
       if (pending.isEmpty() && line.matches("(?:泡椒|泡菜|炒菜油|烧烤料|蒸鱼豉油)\\s*(?:适量|少许|[0-9.一二三四五六七八九十半]+(?:克|勺|个|g|ml))?")) continue;
       if (pending.isEmpty() && PURE_INGREDIENT.matcher(line).matches() && !COOK_OP.matcher(line).find()) continue;
       // 相邻编号也可能只是在描述上一步快炒的终点，不再启动一次计时。
@@ -335,9 +369,9 @@ final class CookPlan {
     Matcher time = TIME.matcher(line);
     double seconds = 0;
     while (time.find()) {
-      String unit = time.group(2);
+      String unit = time.group(2).toLowerCase(Locale.ROOT);
       double n = number(time.group(1)) + (unit.contains("半") ? 0.5 : 0);
-      seconds += n * (unit.contains("小时") ? 3600 : unit.startsWith("分") ? 60 : 1);
+      seconds += n * (unit.contains("小时") ? 3600 : (unit.startsWith("分") || unit.equals("min")) ? 60 : 1);
     }
     return (int) Math.ceil(seconds);
   }

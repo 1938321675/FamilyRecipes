@@ -214,15 +214,25 @@ final class Import {
     throw new IOException("视频跳转次数过多");
   }
 
-  private static final String HEADING = "^(?:[一二三四五六七八九十0-9]+[、.．]\\s*)?【?";
+  static String stripDecor(String raw) {
+    if (raw == null) return "";
+    String t = raw.replace('\u00a0', ' ').replace('\u3000', ' ').replace("\u200b", "")
+        .replace("\uFE0F", "").replace("\uFE0E", "").trim();
+    return t.replaceFirst("^[^\\p{IsHan}0-9A-Za-z①-⑳\\[#【（(*•·\\-]+\\s*", "").trim();
+  }
+
+  private static final String HEADING = "^(?:[一二三四五六七八九十0-9]+[、.．｜|]\\s*)?【?";
   static final Pattern FOOD = Pattern.compile(HEADING
-      + "(食材准备|准备食材|所需食材|食材|用料|材料|主料|配料|辅料|调料|调味料|腌料)】?\\s*(?:[：:]\\s*(.*))?$");
+      + "(食材准备|准备食材|所需食材|准备调味品|两人份?食材|食材|用料|材料|主料|配料|辅料|调料|调味料|调味品|调味|腌料|红烧汁)"
+      + "(?:[（(][^）)]*[）)])?】?\\s*(?:[｜|]([^：:]*))?(?:[：:]\\s*(.*))?$");
   static final Pattern METHOD = Pattern.compile(HEADING
-      + "(?:制作步骤|烹饪步骤|做法步骤|详细步骤|具体步骤|简单步骤|操作步骤|步骤|做法|制作方法|制作过程)"
+      + "(?:制作步骤|烹饪步骤|做法步骤|详细步骤|具体步骤|简单步骤|简易步骤|步骤简单|操作步骤|步骤|做法|制作方法|制作过程)"
       + "(?:如下|说明|简单|教程|超简单|详解|来了)?】?\\s*[：:]?$");
   static final Pattern END = Pattern.compile(HEADING
-      + "(?:小贴士|小技巧|注意事项|温馨提示|提示|小窍门|总结|特点|亮点|优势|功效|营养价值|口感特点|小\\s*Tips|Tips|结语|互动)】?(?:[：:].*)?$"
+      + "(?:小贴士|小提示|贴士|小技巧|制作小技巧|烹饪技巧|技巧|注意事项|注意点|温馨提示|提示|好吃秘诀|秘诀|小窍门|窍门|总结|经验总结|特点|亮点|营养亮点|适合人群|出锅标准|宝宝吃法|减脂友好|家庭聚餐|优势|功效|营养价值|口感特点|小\\s*Tips|Tips|结语|互动)】?(?:[：:].*)?$"
       + "|^#.*|^【?(?:低卡低脂|营养功效|减脂必备|温馨互动)】?(?:[：:].*)?$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern TAIL_CHAT = Pattern.compile(
+      ".*(?:真的不是夸张|一会儿就被夹光|越吃越上头|一定要试试|厨房小白也能|喜欢.*还是|最怕.*还是|评论区|聊聊呀|快来试试|快艾特|收藏起来|记得收藏|推荐给|你更爱|今晚配饭|想喝点热乎|不知道喝什么|夏天的快乐|甜咸不腻|尝?试新菜的过程|气血是人体的根本|气xue是人体的根本|对女孩子补气|不仅不腥不老|口感嫩到脱骨|虾肉Q弹多汁|配米饭我都能多干|杏鲍菇口感厚实|炒出来不老不柴|简单，上手快|食材都是家里常备款|适合周末|更适合).*");
   static final Pattern EMOJI_LINE = Pattern.compile("^\\[[^\\]]{1,8}R\\].*");
   private static final Pattern STEP_HEAD = Pattern.compile(
       "^(?:挖|刮(?!油|脂)|削|撕|剥|掰|剪|洗|冲|剖|切|剁|拍|泡|焯|腌|改刀|去[腥苦皮籽瓤蒂]|杀水|控水|挤干|沥干"
@@ -236,35 +246,54 @@ final class Import {
     return STEP_HEAD.matcher(head).find() && !DISH_PREFIX.matcher(head).matches();
   }
   private static final Pattern AMOUNT = Pattern.compile(
-      "^(.+?)\\s*[：:]?\\s*((?:适量|少许|少量|若干|[0-9一二三四五六七八九十两半./~-]+\\s*"
-          + "(?:kg|ml|g|l|千克|公斤|毫升|[克斤两个只颗根段片块瓣朵把碗杯袋包瓶滴张条棵枚粒升]|[大小汤茶]?勺))"
-          + "(?:\\s*[（(].*[）)])?)$", Pattern.CASE_INSENSITIVE);
+      "^(.+?)\\s*[：:]?\\s*((?:适量|少许|少量|若干|[0-9一二三四五六七八九十两半./~–—-]+\\s*"
+          + "(?:kg|ml|g|l|千克|公斤|毫升|[克斤两个只颗根段片块瓣朵把碗杯袋包瓶罐盒滴张条棵枚粒升]|[大小汤茶]?勺))"
+          + "(?:\\s*[（(][^）)]*[）)])?)(?:\\s*[0-9.]+\\s*(?:kg|g|ml|克|毫升))?$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern LEAD_QTY = Pattern.compile("^(适量|少许|少量|若干|[0-9一二三四五六七八九十两半./~–—-]+\\s*(?:[大小汤茶]?勺|克|g|ml|个|根|罐|盒|斤))\\s*([\\p{IsHan}]{1,8})$", Pattern.CASE_INSENSITIVE);
+
+  private static String cleanFoodName(String name) {
+    String s = stripDecor(name).replaceFirst("^[-*•·]\\s*", "").replaceFirst("^.*后的?", "")
+        .replaceAll("[（(][^）)]*[）)]", "").replace("松茸松调味", "松茸调味料").trim();
+    return s.equals("食盐") ? "盐" : s;
+  }
 
   static List<String[]> ingredients(String text) {
     List<String[]> out = new ArrayList<>();
     String group = null;
     if (text == null) return out;
     for (String raw : text.split("[\\r\\n]+")) {
-      String line = raw.trim();
+      String line = stripDecor(raw);
       if (line.isEmpty()) continue;
-      if (METHOD.matcher(line).matches() || END.matcher(line).matches()) break;
+      if (METHOD.matcher(line).matches()) break;
+      if (END.matcher(line).matches()) {
+        if (group != null && !out.isEmpty()) break;
+        continue;
+      }
       if (EMOJI_LINE.matcher(line).matches()) continue;
       Matcher food = FOOD.matcher(line);
       if (food.matches()) {
         group = food.group(1);
         if (group.contains("食材") || group.equals("用料") || group.equals("材料")) group = "";
-        line = food.group(2);
-        if (line == null) continue;
+        line = food.group(3);
+        if (line == null || line.trim().isEmpty()) continue;
       }
       if (group == null) continue;
-      if (STEP.matcher(line).matches()) break;
-      line = line.replaceFirst("^[*•·-]\\s*", "");
+      if (STEP.matcher(line).matches() || line.matches("^[0-9]{1,2}[｜|].*")
+          || (line.matches(".*[。！？].*") && !line.contains("、") && !line.contains("，") && line.length() > 16)) break;
+      line = line.replaceFirst("^[*•·-]\\s*", "").replaceFirst("[。]+$", "");
       for (String item : line.split("[，,、；;]")) {
-        item = item.trim();
+        item = stripDecor(item).replaceFirst("^[-*•·]\\s*", "").replaceFirst("[。]+$", "").trim();
         if (item.isEmpty() || item.length() > 32 || item.matches(".*[。！？].*")) continue;
         Matcher amount = AMOUNT.matcher(item);
-        if (amount.matches()) out.add(new String[] {group, amount.group(1).trim(), amount.group(2)});
-        else if (item.length() <= 12) out.add(new String[] {group, item, ""});
+        if (amount.matches()) {
+          String name = cleanFoodName(amount.group(1));
+          if (!name.isEmpty()) out.add(new String[] {group, name, amount.group(2).trim()});
+        } else {
+          String plainItem = item.replaceAll("[（(][^）)]*[）)]", "").trim();
+          Matcher lead = LEAD_QTY.matcher(plainItem);
+          if (lead.matches()) out.add(new String[] {group, cleanFoodName(lead.group(2)), lead.group(1).trim()});
+          else if (item.length() <= 12) out.add(new String[] {group, cleanFoodName(item), ""});
+        }
       }
     }
     return out;
@@ -292,7 +321,7 @@ final class Import {
     String[] lines = text.split("[\\r\\n]+");
     int start = 0;
     for (int i = 0; i < lines.length; i++) {
-      String line = lines[i].trim();
+      String line = stripDecor(lines[i]);
       if (METHOD.matcher(line).matches()) {
         if (start != 0) return Collections.emptyList();
         start = i + 1;
@@ -304,21 +333,27 @@ final class Import {
     String title = "";
     StringBuilder body = new StringBuilder();
     int expected = 1;
-    boolean explicit = start > 0;
+    boolean explicit = start > 0, skipHead = false;
     for (int i = start; i < lines.length; i++) {
-      String line = lines[i].trim();
+      String line = stripDecor(lines[i]);
       if (line.isEmpty()) continue;
-      if (END.matcher(line).matches()) break;
+      if (END.matcher(line).matches()) {
+        if (expected > 1) break;
+        skipHead = true;
+        continue;
+      }
       if (EMOJI_LINE.matcher(line).matches()) {
         if (expected > 1 && !OPERATION.matcher(line).find()) break;
         continue;
       }
       if (FOOD.matcher(line).matches()) {
         if (expected > 1) return Collections.emptyList();
+        skipHead = false;
         continue;
       }
       Matcher m = STEP.matcher(line);
       if (m.matches()) {
+        skipHead = false;
         if (expected > 1) addStep(out, title, body);
         if (stepNumber(m) != expected++) return Collections.emptyList();
         boolean heading = "|".equals(m.group(4)) || "｜".equals(m.group(4));
@@ -327,8 +362,11 @@ final class Import {
         body.setLength(0);
         if (!heading) body.append(m.group(5));
       } else if (expected > 1) {
+        if (TAIL_CHAT.matcher(line).matches() && !OPERATION.matcher(line).find()) break;
         if (body.length() > 0) body.append('\n');
         body.append(line);
+      } else if (skipHead) {
+        continue;
       }
     }
     if (expected > 1) addStep(out, title, body);
@@ -339,8 +377,13 @@ final class Import {
       Pattern headLine = Pattern.compile("(?s)^([^\\s，。；：:]{2,16})([：: ])(.+)$");
       for (String[] step : out) {
         Matcher hm = headLine.matcher(step[1]);
-        if (hm.matches() && !((hm.group(2).equals("：") || hm.group(2).equals(":")) && isStepHeading(hm.group(1))))
-          return Collections.emptyList();
+        if (hm.matches()) {
+          String h = hm.group(1), sep = hm.group(2);
+          boolean isDir = (sep.equals("：") || sep.equals(":")) ? !isStepHeading(h)
+              : (h.length() <= 6 && DISH.matcher(h).matches() && !isStepHeading(h)
+                  && !h.matches(".*[油热下锅入焯倒加翻煮烧切抓拌至着把将给让].*"));
+          if (isDir) return Collections.emptyList();
+        }
         action |= step[1].matches("(?s).*(洗|切|剖|刮|挖|撕|剥|掰|削|剪|冲|放|加|倒|搅|焯|腌|炒|煮|炖|焖|蒸|烤|煎|炸|关火|盛出|打散|热锅|留底油|装盘|出锅|翻炒|备用|分钟|烧开|煮熟|备料).*");
       }
       if (!action) return Collections.emptyList();
@@ -365,7 +408,7 @@ final class Import {
     final Set<String> scalable = new HashSet<>();
 
     String original(String title, String text) {
-      Matcher m = Pattern.compile("(?:^|[\\s【（(：:|｜])([0-9]{1,2}|[一二两三四五六七八九十]{1,3})\\s*人(?:份|配餐量|量|食)")
+      Matcher m = Pattern.compile("(?:^|[\\s【（(：:|｜])([0-9]{1,2}|[一二两三四五六七八九十]{1,3})(?:\\s*[-~～至—–]\\s*(?:[0-9]{1,2}|[一二两三四五六七八九十]{1,3}))?\\s*人(?:份|配餐量|减脂份|量|食)")
           .matcher(portion.isEmpty() ? text + "\n" + title : portion);
       if (!m.find()) return "";
       int n = number(m.group(1).replace('两', '二'));
@@ -406,7 +449,7 @@ final class Import {
         if (food[0].matches("调料|调味料|腌料") || Shopping.seasoning(food[1])) continue;
         scalable.add(food[1]);
         Matcher m = Shopping.QTY.matcher(food[2]);
-        if (pair[0] != pair[1] && m.matches()) food[2] = quantity(m);
+        if (pair[0] != pair[1] && m.lookingAt()) food[2] = quantity(m) + food[2].substring(m.end());
       }
       scalable.add("水");
       for (String[] step : steps) {
@@ -425,10 +468,10 @@ final class Import {
   private static final Pattern PORTION = Pattern.compile(
       "^[【（(]?\\s*([0-9一二两三四五六七八九十~～至-]+\\s*人份?\\s*配餐量)\\s*[】）)]?\\s*[:：]?\\s*(.*)$");
   private static final Pattern TIP = Pattern.compile(HEADING
-      + "(?:小贴士|小技巧|技巧|烹饪技巧|注意事项|温馨提示|提示|小窍门|Tips)】?\\s*(?:[:：]\\s*(.*))?$", Pattern.CASE_INSENSITIVE);
+      + "(?:小贴士|小提示|贴士|小技巧|制作小技巧|烹饪技巧|技巧|注意事项|温馨提示|提示|好吃秘诀|秘诀|小窍门|窍门|小\\s*Tips|Tips)】?\\s*(?:[:：]\\s*(.*))?$", Pattern.CASE_INSENSITIVE);
   private static final Pattern OPERATION = Pattern.compile(
-      "洗净|泡发|浸泡|切[薄厚细大小]?[成块片段丁丝碎开]|打散|抓匀|拌匀|搅拌|焯水|腌制|热锅|锅中|入锅|下锅|放入|加入|倒入|加水|加盐|"
-          + "翻炒|炒至|煎至|煮开|烧开|炖煮|盖上|[大中小]火|收汁|关火|出锅|装盘|盛出|[蒸煮焖炖烤腌]\\s*[0-9一二三四五六七八九十半]");
+      "洗净|冲洗|泡发|浸泡|切[薄厚细大小]?[成块片段丁丝碎开圈]|平铺|擦干|打散|打入|过筛|抓匀|拌匀|搅拌|焯水|沸水|腌制?|热锅|锅中|入锅|下锅|放入|加入|倒入|加水|加盐|剪[掉去]|开背|按压|裹(?!满)|卷进|撕条|煎(?:到|至|熟|一下)"
+          + "|翻炒|爆香|炒香|炒熟|炒匀|炒软|炒透|炒至|炒好|勾芡|炸至|煮熟|煮开|烧开|炖煮|盖上|[大中小]火|收汁|关火|出锅|装盘|盛出|[淋撒](?=[^，。；]*[油葱蒜盐汁])|[蒸煮焖炖烤腌]\\s*[0-9一二三四五六七八九十半]");
 
   private static boolean multiple(String source) {
     return dishCount(source) > 1 || source.contains("合集");
@@ -490,12 +533,12 @@ final class Import {
     Detail out = new Detail();
     StringBuilder body = new StringBuilder(), tips = new StringBuilder();
     List<String[]> plain = new ArrayList<>();
-    boolean method = false, explicit = false, tip = false, numbered = false;
+    boolean method = false, explicit = false, tip = false, numbered = false, inFood = false, ended = false;
     boolean continuation = false;
     for (String raw : source.replaceAll("[，,。；; ]+(?=(?:做法|步骤|小贴士|技巧)[:：])", "\n")
         .replaceAll("[|｜]\\s*(?=[0-9一二两三四五六七八九十]+人份?配餐量)", "\n")
         .split("[\\r\\n]+")) {
-      String line = raw.trim();
+      String line = stripDecor(raw);
       if (line.isEmpty() || line.matches("(?:[#＃]|关注我|记得关注|点赞收藏|（#).*")) continue;
       Matcher portion = PORTION.matcher(line);
       if (portion.matches()) {
@@ -506,8 +549,11 @@ final class Import {
       Matcher hint = TIP.matcher(line);
       if (hint.matches()) {
         tip = true;
+        inFood = false;
+        ended = false;
         line = hint.group(1);
-        if (line == null) continue;
+        if (line == null || line.trim().isEmpty()) continue;
+        line = line.trim();
       }
       Matcher inline = INLINE_METHOD.matcher(line);
       boolean hasInline = inline.matches();
@@ -517,27 +563,65 @@ final class Import {
         plain.clear();
         continuation = false;
         explicit = method = true;
+        inFood = false;
+        ended = false;
         if (!hasInline || inline.group(1).isEmpty()) continue;
         line = inline.group(1);
       }
-      boolean sentenceEnd = line.matches(".*[。；;！!]$");
-      if (!out.portion.isEmpty() && !method && !tip && !numbered && !STEP.matcher(line).matches())
-        line = line.replaceAll("(?<=[克个根片块斤勺瓣颗gG])\\s+(?=[\\p{IsHan}])|[|｜+＋]", "、")
-            .replaceFirst("。$", "");
-      if (FOOD.matcher(line).matches()) {
-        if (method || tip || numbered) return new Detail();
-        body.append(line.replaceAll("[|｜+＋]", "、")).append('\n');
-        continue;
-      }
       if (tip) {
+        if (TAIL_CHAT.matcher(line).matches() && !line.matches(".*(?:避|免|不[要能用]|少放|控制).*")) {
+          tip = false;
+          ended = true;
+          continue;
+        }
         tips.append(line).append('\n');
         continue;
       }
-      if (END.matcher(line).matches()) break;
-      if (EMOJI_LINE.matcher(line).matches()) {
-        if ((method || numbered) && !OPERATION.matcher(line).find()) break;
+      boolean sentenceEnd = line.matches(".*[。；;！!]$");
+      if (!out.portion.isEmpty() && !method && !numbered && !STEP.matcher(line).matches())
+        line = line.replaceAll("(?<=[克个根片块斤勺瓣颗gG])\\s+(?=[\\p{IsHan}])|[|｜+＋]", "、")
+            .replaceFirst("。$", "");
+      Matcher food = FOOD.matcher(line);
+      if (food.matches()) {
+        if (explicit || numbered) return new Detail();
+        if (method) { method = false; plain.clear(); body.setLength(0); }
+        inFood = true;
+        ended = false;
+        if (food.group(2) != null && !food.group(2).trim().isEmpty() && out.portion.isEmpty())
+          out.portion = food.group(2).trim();
+        body.append(line).append('\n');
         continue;
       }
+      if (END.matcher(line).matches()) {
+        inFood = false;
+        ended = true;
+        continue;
+      }
+      if (EMOJI_LINE.matcher(line).matches()) {
+        if ((method || numbered) && !OPERATION.matcher(line).find()) { ended = true; continue; }
+        continue;
+      }
+      if (inFood && !STEP.matcher(line).matches() && !raw.trim().matches("^[^\\p{IsHan}0-9A-Za-z①-⑳\\[#【（(*•·\\-]+.*")
+          && (line.contains("、") || line.contains("，") || AMOUNT.matcher(line).matches() || line.length() <= 14)
+          && !OPERATION.matcher(line).find()) {
+        body.append(line).append('\n');
+        continue;
+      }
+      if (ended && !STEP.matcher(line).matches()) continue;
+      if (ended && STEP.matcher(line).matches()) ended = false;
+      if (inFood && (OPERATION.matcher(line).find() || STEP.matcher(line).matches())) inFood = false;
+      if (!method && !explicit && !numbered && line.matches(".*[？?].*")) continue;
+      if (!explicit && !numbered && line.matches("^(?:做法|步骤)[^：:]{0,6}[：:]$")) continue;
+      if (!explicit && !numbered && TAIL_CHAT.matcher(line).matches()) {
+        if (method) ended = true;
+        continue;
+      }
+      if (numbered && TAIL_CHAT.matcher(line).matches() && !OPERATION.matcher(line).find()) {
+        ended = true;
+        continue;
+      }
+      if (numbered) line = line.replaceAll("\\s*[#＃][^#＃\\r\\n]+[#＃]?\\s*", "").trim();
+      if (line.isEmpty()) continue;
       numbered |= STEP.matcher(line).matches();
       // 动作词只定位段落起点，后续字幕可能只有调料或承接上一行动作。
       if (!numbered && (method || OPERATION.matcher(line).find())) {
@@ -589,16 +673,16 @@ final class Import {
   }
 
   private static final Pattern DISH = Pattern.compile(
-      ".*(?:[炒煎蒸煮炖焖烤炸烧拌煲卤炝烩煨涮焗腌].+|[汤羹粥面饭粉饼糕包饺卷丸酥挞派堡奶茶汁露冻肉鱼虾蟹贝鸡鸭鹅排翅腿蛋肝肚腩蹄肠笋藕菇瓜茄]|豆腐|土豆|沙拉|排骨|肉丝|肉片|鸡丁|丸子|饺子|包子|馄饨|抄手|面包|甜品|冰淇淋)$");
+      ".*(?:[炒煎蒸煮炖焖烤炸烧拌煲卤炝烩煨涮焗腌].+|白灼.+|.+菜心|[汤羹粥面饭粉饼糕包饺卷丸酥挞派堡奶茶汁露冻煲肉鱼虾蟹贝鸡鸭鹅排翅腿蛋肝肚腩蹄肠笋藕菇瓜茄]|豆腐|土豆|沙拉|排骨|肉丝|肉片|鸡丁|丸子|饺子|包子|馄饨|抄手|面包|甜品|冰淇淋)$");
   private static final Pattern NOISE = Pattern.compile(
-      ".*(?:正值|肥美季|终于|吃上了|网友|配方|真的|原来|好吃|好了|太香|下饭了|安排|舒服|浓郁|鲜香|分享|教程|收藏|秘诀|学会|这样|怎么|厨房|日常|挑战|推荐|图文菜谱|食材|步骤|准备|加入|放入|切成|洗净|适量|出锅|分钟|即可|[了呀啊吧吗呢哦]$).*"
+      ".*(?:正值|肥美季|终于|吃上了|网友|配方|真的|原来|好吃|好了|太香|下饭了|安排|舒服|浓郁|鲜香|分享|教程|收藏|秘诀|学会|这样|怎么|厨房|日常|挑战|推荐|图文菜谱|食材|步骤|准备|加入|放入|切成|洗净|适量|出锅|分钟|即可|跟着.*学做|小红书|不变色|不发黑|[了呀啊吧吗呢哦]$).*"
           + "|(?:家常|快手|下饭|懒人|减脂|宝宝|一人食)?(?:菜谱|食谱|美食|早餐|午餐|晚餐|家常菜|快手菜|下饭菜|做饭|做菜|美食教程|减脂餐|一日三餐|一人食|吃饭|甜品|菜|饭)");
   private static final Pattern BODY_NAME = Pattern.compile(
-      "(?:菜名|菜品|今日菜单|今天做的是|今天做|今天吃)\\s*[：:]?\\s*【?([\\p{IsHan}a-zA-Z0-9]{2,16})|【([^】\\n]{2,16})】");
+      "(?:菜名|菜品|今日菜单|今天做的是|今天做|今天吃|分享(?:这道|一道)?(?:[\\p{IsHan}]{0,6}的)?)\\s*[：:]?\\s*【?([\\p{IsHan}a-zA-Z0-9]{2,16})|【([^】\\n]{2,16})】");
 
   private static String cleanName(String part) {
-    return part.replaceFirst("^(?:.{0,8}(?:这[道锅碗盘份款个]|就馋|最爱吃|教你做)|[\\p{IsHan}]{2,4}版|超好吃的)", "")
-        .replaceFirst("(?:必须|赶紧|快来|安排|荤素搭配|软嫩|鲜掉|超级|真的|太好吃|巨好吃|好吃到|简单又|做法分享|的做法|的家常做法|教程).*$", "")
+    return part.replaceFirst("^(?:.{0,8}(?:这[道锅碗盘份款个]|就馋|最爱吃|教你做)|[\\p{IsHan}]{2,4}版|(?:(?:零失败|超简单|巨简单|两人份?|好吃又好看的?|超好吃的?)(?:家常)?)+)", "")
+        .replaceFirst("(?:一煎就破|一煮就烂|不破皮|必须|赶紧|快来|安排|荤素搭配|软嫩|鲜掉|超级|真的|太好吃|巨好吃|好吃到|简单又|做法分享|的做法|的家常做法|教程).*$", "")
         .replaceFirst("(?:的)?(?:做法|食谱)$", "");
   }
 
@@ -642,11 +726,12 @@ final class Import {
 
   static String type(String name, String body) {
     String s = name.replace("蒸鱼豉油", "").replace("高汤", "").trim();
+    if (multiple(s)) return s.matches(".*汤(?:合集|大全|系列).*") ? "汤" : "其他";
     if (STAPLE.matcher(s).find()) return "主食";
     if (s.endsWith("汤") || s.endsWith("羹")) return "汤";
-    if (COLD.matcher(s).find()) return "凉菜";
+    if (s.contains("白灼") || COLD.matcher(s).find()) return "凉菜";
     if (s.contains("蒸")) return "蒸菜";
-    if (BRAISE.matcher(s).find()) return "烧炖";
+    if (s.contains("酸菜鱼") || BRAISE.matcher(s).find()) return "烧炖";
     if (FRY.matcher(s).find()) return "小炒";
     String steps = body.split("[#＃]", 2)[0].replace("蒸鱼豉油", "");
     if (SOUP_STEP.matcher(steps).find()) return "汤";
@@ -761,8 +846,10 @@ final class Import {
     for (String raw : text.replace('\u00a0', ' ').replace('\u3000', ' ').replace("\u200b", "").split("[\\r\\n]+")) {
       String line = raw.trim();
       if (line.isEmpty()) continue;
+      String stripped = stripDecor(line);
       if (out.size() == count && body.length() > 0
-          && line.matches("(?:[#＃]|关注我|喜欢的|记得关注|更多美食|.*多吃[一二两半]碗饭).*$")) break;
+          && (END.matcher(stripped).matches() || TIP.matcher(stripped).matches() || line.startsWith("💡")
+              || stripped.matches("(?:[#＃]|关注我|喜欢的|记得关注|更多美食|.*(?:多吃[一二两半]碗饭|今晚配饭|想喝点热乎|你更爱|你最爱|评论区)).*$"))) break;
       Matcher m = ordinal.matcher(line);
       if (m.matches()) {
         int k = m.group(1) == null ? number(m.group(2)) : m.group(1).charAt(0) - '①' + 1;

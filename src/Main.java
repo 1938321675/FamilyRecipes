@@ -2822,8 +2822,11 @@ public class Main extends Activity {
       String dish = child ? item[3] : item[0];
       // 子菜不能回退到整篇图片文字，否则可能把相邻菜的步骤拼进来。
       String photos = child ? "" : recipe.photoText();
-      List<String[]> parts = child ? Collections.emptyList() : CookPlan.collection(dish, item[1]);
-      if (parts.isEmpty() && !photos.isEmpty()) parts = CookPlan.collection(dish, photos);
+      List<String[]> parts = child ? Collections.emptyList() : recipe.children();
+      if (parts.isEmpty() && !child) {
+        parts = CookPlan.collection(dish, item[1]);
+        if (parts.isEmpty() && !photos.isEmpty()) parts = CookPlan.collection(dish, photos);
+      }
       if (parts.isEmpty()) {
         names.add(dish);
         int image = child ? Integer.parseInt(item[4]) : finishedPhoto(recipe);
@@ -2834,8 +2837,10 @@ public class Main extends Activity {
         for (int i = 0; i < parts.size(); i++) {
           String[] part = parts.get(i);
           names.add(part[0]);
-          sources.add(recipe);
-          images.add(recipe.images.isEmpty() ? -1 : dishImage(recipe, parts.size(), i + 1));
+          boolean single = part.length > 2;
+          int image = single ? Integer.parseInt(part[2]) : dishImage(recipe, parts.size(), i + 1);
+          sources.add(single ? recipe.singleImage(image) : recipe);
+          images.add(image < 0 || recipe.images.isEmpty() ? -1 : single ? 0 : image);
           dishes.add(new ArrayList<>(CookPlan.parse(part[0], part[1])));
         }
       }

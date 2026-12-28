@@ -8,7 +8,7 @@ final class FoodArt {
         return drawable(m, "food_ribs");
       case "里脊肉": case "里脊": case "猪里脊肉": case "猪里脊":
         return drawable(m, "food_loin");
-      case "鸡蛋": case "土鸡蛋": case "鸡蛋液":
+      case "鸡蛋": case "土鸡蛋": case "鸡蛋液": case "蛋液":
         return drawable(m, "food_egg");
       case "苦瓜": case "凉瓜":
         return drawable(m, "food_bitter_melon");
@@ -18,11 +18,11 @@ final class FoodArt {
         return drawable(m, "food_corn");
       case "胡萝卜": case "胡罗卜": case "红萝卜":
         return drawable(m, "food_carrot");
-      case "大葱": case "葱": case "葱白": case "葱段":
+      case "大葱": case "葱": case "葱白": case "葱段": case "葱花": case "小葱":
         return drawable(m, "food_scallion");
       case "生姜": case "姜": case "老姜": case "姜片": case "姜丝": case "姜末":
         return drawable(m, "food_ginger");
-      case "大蒜": case "蒜": case "蒜头": case "蒜瓣": case "蒜末": case "蒜片":
+      case "大蒜": case "蒜": case "蒜头": case "蒜瓣": case "蒜末": case "蒜片": case "蒜蓉": case "蒜粒":
         return drawable(m, "food_garlic");
       case "干辣椒": case "干红辣椒": case "干辣椒段": case "辣椒干":
         return drawable(m, "food_chili");
