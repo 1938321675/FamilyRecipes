@@ -3096,7 +3096,7 @@ public class Main extends Activity {
   private int group(String food) {
     if (Shopping.seasoning(food)) return 3;
     if (food.matches(".*(鱼|虾|蟹|贝|蛤|蚝|鲍|海参|海带|紫菜|鱿|章鱼|海蜇|海鲜).*")) return 2;
-    if (food.matches(".*(菜|瓜|茄|椒|萝卜|土豆|番薯|红薯|豆角|豌豆|毛豆|芹|笋|菇|菌|木耳|葱|姜|蒜|藕|山药|玉米|西红柿|芋|豆芽|西兰花|香椿|秋葵|茭白).*")) return 1;
+    if (food.matches(".*(菜|瓜|茄|椒|萝卜|土豆|番薯|红薯|豆角|豌豆|毛豆|荷兰豆|四季豆|豇豆|扁豆|芹|笋|菇|菌|木耳|银耳|葱|姜|蒜|藕|山药|玉米|西红柿|番茄|芋|豆芽|西兰花|香椿|秋葵|茭白|芥兰|芥蓝|韭黄|茼蒿|茴香|莴苣|西葫芦|马蹄|荸荠).*")) return 1;
     if (food.matches(".*(肉|鸡|鸭|鹅|牛(?!奶)|羊|猪|蛋(?!白粉)|排骨|里脊|五花|腊肠|火腿|培根|香肠|肥肠|大骨).*")) return 0;
     return 4;
   }
