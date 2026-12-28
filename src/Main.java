@@ -33,7 +33,7 @@ public class Main extends Activity {
   Runnable back;
   String query = "", homeType = "全部";
   boolean favorites, busy;
-  Recipe draft, videoPreview;
+  Recipe draft, videoPreview, exporting;
   EditText name, body, tag;
   LinearLayout pics, pictureBar;
   final ArrayDeque<ArrayList<String>> imageHistory = new ArrayDeque<>();
@@ -436,6 +436,7 @@ public class Main extends Activity {
     View favorite = glyph(head, favorites ? 6 : 5, favorites ? ORANGE : INK, 26, favorites ? "查看全部" : "只看收藏");
     favorite.setOnClickListener(v -> { favorites = !favorites; home(); });
     glyph(head, 9, GREEN, 29, "导入菜谱").setOnClickListener(v -> addPage());
+    icon(head, "⋯", "更多").setOnClickListener(this::homeMenu);
     LinearLayout field = box(page, true);
     bg(field, WHITE, 11);
     ((GradientDrawable) field.getBackground()).setStroke(dp(1), 0xffe7e6e3);
@@ -1284,7 +1285,8 @@ public class Main extends Activity {
     if (!r.url.isEmpty()) popup.getMenu().add(0, 2, 1, "查看来源链接");
     if (needsReading(r))
       popup.getMenu().add(0, 4, 2, "补识别图片文字");
-    popup.getMenu().add(0, 3, 3, "删除菜谱");
+    popup.getMenu().add(0, 5, 3, "导出这道菜谱");
+    popup.getMenu().add(0, 3, 4, "删除菜谱");
     popup.setOnMenuItemClickListener(item -> {
       switch (item.getItemId()) {
         case 1:
@@ -1312,6 +1314,9 @@ public class Main extends Activity {
           break;
         case 4:
           supplement(r);
+          break;
+        case 5:
+          startExport(r);
           break;
         case 3:
           new AlertDialog.Builder(this).setMessage("删除整篇《" + r.name() + "》及本地配图"
@@ -1951,6 +1956,151 @@ public class Main extends Activity {
   protected void onActivityResult(int req, int result, Intent data) {
     super.onActivityResult(req, result, data);
     if (req == 42 && result == RESULT_OK && data != null && draft != null) attach(data);
+    else if (req == 43 || req == 44) {
+      Recipe one = req == 44 ? exporting : null;
+      exporting = null;
+      if (result == RESULT_OK && data != null && data.getData() != null) runExport(data.getData(), one);
+    } else if (req == 45 && result == RESULT_OK && data != null && data.getData() != null) {
+      runScan(data.getData());
+    }
+  }
+
+  private void homeMenu(View anchor) {
+    PopupMenu popup = new PopupMenu(this, anchor);
+    popup.getMenu().add(0, 1, 0, "备份与恢复");
+    popup.getMenu().add(0, 2, 1, "视频导入设置");
+    popup.setOnMenuItemClickListener(item -> {
+      if (item.getItemId() == 1) backupPage();
+      else if (item.getItemId() == 2) videoSettings();
+      return true;
+    });
+    popup.show();
+  }
+
+  private void backupPage() {
+    screen(this::home);
+    bar("备份与恢复", this::home);
+    int photos = 0;
+    for (Recipe r : book) photos += r.images.size();
+    LinearLayout summary = card(page);
+    label(summary, "本机菜谱库", 19, INK);
+    gap(summary, 6);
+    label(summary, "已收录 " + book.size() + " 道菜谱，共 " + photos + " 张图片", 16, GREEN);
+    gap(summary, 8);
+    label(summary, "备份包含图片、原文、识别与校对文字、收藏状态、人数换算及保留的本地视频；恢复时支持整包备份或家人分享的单道菜谱。", 14, MUTED);
+    gap(page, 6);
+    action(page, "导出全部菜谱", true, () -> startExport(null));
+    gap(page, 12);
+    action(page, "从备份文件恢复", false, this::pickBackup);
+  }
+
+  private void startExport(Recipe one) {
+    if (busy) { say("正在处理，请稍候"); return; }
+    if (one == null && book.isEmpty()) { say("还没有可导出的菜谱"); return; }
+    exporting = one;
+    String name = one == null
+        ? "家常菜谱备份-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmm", Locale.CHINA).format(new Date()) + ".zip"
+        : Backup.safeFileName(one.name()) + "-菜谱.zip";
+    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("application/zip")
+        .putExtra(Intent.EXTRA_TITLE, name);
+    try {
+      startActivityForResult(i, one == null ? 43 : 44);
+    } catch (Exception e) {
+      exporting = null;
+      say("没有可用的文件保存器");
+    }
+  }
+
+  private void pickBackup() {
+    if (busy) { say("正在处理，请稍候"); return; }
+    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("*/*")
+        .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"});
+    try {
+      startActivityForResult(i, 45);
+    } catch (Exception e) {
+      say("没有可用的文件选择器");
+    }
+  }
+
+  private void runExport(Uri uri, Recipe one) {
+    ArrayList<File> dirs = new ArrayList<>();
+    if (one != null) dirs.add(one.dir); else for (Recipe r : book) dirs.add(r.dir);
+    runBusy("正在导出菜谱…", "导出失败：", false, p -> {
+      try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+        if (out == null) throw new IOException("无法写入所选文件");
+        int count = Backup.export(dirs, out, (d, t) -> runOnUiThread(() -> {
+          if (!isDestroyed()) p.setMessage("正在导出菜谱  " + d + " / " + t);
+        }));
+        return () -> say("已导出 " + count + " 道菜谱");
+      }
+    });
+  }
+
+  private void runScan(Uri uri) {
+    runBusy("正在校验备份文件…", "无法恢复", true, p -> {
+      try (InputStream in = getContentResolver().openInputStream(uri)) {
+        Backup.Scan scan = Backup.scan(in, root);
+        return () -> confirmRestore(uri, scan);
+      }
+    });
+  }
+
+  private void confirmRestore(Uri uri, Backup.Scan scan) {
+    int total = scan.entries.size();
+    String msg = "共发现 " + total + " 道菜谱（新增 " + scan.newCount + " 道，本机已有 " + scan.dupCount + " 道）";
+    AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("确认恢复").setMessage(msg).setNegativeButton("取消", null);
+    if (scan.dupCount == 0) b.setPositiveButton("导入全部（" + scan.newCount + " 道）", (d, w) -> runRestore(uri, scan, false));
+    else if (scan.newCount > 0) {
+      b.setPositiveButton("仅导入新增（" + scan.newCount + " 道）", (d, w) -> runRestore(uri, scan, false));
+      b.setNeutralButton("全部导入并覆盖重复（" + total + " 道）", (d, w) -> runRestore(uri, scan, true));
+    } else b.setPositiveButton("覆盖本机已有（" + scan.dupCount + " 道）", (d, w) -> runRestore(uri, scan, true));
+    b.show();
+  }
+
+  private void runRestore(Uri uri, Backup.Scan scan, boolean overwrite) {
+    runBusy("正在恢复菜谱…", "恢复失败", true, p -> {
+      InputStream in;
+      try { in = getContentResolver().openInputStream(uri); }
+      catch (Exception e) { throw new IOException("无法再次读取所选文件，请重新选择"); }
+      try (InputStream s = in) {
+        Backup.Result res = Backup.restore(s, root, scan, overwrite, (d, t) -> runOnUiThread(() -> {
+          if (!isDestroyed()) p.setMessage("正在恢复菜谱  " + d + " / " + t);
+        }));
+        return () -> {
+          thumbs.evictAll();
+          home();
+          say("恢复完成：新增 " + res.added + " 道，覆盖 " + res.overwritten + " 道，跳过 " + res.skipped + " 道");
+        };
+      }
+    });
+  }
+
+  @FunctionalInterface private interface BusyTask { Runnable run(AlertDialog p) throws Exception; }
+
+  private void runBusy(String tip, String errTitle, boolean dialog, BusyTask task) {
+    busy = true;
+    AlertDialog p = new AlertDialog.Builder(this).setMessage(tip).setCancelable(false).show();
+    worker.execute(() -> {
+      Runnable next;
+      try { next = task.run(p); }
+      catch (Exception e) {
+        String msg = e.getMessage();
+        String err = msg == null || msg.trim().isEmpty() ? "操作失败" : msg;
+        next = dialog ? () -> new AlertDialog.Builder(this).setTitle(errTitle).setMessage(err).setPositiveButton("知道了", null).show()
+            : () -> say(errTitle + err);
+      }
+      Runnable done = next;
+      runOnUiThread(() -> {
+        busy = false;
+        if (isDestroyed()) return;
+        p.dismiss();
+        done.run();
+      });
+    });
   }
 
   void attach(Intent data) {
