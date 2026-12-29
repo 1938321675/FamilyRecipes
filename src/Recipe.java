@@ -31,23 +31,38 @@ final class Recipe {
     return Import.tipPoints(title, text, images, readings);
   }
 
-  void saveTipPoints(List<String[]> points) throws Exception {
-    List<String[]> old = manualTipPoints;
-    if (points == null) manualTipPoints = null;
-    else {
-      List<String[]> copy = new ArrayList<>(points.size());
-      for (String[] row : points) {
-        if (row == null) continue;
-        copy.add(new String[] {
-            row.length > 0 && row[0] != null ? row[0].trim() : "",
-            row.length > 1 && row[1] != null ? row[1].trim() : "",
-            row.length > 2 && row[2] != null && !row[2].trim().isEmpty() ? row[2].trim() : "-1"
-        });
-      }
-      manualTipPoints = copy;
+  private static List<String[]> copyTipPoints(List<String[]> points) {
+    if (points == null) return null;
+    List<String[]> copy = new ArrayList<>(points.size());
+    for (String[] row : points) {
+      if (row == null) continue;
+      copy.add(new String[] {
+          row.length > 0 && row[0] != null ? row[0].trim() : "",
+          row.length > 1 && row[1] != null ? row[1].trim() : "",
+          row.length > 2 && row[2] != null && !row[2].trim().isEmpty() ? row[2].trim() : "-1"
+      });
     }
+    return copy;
+  }
+
+  void saveTipPoints(List<String[]> points) throws Exception {
+    saveTipEdits(points, lessons, decisions);
+  }
+
+  void saveTipEdits(List<String[]> points, List<Learning> samples, Map<String, Boolean> usage) throws Exception {
+    List<String[]> oldTips = manualTipPoints;
+    List<Learning> oldLessons = lessons;
+    Map<String, Boolean> oldDecisions = decisions;
+    manualTipPoints = copyTipPoints(points);
+    lessons = samples;
+    decisions = usage;
     try { save(); }
-    catch (Exception e) { manualTipPoints = old; throw e; }
+    catch (Exception e) {
+      manualTipPoints = oldTips;
+      lessons = oldLessons;
+      decisions = oldDecisions;
+      throw e;
+    }
   }
   boolean star;
   final Set<String> dishStars = new HashSet<>();
@@ -133,6 +148,12 @@ final class Recipe {
       }
     }
     return pages;
+  }
+
+  List<String> tipPages() {
+    List<String> list = new ArrayList<>(images.size());
+    for (String image : images) list.add(readings.getOrDefault(image, ""));
+    return list;
   }
 
   // 没有键表示自动识别；空列表表示用户已清空。人数换算会修改数组，必须使用副本。

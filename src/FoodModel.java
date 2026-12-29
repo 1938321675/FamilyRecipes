@@ -8,6 +8,7 @@ final class FoodModel {
   private static final String FORMAT = "recipe-food-v1";
 
   private static void update(Map<String, Integer> labels, Learning sample) {
+    if (sample.tip) return;
     if (sample.confirmed != null) {
       labels.clear();
       for (String[] row : sample.confirmed.foods) {
@@ -105,7 +106,7 @@ final class FoodModel {
   static JSONObject train(List<Recipe> book) throws Exception {
     Map<String, Map<String, Integer>> sources = new LinkedHashMap<>();
     for (Recipe r : book) {
-      if (r.lessons.isEmpty()) continue;
+      if (r.lessons.isEmpty() || r.isTip()) continue;
       Map<String, Integer> source = sources.computeIfAbsent(Learning.source(r), k -> new HashMap<>());
       Map<String, Map<String, Integer>> dishes = new HashMap<>();
       for (Learning s : r.lessons) update(dishes.computeIfAbsent(s.dish, k -> new HashMap<>()), s);
