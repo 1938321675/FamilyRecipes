@@ -489,7 +489,7 @@ final class Learning {
       if (own.equals(source)) continue;
       contribute(r.lessons, matches, source, false);
     }
-    mergeRules(matches, rules, false, sourceId(target));
+    mergeRules(matches, rules, false, target.lessons.isEmpty() ? "" : sourceId(target));
     List<Hint> result = new ArrayList<>();
     if (matches.isEmpty()) return result;
     for (boolean food : new boolean[] {true, false}) {
@@ -520,7 +520,7 @@ final class Learning {
       if (own.equals(source)) continue;
       contribute(r.lessons, matches, source, true);
     }
-    mergeRules(matches, rules, true, sourceId(target));
+    mergeRules(matches, rules, true, target.lessons.isEmpty() ? "" : sourceId(target));
     List<Hint> result = new ArrayList<>();
     if (matches.isEmpty()) return result;
     for (int i = 0; i < rows.size(); i++) {

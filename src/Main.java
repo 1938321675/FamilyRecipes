@@ -4085,39 +4085,135 @@ public class Main extends Activity {
     });
   }
 
+  private TextView headerLink(LinearLayout row, String text, Runnable onClick) {
+    TextView v = label(row, text, 14, theme.accent);
+    v.setGravity(Gravity.CENTER);
+    v.setMinHeight(dp(36));
+    pad(v, 8, 4);
+    v.setBackground(theme.ripple(Color.TRANSPARENT, dp(12), 0, 0));
+    if (onClick != null) v.setOnClickListener(x -> onClick.run());
+    return v;
+  }
+
+  private String modelBrief(JSONObject entry) {
+    JSONObject model = entry.optJSONObject("model");
+    if (entry.has("rules")) {
+      JSONArray arr = entry.optJSONArray("rules");
+      int steps = 0, tips = 0;
+      if (arr != null) for (int i = 0; i < arr.length(); i++) {
+        JSONObject r = arr.optJSONObject(i);
+        if (r != null && "tip".equals(r.optString("kind"))) tips++; else if (r != null) steps++;
+      }
+      String rules = "纠错规则 " + (steps + tips) + " 条（步骤 " + steps + " · 技巧 " + tips + "）";
+      return model == null ? rules + " · 无食材模型" : "含食材模型 · " + rules;
+    }
+    return model == null ? "无可用模型内容"
+        : "食材模型 · 正样本 " + model.optInt("positive") + " · 负样本 " + model.optInt("negative")
+            + " · 来源 " + model.optInt("groups");
+  }
+
   private void foodModelCard() {
     LinearLayout panel = card(page);
-    label(panel, "食材模型与纠错规则", 18, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
-    label(panel, "离线使用。食材模型仅提示疑似误提；步骤/技巧规则仅作建议，需手动采纳。", 14, theme.muted);
-    TextView status = label(panel, "正在读取模型…", 15, theme.accent);
-    action(panel, "检查模型更新", true, this::openModelUpdate);
-    action(panel, "在本机训练", false, () -> previewFoodModel(null));
-    action(panel, "导入模型 JSON", false, () -> {
-      Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-          .putExtra(Intent.EXTRA_LOCAL_ONLY, true).setType("*/*");
-      try { startActivityForResult(pick, 48); }
-      catch (Exception e) { say("没有可用的文件选择器"); }
+    LinearLayout head = box(panel, true);
+    TextView title = label(head, "模型与纠错规则", 16, theme.ink);
+    title.setTypeface(Typeface.DEFAULT_BOLD);
+    grow(title);
+    Switch toggle = new Switch(theme.wrap(this));
+    toggle.setVisibility(View.GONE);
+    toggle.setContentDescription("启停模型与纠错规则");
+    int[][] states = {new int[]{android.R.attr.state_checked}, new int[]{}};
+    toggle.setThumbTintList(new android.content.res.ColorStateList(states,
+        new int[]{theme.accent, theme.dark ? 0xffC2C6CE : 0xffFAF9F7}));
+    toggle.setTrackTintList(new android.content.res.ColorStateList(states,
+        new int[]{Theme.withAlpha(theme.accent, 0x66), theme.progressTrack}));
+    head.addView(toggle);
+    head.addView(new Space(this), dp(4), 1);
+    final JSONObject[] holder = new JSONObject[2];
+    headerLink(head, "管理 ▾", null).setOnClickListener(anchor -> {
+      JSONObject curSaved = holder[0], curBackup = holder[1];
+      PopupMenu popup = theme.popup(this, anchor);
+      if (curSaved != null) popup.getMenu().add(0, 1, 0, "查看模型详情");
+      popup.getMenu().add(0, 2, 1, "在本机训练");
+      popup.getMenu().add(0, 3, 2, "导入模型 JSON");
+      if (curBackup != null) popup.getMenu().add(0, 4, 3, "回退上一版");
+      if (curSaved != null) popup.getMenu().add(0, 5, 4, "移除模型");
+      popup.setOnMenuItemClickListener(item -> {
+        switch (item.getItemId()) {
+          case 1:
+            theme.dialog(this).setTitle("模型详情").setMessage(modelEntrySummary(curSaved))
+                .setPositiveButton("知道了", null).show();
+            break;
+          case 2:
+            previewFoodModel(null);
+            break;
+          case 3:
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_LOCAL_ONLY, true).setType("*/*");
+            try { startActivityForResult(pick, 48); }
+            catch (Exception e) { say("没有可用的文件选择器"); }
+            break;
+          case 4:
+            theme.dialog(this).setTitle("回退上一版")
+                .setMessage("回退到上一版并保留当前启停状态？\n\n" + modelEntrySummary(curBackup))
+                .setNegativeButton("取消", null).setPositiveButton("确认回退", (d, w) -> rollbackFoodModel()).show();
+            break;
+          case 5:
+            theme.dialog(this).setMessage("移除已保存的模型、规则及上一版备份？菜谱和学习样本将保留。")
+                .setNegativeButton("取消", null).setPositiveButton("移除", (d, w) -> saveFoodModel(null, false, false)).show();
+            break;
+        }
+        return true;
+      });
+      popup.show();
     });
+    gap(panel, 4);
+    TextView status = label(panel, "正在读取模型…", 13, theme.muted);
+    TextView meta = label(panel, "", 12, theme.muted);
+    meta.setVisibility(View.GONE);
+    gap(panel, 10);
+    action(panel, "检查模型更新", true, this::openModelUpdate);
     worker.execute(() -> {
       try {
         JSONObject saved = loadFoodModel();
         JSONObject prev = null;
         try { prev = readModelFile(foodModelBackupFile()); } catch (Exception ignored) {}
         boolean enabled = saved != null && saved.optBoolean("enabled");
-        String summary = saved == null ? "尚未保存模型" : (enabled ? "已启用" : "已停用") + "\n" + modelEntrySummary(saved);
         final JSONObject backup = prev;
         runOnUiThread(() -> {
           if (isDestroyed() || !panel.isAttachedToWindow()) return;
-          status.setText(summary);
-          if (backup != null) action(panel, "回退上一版", false, () -> theme.dialog(this).setTitle("回退上一版")
-              .setMessage("回退到上一版并保留当前启停状态？\n\n" + modelEntrySummary(backup))
-              .setNegativeButton("取消", null).setPositiveButton("确认回退", (d, w) -> rollbackFoodModel()).show());
-          if (saved == null) return;
-          action(panel, enabled ? "停用模型" : "启用模型", false, () -> saveFoodModel(saved, !enabled, false));
-          action(panel, "移除模型", false, () -> theme.dialog(this).setMessage("移除已保存的模型、规则及上一版备份？菜谱和学习样本将保留。")
-              .setNegativeButton("取消", null).setPositiveButton("移除", (d, w) -> saveFoodModel(null, false, false)).show());
+          holder[0] = saved;
+          holder[1] = backup;
+          if (saved == null) {
+            status.setText("尚未保存模型");
+            status.setTextSize(13);
+            status.setTextColor(theme.muted);
+            meta.setVisibility(View.GONE);
+            toggle.setOnCheckedChangeListener(null);
+            toggle.setVisibility(View.GONE);
+            return;
+          }
+          status.setText((enabled ? "" : "已停用 · ") + modelBrief(saved));
+          status.setTextSize(14);
+          status.setTextColor(enabled ? theme.ink : theme.muted);
+          long ver = saved.optLong("version", 0L);
+          meta.setText(ver > 0
+              ? "版本 " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(new Date(ver)) + " · 离线生效"
+              : "离线生效");
+          meta.setVisibility(View.VISIBLE);
+          toggle.setOnCheckedChangeListener(null);
+          toggle.setChecked(enabled);
+          toggle.setVisibility(View.VISIBLE);
+          toggle.setOnCheckedChangeListener((b, checked) -> saveFoodModel(saved, checked, false));
         });
-      } catch (Exception e) { runOnUiThread(() -> status.setText("模型无法读取，请重新训练或导入")); }
+      } catch (Exception e) {
+        runOnUiThread(() -> {
+          if (isDestroyed() || !panel.isAttachedToWindow()) return;
+          status.setText("模型无法读取，请重新训练或导入");
+          status.setTextSize(13);
+          status.setTextColor(theme.muted);
+          meta.setVisibility(View.GONE);
+        });
+      }
     });
   }
 
@@ -4142,7 +4238,15 @@ public class Main extends Activity {
   private void learningCenter() {
     screen(this::settingsPage);
     inLearningCenter = true;
-    bar("学习中心", this::settingsPage);
+    LinearLayout top = box(page, true);
+    action(top, "‹ 返回", false, this::settingsPage);
+    TextView pageTitle = label(top, "   学习中心", 19, theme.ink);
+    pageTitle.setTypeface(theme.titleTypeface());
+    grow(pageTitle);
+    headerLink(top, "说明", () -> theme.dialog(this).setTitle("学习中心说明")
+        .setMessage("详情可确认识别正确，编辑菜谱或技巧时可开启顶部「学习」提交纠错（技巧仅调序不记录）。每篇按新到旧排列。相同来源只计一票，有冲突的改写不建议套用；技巧纠错不会混入菜谱建议或食材模型。\n\n模型与纠错规则均离线使用：食材模型仅提示疑似误提；步骤/技巧规则仅作建议，需手动采纳。")
+        .setPositiveButton("知道了", null).show());
+    gap(page, 18);
     int samples = 0, tipSamples = 0, used = 0, ignored = 0;
     Set<String> sources = new HashSet<>();
     for (Recipe r : book) {
@@ -4153,14 +4257,17 @@ public class Main extends Activity {
     }
     label(page, samples + " 份样本" + (tipSamples == 0 ? "" : "（菜谱 " + (samples - tipSamples) + " · 技巧 " + tipSamples + "）")
         + " · " + sources.size() + " 个来源", 19, theme.ink);
-    label(page, "建议已采纳 " + used + " 条 · 已忽略 " + ignored + " 条", 16, theme.accent);
-    label(page, "详情可确认识别正确，编辑菜谱或技巧时可开启顶部「学习」提交纠错（技巧仅调序不记录）。每篇按新到旧排列。相同来源只计一票，有冲突的改写不建议套用；技巧纠错不会混入菜谱建议或食材模型。", 14, theme.muted);
+    gap(page, 2);
+    label(page, "建议已采纳 " + used + " 条 · 已忽略 " + ignored + " 条", 15, theme.accent);
     addCloudSyncCard(samples);
-    gap(page, 8);
-    action(page, "导出训练数据", false, this::pickTraining);
-    gap(page, 10);
     foodModelCard();
-    gap(page, 12);
+    gap(page, 6);
+    TextView recHead = label(page, "学习记录（" + samples + "）", 15, theme.ink);
+    recHead.setTypeface(Typeface.DEFAULT_BOLD);
+    gap(page, 4);
+    if (samples == 0) {
+      label(page, "暂无学习样本，可在菜谱详情确认识别或编辑时开启「学习」", 13, theme.muted);
+    }
     for (Recipe r : book) for (int i = r.lessons.size() - 1; i >= 0; i--) {
       Learning sample = r.lessons.get(i);
       boolean positive = sample.confirmed != null;
@@ -4499,48 +4606,73 @@ public class Main extends Activity {
   }
 
   private void addCloudSyncCard(int sampleCount) {
-    gap(page, 10);
-    LinearLayout boxCard = card(page); pad(boxCard, 12, 10);
-    label(boxCard, "云端同步 · 私有仓库", 16, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
+    gap(page, 12);
+    LinearLayout boxCard = card(page);
+    LinearLayout head = box(boxCard, true);
+    TextView title = label(head, "云端同步", 16, theme.ink);
+    title.setTypeface(Typeface.DEFAULT_BOLD);
+    grow(title);
+    String cid = GitHubAuth.loadClientId(this);
+    headerLink(head, "管理 ▾", null).setOnClickListener(anchor -> {
+      PopupMenu popup = theme.popup(this, anchor);
+      if (authAccount == null && pendingAuth == null && authCancel == null) {
+        popup.getMenu().add(0, 1, 0, "上传到云端（手动令牌）");
+      } else if (authAccount != null) {
+        popup.getMenu().add(0, 2, 1, "换绑账号");
+        popup.getMenu().add(0, 3, 2, "解除绑定");
+      }
+      popup.getMenu().add(0, 4, 3, "配置 Client ID");
+      popup.getMenu().add(0, 5, 4, "手动令牌（备用）");
+      if (cloudToken != null) popup.getMenu().add(0, 6, 5, "清除备用令牌");
+      popup.getMenu().add(0, 7, 6, "导出训练数据（ZIP）");
+      popup.setOnMenuItemClickListener(item -> {
+        switch (item.getItemId()) {
+          case 1: openCloudUpload(sampleCount); break;
+          case 2: startDeviceAuth(cid); break;
+          case 3: confirmUnbindAuth(); break;
+          case 4: openClientIdDialog(false); break;
+          case 5: openManualTokenDialog(); break;
+          case 6: cloudToken = null; say("已清除备用令牌"); learningCenter(); break;
+          case 7: pickTraining(); break;
+        }
+        return true;
+      });
+      popup.show();
+    });
+    int pendingCount = 0;
     String pendingText;
     try {
       LearningCloud.SyncDelta d = LearningCloud.diff(cloudLastHashes(), TrainingExport.sampleHashes(book));
-      pendingText = "待同步 " + d.total() + " 份" + (d.removed > 0 ? "（新增 " + d.added + " · 撤销 " + d.removed + "）" : "");
+      pendingCount = d.total();
+      pendingText = "待同步 " + pendingCount + " 份" + (d.removed > 0 ? "（新增 " + d.added + " · 撤销 " + d.removed + "）" : "");
     } catch (Exception e) { pendingText = "待同步数量暂不可用"; }
     long lastAt = getSharedPreferences(CLOUD_PREFS, MODE_PRIVATE).getLong("last_sync_at", 0L);
     String timeText = lastAt <= 0 ? "尚未同步" : new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(new Date(lastAt));
-    label(boxCard, pendingText + " · 最后同步：" + timeText, 14, theme.accent);
-    String cid = GitHubAuth.loadClientId(this);
-    label(boxCard, authAccount != null ? "授权账号：@" + authAccount + "（已加密绑定）" : "授权账号：未绑定", 13, theme.ink);
-    label(boxCard, "Client ID：" + (cid.isEmpty() ? "未配置" : cid.substring(0, Math.min(6, cid.length())) + "…")
-        + (cloudToken != null ? " · 备用令牌：已临时输入" : ""), 12, theme.muted);
-    gap(boxCard, 8);
-    action(boxCard, "上传到云端", true, () -> openCloudUpload(sampleCount));
-    gap(boxCard, 6);
-    LinearLayout authRow = box(boxCard, true);
+    gap(boxCard, 4);
+    label(boxCard, pendingText + " · 最后同步：" + timeText, 14, pendingCount > 0 ? theme.accent : theme.muted);
+    String acct = (authAccount != null ? "@" + authAccount : "未绑定 GitHub 账号") + " · 私有仓库";
+    if (cloudToken != null) acct += " · 已设备用令牌";
+    label(boxCard, acct, 12, theme.muted);
+    gap(boxCard, 10);
+    LinearLayout mainRow = box(boxCard, true);
     GitHubAuth.DeviceCode activeCode = pendingAuth;
     if (activeCode != null) {
-      grow(action(authRow, "查看授权码 " + activeCode.userCode, false, () -> {
+      grow(action(mainRow, "查看授权码 " + activeCode.userCode, true, () -> {
         GitHubAuth.DeviceCode cur = pendingAuth;
         if (cur == null) { if (inLearningCenter) learningCenter(); return; }
         showAuthCodeDialog(cur, "在浏览器输入上方短码并同意授权，返回后自动完成绑定");
       }));
+      mainRow.addView(new Space(this), dp(8), 1);
+      action(mainRow, "取消", false, () -> cancelDeviceAuth(true));
     } else if (authCancel != null) {
-      grow(action(authRow, "正在获取授权码…", false, this::showAuthWaitingDialog));
-      authRow.addView(new Space(this), dp(8), 1);
-      action(authRow, "取消授权", false, () -> cancelDeviceAuth(true));
+      grow(action(mainRow, "正在获取授权码…", true, this::showAuthWaitingDialog));
+      mainRow.addView(new Space(this), dp(8), 1);
+      action(mainRow, "取消授权", false, () -> cancelDeviceAuth(true));
     } else if (authAccount == null) {
-      grow(action(authRow, "使用 GitHub 授权", false, () -> startDeviceAuth(cid)));
+      grow(action(mainRow, "使用 GitHub 授权", true, () -> startDeviceAuth(cid)));
     } else {
-      grow(action(authRow, "换绑账号", false, () -> startDeviceAuth(cid)));
-      authRow.addView(new Space(this), dp(8), 1);
-      action(authRow, "解除绑定", false, this::confirmUnbindAuth);
+      grow(action(mainRow, "上传到云端", true, () -> openCloudUpload(sampleCount)));
     }
-    gap(boxCard, 4);
-    LinearLayout subRow = box(boxCard, true);
-    imageTool(subRow, "Client ID", () -> openClientIdDialog(false));
-    imageTool(subRow, "手动令牌", this::openManualTokenDialog);
-    if (cloudToken != null) imageTool(subRow, "清除令牌", () -> { cloudToken = null; say("已清除备用令牌"); learningCenter(); });
   }
 
   private void openCloudUpload(int sampleCount) {
