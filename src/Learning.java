@@ -302,6 +302,45 @@ final class Learning {
 
   // 只建议文字纠错，不迁移数量、时温或火候。步骤要求整行（含小标题）一致。
   private static final Pattern PARAM = Pattern.compile("[0-9０-９零〇一二两三四五六七八九十百千万半几℃℉°度秒分时克斤勺升杯碗火]|适量|少许|过夜|片刻|高温|低温");
+  static boolean hasParam(String text) { return text != null && PARAM.matcher(text).find(); }
+
+  static final class Rule {
+    final boolean tip;
+    final String heading, from, toHeading, to;
+    final List<String> sources;
+    Rule(boolean tip, String heading, String from, String toHeading, String to, List<String> sources) {
+      this.tip = tip; this.heading = heading; this.from = from; this.toHeading = toHeading;
+      this.to = to; this.sources = sources;
+    }
+  }
+
+  static String sourceId(Recipe r) {
+    try {
+      byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+          .digest(source(r).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      char[] h = "0123456789abcdef".toCharArray(), o = new char[d.length * 2];
+      for (int i = 0; i < d.length; i++) { int v = d[i] & 0xff; o[i * 2] = h[v >>> 4]; o[i * 2 + 1] = h[v & 0x0f]; }
+      return new String(o);
+    } catch (Exception e) { throw new IllegalStateException("SHA-256 不可用", e); }
+  }
+
+  private static void mergeRules(Map<List<String>, Hint> matches, List<Rule> rules, boolean tipsOnly, String ownHash) {
+    if (rules == null || rules.isEmpty()) return;
+    for (Rule rule : rules) {
+      if (rule == null || rule.tip != tipsOnly) continue;
+      if (rule.sources.size() == 1 && ownHash.equals(rule.sources.get(0))) continue;
+      String h = tipsOnly ? rule.heading.trim() : rule.heading, f = tipsOnly ? rule.from.trim() : rule.from;
+      String th = tipsOnly ? rule.toHeading.trim() : rule.toHeading, t = tipsOnly ? rule.to.trim() : rule.to;
+      if (tipsOnly ? (h.isEmpty() && f.isEmpty()) || (th.isEmpty() && t.isEmpty()) || (h.equals(th) && f.equals(t))
+          : f.isEmpty() || t.isEmpty() || f.equals(t) || !h.equals(th) || hasParam(f) || hasParam(t)) continue;
+      List<String> key = tipsOnly ? tipKey(new String[] {h, f}) : matchKey(false, new String[] {h, f});
+      Hint incoming = tipsOnly ? new Hint(new String[] {h, f}, th, t, "模型规则") : new Hint(false, new String[] {h, f}, t, "模型规则");
+      Hint vote = matches.get(key);
+      if (vote == null) { vote = incoming; matches.put(key, vote); }
+      else if (vote.conflict || !sameEdit(vote, incoming)) { vote.conflict = true; continue; }
+      for (String s : rule.sources) if (!ownHash.equals(s)) vote.sources.add(s);
+    }
+  }
 
   static final class Hint {
     final boolean food, tip;
@@ -438,6 +477,10 @@ final class Learning {
   }
 
   static List<Hint> suggest(List<Recipe> book, Recipe target, String key, Import.Detail detail) {
+    return suggest(book, target, key, detail, Collections.emptyList());
+  }
+
+  static List<Hint> suggest(List<Recipe> book, Recipe target, String key, Import.Detail detail, List<Rule> rules) {
     Map<List<String>, Hint> matches = new HashMap<>();
     String own = source(target);
     for (Recipe r : book) {
@@ -446,6 +489,7 @@ final class Learning {
       if (own.equals(source)) continue;
       contribute(r.lessons, matches, source, false);
     }
+    mergeRules(matches, rules, false, sourceId(target));
     List<Hint> result = new ArrayList<>();
     if (matches.isEmpty()) return result;
     for (boolean food : new boolean[] {true, false}) {
@@ -463,6 +507,10 @@ final class Learning {
   }
 
   static List<Hint> suggestTips(List<Recipe> book, Recipe target, List<String[]> rows) {
+    return suggestTips(book, target, rows, Collections.emptyList());
+  }
+
+  static List<Hint> suggestTips(List<Recipe> book, Recipe target, List<String[]> rows, List<Rule> rules) {
     if (target.manualTipPoints != null || rows == null || rows.isEmpty()) return Collections.emptyList();
     Map<List<String>, Hint> matches = new HashMap<>();
     String own = source(target);
@@ -472,6 +520,7 @@ final class Learning {
       if (own.equals(source)) continue;
       contribute(r.lessons, matches, source, true);
     }
+    mergeRules(matches, rules, true, sourceId(target));
     List<Hint> result = new ArrayList<>();
     if (matches.isEmpty()) return result;
     for (int i = 0; i < rows.size(); i++) {

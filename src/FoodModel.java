@@ -6,6 +6,8 @@ import org.json.*;
 // 与 trainer.mjs 共用格式：0 为确认食材，1 为误提，-1 表示同源冲突。
 final class FoodModel {
   private static final String FORMAT = "recipe-food-v1";
+  static final String PKG_FORMAT = "recipe-model-v1";
+  static final int MAX_FOOD = 2 * 1024 * 1024, MAX_PKG = 4 * 1024 * 1024, MAX_RULES = 2000, MAX_FIELD = 1024;
 
   private static void update(Map<String, Integer> labels, Learning sample) {
     if (sample.tip) return;
@@ -162,5 +164,76 @@ final class FoodModel {
           : code >= 0 && code <= Character.MAX_CODE_POINT));
       check(integer(weights, k, -limit, limit) != 0);
     }
+  }
+
+  private static String field(JSONObject o, String key) {
+    Object v = o.opt(key);
+    if (!(v instanceof String)) throw new IllegalArgumentException("规则字段格式无效");
+    String s = (String) v;
+    if (s.length() > MAX_FIELD) throw new IllegalArgumentException("规则字段超过 1024 字符");
+    return s;
+  }
+
+  private static void checkKeys(JSONObject o, String msg, String... allowed) {
+    Set<String> set = new HashSet<>(Arrays.asList(allowed));
+    for (Iterator<String> it = o.keys(); it.hasNext();)
+      if (!set.contains(it.next())) throw new IllegalArgumentException(msg);
+  }
+
+  static List<Learning.Rule> parseRules(JSONArray arr) {
+    if (arr == null || arr.length() > MAX_RULES) throw new IllegalArgumentException("规则数量超过 2000 条或格式无效");
+    List<Learning.Rule> out = new ArrayList<>(arr.length());
+    for (int i = 0; i < arr.length(); i++) {
+      JSONObject o = arr.optJSONObject(i);
+      if (o == null) throw new IllegalArgumentException("规则项格式无效");
+      checkKeys(o, "规则包含无效字段", "kind", "heading", "from", "toHeading", "to", "sources");
+      String kind = field(o, "kind");
+      boolean tip = "tip".equals(kind);
+      if (!tip && !"step".equals(kind)) throw new IllegalArgumentException("不支持的规则类型");
+      String heading = field(o, "heading"), from = field(o, "from");
+      String toHeading = field(o, "toHeading"), to = field(o, "to");
+      if (tip) {
+        String h = heading.trim(), f = from.trim(), th = toHeading.trim(), t = to.trim();
+        if ((h.isEmpty() && f.isEmpty()) || (th.isEmpty() && t.isEmpty()) || (h.equals(th) && f.equals(t)))
+          throw new IllegalArgumentException("技巧规则须为有效的非空替换");
+      } else if (from.isEmpty() || to.isEmpty() || from.equals(to) || !heading.equals(toHeading)
+          || Learning.hasParam(from) || Learning.hasParam(to)) {
+        throw new IllegalArgumentException("步骤规则不合法（标题不可改、禁含数值火候且非空）");
+      }
+      List<String> sources = new ArrayList<>();
+      if (o.has("sources") && !o.isNull("sources")) {
+        JSONArray srcArr = o.optJSONArray("sources");
+        if (srcArr == null) throw new IllegalArgumentException("规则来源格式无效");
+        Set<String> seen = new HashSet<>();
+        for (int j = 0; j < srcArr.length(); j++) {
+          Object sv = srcArr.opt(j);
+          if (!(sv instanceof String) || !((String) sv).matches("[0-9a-f]{64}") || !seen.add((String) sv))
+            throw new IllegalArgumentException("规则来源须为去重的 64 位小写 hex");
+          sources.add((String) sv);
+        }
+      }
+      out.add(new Learning.Rule(tip, heading, from, toHeading, to, sources));
+    }
+    return out;
+  }
+
+  static JSONObject validatePackage(JSONObject pkg) throws Exception {
+    if (pkg == null || !PKG_FORMAT.equals(pkg.opt("format"))) throw new IllegalArgumentException("统一模型包格式标识无效");
+    checkKeys(pkg, "统一模型包包含无效字段", "format", "version", "food", "rules");
+    Object ver = pkg.opt("version");
+    if (!(ver instanceof Integer || ver instanceof Long) || ((Number) ver).longValue() <= 0)
+      throw new IllegalArgumentException("统一模型包版本号须为正整数时间戳");
+    JSONObject saved = new JSONObject().put("format", PKG_FORMAT).put("version", ((Number) ver).longValue());
+    if (pkg.has("food") && !pkg.isNull("food")) {
+      JSONObject food = pkg.optJSONObject("food");
+      if (food == null || food.toString().getBytes("UTF-8").length > MAX_FOOD)
+        throw new IllegalArgumentException("包内食材模型无效或超过 2 MB");
+      validate(food);
+      saved.put("model", food);
+    }
+    JSONArray rules = pkg.optJSONArray("rules");
+    parseRules(rules);
+    saved.put("rules", rules);
+    return saved;
   }
 }

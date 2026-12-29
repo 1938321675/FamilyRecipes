@@ -22,6 +22,7 @@ import android.widget.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 import java.nio.file.Files;
@@ -227,6 +228,7 @@ public class Main extends Activity {
     root.mkdirs();
     updater = new Updater(this);
     updater.cleanCache(null);
+    worker.execute(() -> { try { loadFoodModel(); } catch (Exception ignored) {} });
     home();
     Intent i = getIntent();
     if (state != null || i == null) return;
@@ -1962,7 +1964,7 @@ public class Main extends Activity {
                   () -> detail(r, child, prev, false, "")));
             }
             if (!confirmed && !recipe.manualFoods && !recipe.foods.isEmpty()) foodWarnings(list, recipe.foods);
-            List<Learning.Hint> hints = confirmed ? Collections.emptyList() : Learning.suggest(book, r, servingKey, recipe);
+            List<Learning.Hint> hints = confirmed ? Collections.emptyList() : Learning.suggest(book, r, servingKey, recipe, activeRules);
             if (!hints.isEmpty()) {
               List<String[]> foods = recipe.foods, steps = recipe.steps;
               // 下方人数换算会原地改写数组，建议只处理原始用量。
@@ -2217,7 +2219,7 @@ public class Main extends Activity {
     label(metaRow, pts.isEmpty() ? "  暂无提取要点" : "  共 " + pts.size() + " 条要点", 13, theme.muted);
     gap(list, 8);
     if (!readOnly && r.manualTipPoints == null && !pts.isEmpty()) {
-      List<Learning.Hint> hints = Learning.suggestTips(book, r, pts);
+      List<Learning.Hint> hints = Learning.suggestTips(book, r, pts, activeRules);
       if (!hints.isEmpty()) {
         action(list, "有 " + hints.size() + " 条纠错建议 · 查看", true, () -> reviewTipHints(r, hints, pts,
             () -> detail(r, null, prev, false, "")));
@@ -3773,31 +3775,46 @@ public class Main extends Activity {
 
   // 只在 worker 上读写。模型和启用状态一起保存，独立于菜谱及训练数据导出。
   private JSONObject savedFoodModel;
+  private volatile List<Learning.Rule> activeRules = Collections.emptyList();
   private File foodModelFile() { return new File(getFilesDir(), "food-model.json"); }
+
+  private void syncActiveRules(JSONObject saved) {
+    if (saved == null || !saved.optBoolean("enabled") || !saved.has("rules")) { activeRules = Collections.emptyList(); return; }
+    try { activeRules = FoodModel.parseRules(saved.getJSONArray("rules")); }
+    catch (Exception e) { activeRules = Collections.emptyList(); }
+  }
 
   private JSONObject loadFoodModel() throws Exception {
     if (savedFoodModel == null && foodModelFile().exists()) {
       JSONObject saved = new JSONObject(new String(Files.readAllBytes(foodModelFile().toPath()), "UTF-8"));
-      FoodModel.validate(saved.getJSONObject("model"));
+      if (saved.has("rules") || FoodModel.PKG_FORMAT.equals(saved.opt("format"))) {
+        JSONObject normalized = new JSONObject().put("format", FoodModel.PKG_FORMAT)
+            .put("version", saved.get("version")).put("rules", saved.getJSONArray("rules"));
+        if (saved.has("model") && !saved.isNull("model")) normalized.put("food", saved.getJSONObject("model"));
+        FoodModel.validatePackage(normalized);
+      } else FoodModel.validate(saved.getJSONObject("model"));
       savedFoodModel = saved;
+      syncActiveRules(saved);
     }
     return savedFoodModel;
   }
 
-  private void saveFoodModel(JSONObject model, boolean enabled) {
-    runBusy("正在更新食材模型…", "更新失败，原模型未变", true, p -> {
+  private void saveFoodModel(JSONObject entry, boolean enabled) {
+    runBusy("正在更新模型…", "更新失败，原模型未变", true, p -> {
       File file = foodModelFile();
-      if (model == null) {
+      if (entry == null) {
         Files.deleteIfExists(file.toPath());
         savedFoodModel = null;
+        activeRules = Collections.emptyList();
       } else {
-        JSONObject saved = new JSONObject().put("model", model).put("enabled", enabled);
+        JSONObject saved = new JSONObject(entry.toString()).put("enabled", enabled);
         File temp = new File(getFilesDir(), "food-model.tmp");
         try {
           Files.write(temp.toPath(), saved.toString().getBytes("UTF-8"));
           Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally { temp.delete(); }
         savedFoodModel = saved;
+        syncActiveRules(saved);
       }
       return this::learningCenter;
     });
@@ -3813,42 +3830,72 @@ public class Main extends Activity {
         + "\n提示准确率 " + rate(tp, tp + fp) + " · 误提召回率 " + rate(tp, tp + fn);
   }
 
+  private String modelEntrySummary(JSONObject entry) {
+    JSONObject model = entry.optJSONObject("model");
+    StringBuilder s = new StringBuilder();
+    if (entry.has("rules")) {
+      long ver = entry.optLong("version", 0L);
+      JSONArray arr = entry.optJSONArray("rules");
+      int steps = 0, tips = 0;
+      if (arr != null) for (int i = 0; i < arr.length(); i++) {
+        JSONObject r = arr.optJSONObject(i);
+        if (r != null && "tip".equals(r.optString("kind"))) tips++; else if (r != null) steps++;
+      }
+      if (ver > 0) s.append("版本 ").append(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(new Date(ver))).append('\n');
+      s.append("纠错规则 ").append(steps + tips).append(" 条（步骤 ").append(steps).append(" · 技巧 ").append(tips).append("）\n");
+    }
+    s.append(model == null ? "不含食材误提模型" : foodModelStats(model));
+    return s.toString();
+  }
+
   private String rate(int hits, int total) {
     return total == 0 ? "无数据" : String.format(Locale.CHINA, "%.1f%%", 100.0 * hits / total);
   }
 
-  private JSONObject importFoodModel(Uri uri) throws IOException {
+  private JSONObject importFoodModel(Uri uri) throws Exception {
     if (!"content".equals(uri.getScheme())) throw new IOException("请用文件选择器选择本机 JSON 文件");
+    byte[] bytes;
+    JSONObject raw;
     try {
-      byte[] bytes = Import.read(getContentResolver().openInputStream(uri), 2 * 1024 * 1024);
+      bytes = Import.read(getContentResolver().openInputStream(uri), FoodModel.MAX_PKG);
       JSONTokener json = new JSONTokener(new String(bytes, "UTF-8"));
-      JSONObject model = new JSONObject(json);
+      raw = new JSONObject(json);
       if (json.nextClean() != 0) throw new IOException();
-      return model;
     } catch (Exception | StackOverflowError e) {
-      throw new IOException("无法读取模型，请选择不超过 2 MB 的有效 JSON 文件");
+      throw new IOException("无法读取模型，请选择不超过 4 MB 的有效 JSON 文件");
     }
+    if (FoodModel.PKG_FORMAT.equals(raw.opt("format"))) return FoodModel.validatePackage(raw);
+    if (bytes.length > FoodModel.MAX_FOOD) throw new IOException("旧版食材模型超过 2 MB 上限");
+    FoodModel.validate(raw);
+    return new JSONObject().put("model", raw);
   }
 
   private void previewFoodModel(Uri uri) {
     String task = uri == null ? "本机训练" : "导入模型";
-    runBusy(uri == null ? "正在本机训练食材模型…" : "正在校验食材模型…", task + "失败，原模型未变", true, p -> {
-      JSONObject model = uri == null ? FoodModel.train(book) : importFoodModel(uri);
-      if (uri == null && model.has("error")) throw new IOException(foodModelStats(model) + "\n" + model.getString("error"));
-      FoodModel.validate(model);
-      String message = foodModelStats(model) + "\n\n保存后将启用新模型并替换已有模型，仅提示疑似误提的食材。";
-      return () -> theme.dialog(this).setTitle(task + " · 食材模型").setMessage(message)
-          .setNegativeButton("取消", null).setPositiveButton("保存并启用", (d, w) -> saveFoodModel(model, true)).show();
+    runBusy(uri == null ? "正在本机训练食材模型…" : "正在校验模型包…", task + "失败，原模型未变", true, p -> {
+      JSONObject entry;
+      if (uri == null) {
+        JSONObject model = FoodModel.train(book);
+        if (model.has("error")) throw new IOException(foodModelStats(model) + "\n" + model.getString("error"));
+        FoodModel.validate(model);
+        entry = new JSONObject().put("model", model);
+      } else entry = importFoodModel(uri);
+      String note = entry.has("rules")
+          ? "\n\n保存后将启用并替换已有内容；食材模型仅提示疑似误提，步骤/技巧规则仅在详情建议且需手动采纳。"
+          : "\n\n保存后将启用新模型并替换已有内容，仅提示疑似误提的食材。";
+      return () -> theme.dialog(this).setTitle(task + (entry.has("rules") ? " · 统一模型包" : " · 食材模型"))
+          .setMessage(modelEntrySummary(entry) + note)
+          .setNegativeButton("取消", null).setPositiveButton("保存并启用", (d, w) -> saveFoodModel(entry, true)).show();
     });
   }
 
   private void foodModelCard() {
     LinearLayout panel = card(page);
-    label(panel, "食材误提模型", 18, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
-    label(panel, "离线训练和使用。仅在详情提示高风险自动食材，不会删除或修改菜谱。", 14, theme.muted);
+    label(panel, "食材模型与纠错规则", 18, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
+    label(panel, "离线使用。食材模型仅提示疑似误提；步骤/技巧规则仅作建议，需手动采纳。", 14, theme.muted);
     TextView status = label(panel, "正在读取模型…", 15, theme.accent);
     action(panel, "在本机训练", true, () -> previewFoodModel(null));
-    action(panel, "导入电脑模型 JSON", false, () -> {
+    action(panel, "导入模型 JSON", false, () -> {
       Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
           .putExtra(Intent.EXTRA_LOCAL_ONLY, true).setType("*/*");
       try { startActivityForResult(pick, 48); }
@@ -3857,15 +3904,14 @@ public class Main extends Activity {
     worker.execute(() -> {
       try {
         JSONObject saved = loadFoodModel();
-        JSONObject model = saved == null ? null : saved.getJSONObject("model");
         boolean enabled = saved != null && saved.optBoolean("enabled");
-        String summary = model == null ? "尚未保存模型" : (enabled ? "已启用" : "已停用") + "\n" + foodModelStats(model);
+        String summary = saved == null ? "尚未保存模型" : (enabled ? "已启用" : "已停用") + "\n" + modelEntrySummary(saved);
         runOnUiThread(() -> {
           if (isDestroyed() || !panel.isAttachedToWindow()) return;
           status.setText(summary);
-          if (model == null) return;
-          action(panel, enabled ? "停用模型" : "启用模型", false, () -> saveFoodModel(model, !enabled));
-          action(panel, "移除模型", false, () -> theme.dialog(this).setMessage("移除本机模型？菜谱和学习样本将保留。")
+          if (saved == null) return;
+          action(panel, enabled ? "停用模型" : "启用模型", false, () -> saveFoodModel(saved, !enabled));
+          action(panel, "移除模型", false, () -> theme.dialog(this).setMessage("移除已保存的模型和规则？菜谱和学习样本将保留。")
               .setNegativeButton("取消", null).setPositiveButton("移除", (d, w) -> saveFoodModel(null, false)).show());
         });
       } catch (Exception e) { runOnUiThread(() -> status.setText("模型无法读取，请重新训练或导入")); }
@@ -3880,7 +3926,7 @@ public class Main extends Activity {
     worker.execute(() -> {
       JSONObject saved;
       try { saved = loadFoodModel(); } catch (Exception e) { return; }
-      if (saved == null || !saved.optBoolean("enabled")) return;
+      if (saved == null || !saved.optBoolean("enabled") || saved.optJSONObject("model") == null) return;
       Set<String> risks = new LinkedHashSet<>();
       for (String name : names) if (FoodModel.score(saved.optJSONObject("model"), name) >= 0.8) risks.add(name);
       if (!risks.isEmpty()) runOnUiThread(() -> {
@@ -3908,6 +3954,8 @@ public class Main extends Activity {
     addCloudSyncCard(samples);
     gap(page, 8);
     action(page, "导出训练数据", false, this::pickTraining);
+    gap(page, 10);
+    foodModelCard();
     gap(page, 12);
     for (Recipe r : book) for (int i = r.lessons.size() - 1; i >= 0; i--) {
       Learning sample = r.lessons.get(i);

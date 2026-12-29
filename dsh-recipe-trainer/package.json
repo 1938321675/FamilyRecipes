@@ -1,7 +1,7 @@
 {
   "name": "dsh-recipe-trainer",
   "version": "1.0.0",
-  "description": "家常菜谱食材误提训练与验证（支持本地 ZIP 与 GitHub 私有仓库拉取）",
+  "description": "家常菜谱食材误提与步骤/技巧规则训练验证（支持本地 ZIP 与 GitHub 私有仓库拉取）",
   "private": true,
   "type": "module",
   "engines": { "dsh": "^0.4.0-rc.1" },

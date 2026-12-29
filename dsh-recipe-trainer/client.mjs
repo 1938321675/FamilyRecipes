@@ -14,6 +14,28 @@ function names(rows) {
   })
 }
 
+const PARAM = /[0-9０-９零〇一二两三四五六七八九十百千万半几℃℉°度秒分时克斤勺升杯碗火]|适量|少许|过夜|片刻|高温|低温/
+const MAX_RULES = 2000, MAX_FIELD = 1024
+
+function checkRows(rows, width) {
+  if (!Array.isArray(rows)) throw Error('纠错行格式错误')
+  for (const row of rows)
+    if (!Array.isArray(row) || row.length !== width || !row.every(x => typeof x === 'string')) throw Error('纠错行格式错误')
+}
+
+function checkLinks(links, beforeLen, afterLen) {
+  if (!Array.isArray(links) || links.length !== beforeLen) throw Error('纠错行格式错误')
+  const linked = new Set()
+  for (const i of links) {
+    if (i === -1) continue
+    if (!Number.isInteger(i) || i < 0 || i >= afterLen || linked.has(i)) throw Error('纠错位置无效')
+    linked.add(i)
+  }
+  return linked
+}
+
+const rowsEq = (a, b) => a.length === b.length && a.every((r, i) => r.length === b[i].length && r.every((v, j) => v === b[i][j]))
+
 function labels(samples) {
   const result = new Map()
   for (const s of samples) {
@@ -22,14 +44,8 @@ function labels(samples) {
       for (const name of names(s.foods)) if (name) result.set(name, 0)
     } else if (s.type === 'food_correction') {
       const before = names(s.before), after = names(s.after), links = s.positions
-      if (!Array.isArray(links) || links.length !== before.length || typeof s.manual !== 'boolean')
-        throw Error('纠错行格式错误')
-      const linked = new Set()
-      for (const i of links) {
-        if (i === -1) continue
-        if (!Number.isInteger(i) || i < 0 || i >= after.length || linked.has(i)) throw Error('纠错位置无效')
-        linked.add(i)
-      }
+      if (typeof s.manual !== 'boolean') throw Error('纠错行格式错误')
+      const linked = checkLinks(links, before.length, after.length)
       // 不从手动表、清空或同时增删推断误提。保留行不新增正例，回补撤销旧负例。
       const kept = new Set(after)
       for (const name of kept) if (result.get(name) === 1) result.delete(name)
@@ -96,7 +112,7 @@ function validateSplit(groups, positive, negative) {
   return null
 }
 
-function train(dishes) {
+function collectFoodGroups(dishes) {
   const sources = new Map()
   for (const {group, samples} of dishes) {
     if (!Number.isSafeInteger(group) || group < 1 || !Array.isArray(samples)) throw Error('菜品来源或样本无效')
@@ -110,7 +126,11 @@ function train(dishes) {
     for (const [name, y] of g) if (y < 0) g.delete(name); else totals[y]++
     if (g.size) groups.push(g)
   }
-  const [positive, negative] = totals
+  return {groups, totals}
+}
+
+function train(dishes) {
+  const {groups, totals: [positive, negative]} = collectFoodGroups(dishes)
   const model = {format: 'recipe-food-v1', positive, negative, groups: groups.length, validation: null}
   if (positive < 3 || negative < 3 || groups.length < 2) model.error = '至少需要 3 条确认食材、3 条误提和 2 个有效来源'
   else {
@@ -122,6 +142,179 @@ function train(dishes) {
     }
   }
   return model
+}
+
+function rowChanges(s, end, tip) {
+  const out = new Map()
+  for (let i = 0; i < s.positions.length; i++) {
+    const old = s.before[i], idx = s.positions[i]
+    const fh = tip ? old[0].trim() : old[0], fb = tip ? old[1].trim() : old[1]
+    if (tip ? !fh && !fb : !fb) continue
+    if (idx >= 0 && (tip ? fh === s.after[idx][0].trim() && fb === s.after[idx][1].trim() : fb === s.after[idx][1])) continue
+    const next = idx < 0 ? null : end[idx]
+    const th = next ? (tip ? next[0].trim() : next[0]) : '', tb = next ? (tip ? next[1].trim() : next[1]) : ''
+    const changed = tip ? fh !== th || fb !== tb : fb !== tb
+    const inLen = [fh, fb, th, tb].every(x => x.length <= MAX_FIELD)
+    const safe = tip ? next !== null && !!(th || tb) && changed && inLen
+      : next !== null && !!tb && fh === th && changed && inLen && !PARAM.test(fb) && !PARAM.test(tb)
+    const key = JSON.stringify([tip ? 'tip' : 'step', fh, fb])
+    const prev = out.get(key)
+    if (!prev) out.set(key, {kind: tip ? 'tip' : 'step', heading: fh, from: fb, toHeading: th, to: tb,
+      conflict: !changed, unsafe: changed && !safe})
+    else {
+      if (!changed || prev.toHeading !== th || prev.to !== tb) prev.conflict = true
+      if (changed && !safe) prev.unsafe = true
+    }
+  }
+  return out
+}
+
+function effective(recent, tip) {
+  const latest = new Map(), w = tip ? 3 : 2
+  let newer = null, resolved = null
+  for (const s of recent) {
+    checkRows(s.before, w); checkRows(s.after, w)
+    checkLinks(s.positions, s.before.length, s.after.length)
+    if (typeof s.manual !== 'boolean') throw Error('纠错行格式错误')
+    const end = newer && newer.manual && rowsEq(s.after, newer.before) ? resolved : s.after
+    for (const [k, h] of rowChanges(s, end, tip)) if (!latest.has(k)) latest.set(k, h)
+    resolved = s.positions.map(i => i < 0 ? null : end[i])
+    newer = s
+  }
+  return latest
+}
+
+function voteGroup(votes, source, latest) {
+  for (const [k, h] of latest) {
+    let rec = votes.get(k)
+    if (!rec) votes.set(k, rec = {kind: h.kind, heading: h.heading, from: h.from, perSource: new Map()})
+    const prev = rec.perSource.get(source)
+    if (!prev) rec.perSource.set(source, {toHeading: h.toHeading, to: h.to, conflict: h.conflict, unsafe: h.unsafe})
+    else {
+      if (h.conflict || prev.toHeading !== h.toHeading || prev.to !== h.to) prev.conflict = true
+      if (h.unsafe) prev.unsafe = true
+    }
+  }
+}
+
+const consensus = list => {
+  if (!list.length) return null
+  const first = list[0]
+  if (list.some(v => v.conflict || v.unsafe || v.toHeading !== first.toHeading || v.to !== first.to)) return null
+  return {toHeading: first.toHeading, to: first.to}
+}
+
+function learnRules(dishes, tips, {cloud = false} = {}) {
+  const votes = new Map(), srcSets = {step: new Set(), tip: new Set()}
+  for (const {sourceId, samples} of dishes) {
+    let list = []
+    for (const s of samples) {
+      if (s.type === 'correct') list = []
+      else if (s.type === 'step_correction') list.push(s)
+    }
+    if (list.length) {
+      const latest = effective(list.reverse(), false)
+      if (latest.size) srcSets.step.add(sourceId)
+      voteGroup(votes, sourceId, latest)
+    }
+  }
+  for (const {sourceId, samples} of tips) {
+    if (samples.length) {
+      const latest = effective([...samples].reverse(), true)
+      if (latest.size) srcSets.tip.add(sourceId)
+      voteGroup(votes, sourceId, latest)
+    }
+  }
+  const rules = [], evalVotes = []
+  let conflicts = 0, unsafe = 0, stepCount = 0, tipCount = 0
+  const val = {}
+  for (const kind of ['step', 'tip'])
+    val[kind] = srcSets[kind].size < 2 ? null : {sources: srcSets[kind].size, tested: 0, hits: 0, correct: 0, wrong: 0}
+  for (const rec of votes.values()) {
+    const entries = [...rec.perSource.entries()], allVals = entries.map(([, v]) => v)
+    const ok = consensus(allVals)
+    if (ok) {
+      if (rec.kind === 'step') stepCount++; else tipCount++
+      rules.push({kind: rec.kind, heading: rec.heading, from: rec.from, toHeading: ok.toHeading, to: ok.to,
+        sources: cloud ? entries.map(([id]) => id).sort() : []})
+    } else if (allVals.some(v => v.conflict || v.toHeading !== allVals[0].toHeading || v.to !== allVals[0].to)) conflicts++
+    else unsafe++
+    const bucket = val[rec.kind]
+    for (const [id, v] of entries) {
+      evalVotes.push({kind: rec.kind, heading: rec.heading, from: rec.from, ...v})
+      if (!bucket) continue
+      bucket.tested++
+      const learned = consensus(entries.filter(([other]) => other !== id).map(([, ov]) => ov))
+      if (!learned) continue
+      bucket.hits++
+      if (!v.conflict && !v.unsafe && v.toHeading === learned.toHeading && v.to === learned.to) bucket.correct++
+      else bucket.wrong++
+    }
+  }
+  const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0
+  rules.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.heading, b.heading) || cmp(a.from, b.from) || cmp(a.toHeading, b.toHeading) || cmp(a.to, b.to))
+  return {rules, stepCount, tipCount, conflicts, unsafe, validation: val, evalVotes}
+}
+
+function validateBundle(data) {
+  const okStr = s => typeof s === 'string' && s.length <= MAX_FIELD
+  if (!data || typeof data !== 'object' || data.format !== 'recipe-model-v1' ||
+    !Number.isSafeInteger(data.version) || data.version < 1 || !Array.isArray(data.rules) || data.rules.length > MAX_RULES)
+    throw Error('prevInvalid')
+  for (const r of data.rules) {
+    if (!r || !['step', 'tip'].includes(r.kind) || !okStr(r.heading) || !okStr(r.from) || !okStr(r.toHeading) || !okStr(r.to) ||
+      !Array.isArray(r.sources) || !r.sources.every(s => isHex(s, 64)) ||
+      (r.kind === 'step' && (r.heading !== r.toHeading || PARAM.test(r.from) || PARAM.test(r.to)))) throw Error('prevInvalid')
+  }
+  if (data.food !== undefined) {
+    const f = data.food
+    if (!f || f.format !== 'recipe-food-v1' || !f.weights || typeof f.weights !== 'object' ||
+      Array.isArray(f.weights) || Object.keys(f.weights).length > 30000) throw Error('prevInvalid')
+  }
+  return data
+}
+
+const evalFood = (model, groups) => {
+  let fp = 0, fn = 0, total = 0
+  for (const g of groups) for (const [name, y] of g) {
+    total++
+    const bad = score(model, name) >= 0.8
+    if (bad && !y) fp++; else if (!bad && y) fn++
+  }
+  return {fp, fn, total}
+}
+
+const evalRuleList = (rules, evalVotes) => {
+  const map = new Map(rules.map(r => [JSON.stringify([r.kind, r.heading, r.from]), r]))
+  let hits = 0, correct = 0, wrong = 0
+  for (const v of evalVotes) {
+    const r = map.get(JSON.stringify([v.kind, v.heading, v.from]))
+    if (!r) continue
+    hits++
+    if (!v.conflict && !v.unsafe && r.toHeading === v.toHeading && r.to === v.to) correct++
+    else wrong++
+  }
+  return {hits, correct, wrong}
+}
+
+function compareBundle(prev, curr) {
+  validateBundle(prev)
+  const rk = r => JSON.stringify([r.kind, r.heading, r.from])
+  const pm = new Map(prev.rules.map(r => [rk(r), r])), cm = new Map(curr.rules.map(r => [rk(r), r]))
+  let added = 0, removed = 0, changed = 0, same = 0
+  for (const [k, r] of cm) {
+    const old = pm.get(k)
+    if (!old) added++
+    else if (old.toHeading === r.toHeading && old.to === r.to) same++
+    else changed++
+  }
+  for (const k of pm.keys()) if (!cm.has(k)) removed++
+  const food = curr.foodGroups?.length ? {
+    prev: prev.food?.weights ? evalFood(prev.food, curr.foodGroups) : null,
+    curr: curr.food?.weights ? evalFood(curr.food, curr.foodGroups) : null
+  } : null
+  return {version: prev.version, added, removed, changed, same,
+    prevEval: evalRuleList(prev.rules, curr.evalVotes), currEval: evalRuleList(curr.rules, curr.evalVotes), food}
 }
 
 const isHex = (s, n) => typeof s === 'string' && s.length === n && /^[0-9a-f]+$/.test(s)
@@ -162,23 +355,42 @@ function mergePacks(packs, {cloud = false, devices = 0} = {}) {
       tips.push(t)
     }
   }
-  let trainDishes = dishes
+  let trainDishes = [], ruleDishes = [], ruleTips = []
   if (cloud) {
     const dishMap = dedupItems(dishes), tipMap = dedupItems(tips)
-    trainDishes = []
     let gid = 0
     for (const id of [...dishMap.keys()].sort()) {
       gid++
-      for (const {samples} of dishMap.get(id)) { count(id, samples, seen); trainDishes.push({group: gid, samples}) }
+      for (const {samples} of dishMap.get(id)) {
+        count(id, samples, seen)
+        trainDishes.push({group: gid, samples})
+        ruleDishes.push({sourceId: id, samples})
+      }
     }
-    for (const id of [...tipMap.keys()].sort()) for (const {samples} of tipMap.get(id)) count(id, samples, tipSeen)
+    for (const id of [...tipMap.keys()].sort()) for (const {samples} of tipMap.get(id)) {
+      count(id, samples, tipSeen)
+      ruleTips.push({sourceId: id, samples})
+    }
   } else {
-    for (const d of dishes) count(d.sourceId || `g:${d.group}`, d.samples, seen)
-    for (const t of tips) count(t.sourceId || `g:${t.group}`, t.samples, tipSeen)
+    for (const d of dishes) {
+      const key = `g:${d.group}`
+      count(d.sourceId || key, d.samples, seen)
+      trainDishes.push(d)
+      ruleDishes.push({sourceId: key, samples: d.samples})
+    }
+    for (const t of tips) {
+      const key = `g:${t.group}`
+      count(t.sourceId || key, t.samples, tipSeen)
+      ruleTips.push({sourceId: key, samples: t.samples})
+    }
   }
-  if (!stats.foods && !stats.steps && !stats.confirms) return {stats, issue: stats.tips ? 'tipOnly' : 'empty'}
+  if (!stats.foods && !stats.steps && !stats.confirms && !stats.tips) return {stats, issue: 'empty', cloud}
+  const rulesInfo = learnRules(ruleDishes, ruleTips, {cloud})
+  if (!stats.foods && !stats.steps && !stats.confirms) return {stats, issue: 'tipOnly', cloud, rulesInfo}
   const model = train(trainDishes)
-  return model.error ? {stats, model, issue: model.positive < 3 || model.negative < 3 || model.groups < 2 ? 'few' : 'same'} : {stats, model}
+  const foodGroups = collectFoodGroups(trainDishes).groups
+  const issue = model.error ? (model.positive < 3 || model.negative < 3 || model.groups < 2 ? 'few' : 'same') : null
+  return {stats, model, issue, cloud, rulesInfo, foodGroups}
 }
 // END trainer.mjs
 
@@ -284,11 +496,21 @@ async function readZip(file, signal, {cloud = false, budget = {json: 0, entries:
 
 function finish(packs, opts) {
   const result = mergePacks(packs, opts)
-  if (!result.model || result.issue) return result
-  if (Object.keys(result.model.weights).length > 30000) throw Error('oversize')
-  const blob = new Blob([JSON.stringify(result.model)], {type: 'application/json'})
-  if (blob.size > 2 * MiB) throw Error('oversize')
-  return {...result, blob}
+  const rules = result.rulesInfo?.rules || []
+  let food = null, blob, bundle, bundleBlob
+  if (result.model && !result.model.error) {
+    if (Object.keys(result.model.weights).length > 30000) throw Error('oversize')
+    blob = new Blob([JSON.stringify(result.model)], {type: 'application/json'})
+    if (blob.size > 2 * MiB) throw Error('oversize')
+    food = result.model
+  }
+  if (food || rules.length) {
+    if (rules.length > 2000) throw Error('oversize')
+    bundle = {format: 'recipe-model-v1', version: Date.now(), ...(food ? {food} : {}), rules}
+    bundleBlob = new Blob([JSON.stringify(bundle)], {type: 'application/json'})
+    if (bundleBlob.size > 4 * MiB) throw Error('oversize')
+  }
+  return {...result, blob, bundle, bundleBlob, canPublish: Boolean(result.cloud && bundle)}
 }
 
 async function readPack(file, signal) {
@@ -369,7 +591,7 @@ window.__ModuleLoader__.load({
       'token': 'GitHub 细粒度只读令牌',
       invalid: '训练包格式不符或数据损坏，请重新导出后再试。',
       limit: '数据超限：单包 12 MiB，总下载 64 MiB，单份 JSON 4 MiB，合计解压 32 MiB，食材名 1024 字符。',
-      oversize: '模型超过手机导入上限（3 万项权重或 2 MiB），请减少样本后重试。',
+      oversize: '模型或规则超限（食材 3 万项/2 MiB，统一包 2000 条/4 MiB），请减少样本后重试。',
       auth: '令牌无效或已过期，请检查后重试。',
       forbidden: '无权限读取私有仓库或触发限流，请确认该仓库细粒度 Contents 只读权限。',
       repo: '仓库校验失败：目标必须是预期的私有仓库。',
@@ -377,14 +599,21 @@ window.__ModuleLoader__.load({
       path: '检测到不可信路径，已中止拉取。',
       network: 'GitHub 拉取失败，请检查网络后重试。',
       empty: '快照为空，暂无学习样本。',
-      tipOnly: '仅含技巧样本，暂无食材或步骤样本，暂不训练食材模型。',
-      few: '样本不足。请在手机上确认食材并纠正误提，至少需要 3 条确认食材、3 条误提和 2 个有效来源。',
-      same: '两类样本没有可区分的特征，请补充不同的确认食材和误提。',
+      tipOnly: '仅含技巧样本，不训练食材模型，仍会学习技巧规则。',
+      few: '食材样本不足（需 3 条确认食材、3 条误提和 2 个有效来源），仍会学习规则。',
+      same: '两类食材没有可区分的特征，仍会学习规则。',
       devices: '设备', foods: '食材', steps: '步骤', tips: '技巧', confirms: '确认',
       positive: '确认食材', negative: '误提', groups: '有效来源',
       skip: '未验证：按来源留出两类样本后，训练集无法保留每类至少 3 条和 2 个来源。',
       valid: '按来源留出验证', fp: '误报（食材被标为误提）', fn: '漏报（未检出误提）',
-      test: '输入食材名试判', risk: '误提分数', bad: '疑似误提', good: '未达误提阈值', save: '下载手机模型 JSON'
+      rules: '精确规则', conflict: '冲突过滤', unsafe: '不安全跳过', ruleStep: '步骤', ruleTip: '技巧',
+      rVal: '规则来源验证', rSkip: '无法验证（有效来源不足 2 个）', rNone: '跨源无重复项可核对（命中 0）',
+      rHit: '命中', rOk: '正确', rBad: '错误', localOnly: '本地结果不含来源 ID，仅允许本地下载。',
+      cmpPick: '选择上一版对比', cmpInvalid: '上一版模型包 JSON 无效或超 4 MiB。',
+      cmpRule: '规则对比', cmpAdd: '新增', cmpDel: '移除', cmpChg: '变更', cmpSame: '不变',
+      cmpHit: '同批规则命中', cmpFood: '同批食材', cmpNone: '无食材模型',
+      test: '输入食材名试判', risk: '误提分数', bad: '疑似误提', good: '未达误提阈值',
+      save: '下载食材模型 JSON', saveAll: '下载统一模型包 JSON'
     }
     const en = {
       title: 'Recipe trainer', close: 'Close', pick: 'Select training ZIP', pull: 'Pull from GitHub',
@@ -394,7 +623,7 @@ window.__ModuleLoader__.load({
       'token': 'Fine-grained read-only GitHub token',
       invalid: 'Invalid or damaged training ZIP. Export again and retry.',
       limit: 'Limit: 12 MiB/pack, 64 MiB download, 4 MiB/JSON, 32 MiB extracted, 1024 chars/ingredient.',
-      oversize: 'Model exceeds 30,000 weights or 2 MiB. Reduce the data and retry.',
+      oversize: 'Limit exceeded (food 30k weights/2 MiB, bundle 2000 rules/4 MiB). Reduce data and retry.',
       auth: 'Token is invalid or expired.',
       forbidden: 'Access denied or rate limited. Check fine-grained Contents read-only permission.',
       repo: 'Repository check failed: target must be the expected private repo.',
@@ -402,25 +631,34 @@ window.__ModuleLoader__.load({
       path: 'Untrusted path detected. Pull aborted.',
       network: 'GitHub pull failed. Check your network and retry.',
       empty: 'Snapshot is empty. No learning records yet.',
-      tipOnly: 'Tips only. No ingredient or step records to train the food model.',
-      few: 'Confirm ingredients and correct mistakes on your phone. At least 3 of each from 2 sources are required.',
-      same: 'No distinguishing features. Add more varied examples.',
+      tipOnly: 'Tips only; skipping food model and learning tip rules.',
+      few: 'Insufficient food samples (3 each from 2 sources). Rules are still learned.',
+      same: 'No distinguishing food features. Rules are still learned.',
       devices: 'Devices', foods: 'Ingredients', steps: 'Steps', tips: 'Tips', confirms: 'Confirmed',
       positive: 'Confirmed foods', negative: 'Mistakes', groups: 'Sources',
       skip: 'No validation: holding out both classes by source leaves fewer than 3 of each or fewer than 2 training sources.',
-      valid: 'Source holdout', fp: 'False alarms', fn: 'Missed mistakes', test: 'Test ingredient name',
-      risk: 'Mistake score', bad: 'Possible mistake', good: 'Below threshold', save: 'Download phone model JSON'
+      valid: 'Source holdout', fp: 'False alarms', fn: 'Missed mistakes',
+      rules: 'Exact rules', conflict: 'Conflicts filtered', unsafe: 'Unsafe skipped', ruleStep: 'Step', ruleTip: 'Tip',
+      rVal: 'Rule holdout', rSkip: 'Not verifiable (< 2 sources)', rNone: 'No cross-source matches (0 hits)',
+      rHit: 'Hits', rOk: 'Correct', rBad: 'Wrong', localOnly: 'Local export has empty sources; local download only.',
+      cmpPick: 'Compare previous JSON', cmpInvalid: 'Invalid previous bundle JSON or > 4 MiB.',
+      cmpRule: 'Rule diff', cmpAdd: 'Added', cmpDel: 'Removed', cmpChg: 'Changed', cmpSame: 'Same',
+      cmpHit: 'Same-batch rule hits', cmpFood: 'Same-batch food', cmpNone: 'No food model',
+      test: 'Test ingredient name', risk: 'Mistake score', bad: 'Possible mistake', good: 'Below threshold',
+      save: 'Download food model JSON', saveAll: 'Download unified bundle JSON'
     }
     function Trainer({t}) {
-      const dialog = useRef(null), picker = useRef(null), task = useRef(null)
-      const [result, set] = useState({}), [name, rename] = useState(''), [token, setToken] = useState('')
+      const dialog = useRef(null), picker = useRef(null), prevPicker = useRef(null), task = useRef(null)
+      const [result, set] = useState({}), [name, rename] = useState(''), [token, setToken] = useState(''), [prev, setPrev] = useState(null)
       useEffect(() => () => task.current?.abort(), [])
       function reset(clearToken = false) {
         task.current?.abort()
         task.current = null
         set({})
         rename('')
+        setPrev(null)
         if (picker.current) picker.current.value = ''
+        if (prevPicker.current) prevPicker.current.value = ''
         if (clearToken) setToken('')
       }
       async function select(event) {
@@ -430,6 +668,8 @@ window.__ModuleLoader__.load({
         task.current?.abort()
         task.current = ac
         rename('')
+        setPrev(null)
+        if (prevPicker.current) prevPicker.current.value = ''
         set({busy: 'busy'})
         try {
           const data = await readPack(file, ac.signal)
@@ -437,6 +677,17 @@ window.__ModuleLoader__.load({
         } catch (e) {
           if (!ac.signal.aborted) set({issue: KNOWN_ISSUES.has(e.message) ? e.message : 'invalid'})
         }
+      }
+      async function selectPrev(event) {
+        const file = event.target.files[0]
+        if (!file) return setPrev(null)
+        if (file.size > 4 * MiB) return setPrev({issue: 'cmpInvalid'})
+        try {
+          const data = JSON.parse(await file.text())
+          const diff = compareBundle(data, {rules: result.rulesInfo?.rules || [], evalVotes: result.rulesInfo?.evalVotes || [],
+            food: result.blob ? result.model : null, foodGroups: result.foodGroups})
+          setPrev({file: file.name, diff})
+        } catch { setPrev({issue: 'cmpInvalid'}) }
       }
       async function pull() {
         reset()
@@ -451,14 +702,14 @@ window.__ModuleLoader__.load({
           if (!ac.signal.aborted) set({issue: KNOWN_ISSUES.has(e.message) ? e.message : 'network'})
         }
       }
-      function download() {
+      function download(blob, filename) {
         const link = document.createElement('a')
-        link.href = URL.createObjectURL(result.blob)
-        link.download = 'recipe-food-v1.json'
+        link.href = URL.createObjectURL(blob)
+        link.download = filename
         link.click()
         setTimeout(() => URL.revokeObjectURL(link.href), 1000)
       }
-      const {stats, model, busy, issue, blob} = result, v = model?.validation
+      const {stats, model, busy, issue, blob, bundleBlob, rulesInfo: ri} = result, v = model?.validation
       const risk = blob && name.trim() ? score(model, name) : null
       const line = (key, value) => `${t(key)} ${value}`
       const inputStyle = {width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 8,
@@ -466,11 +717,17 @@ window.__ModuleLoader__.load({
       const button = (label, onClick, disabled) => h('button', {type: 'button', onClick, disabled, style: {
         cursor: disabled ? 'default' : 'pointer', color: 'inherit', background: 'transparent', border: '1px solid var(--dsw-alias-border-l1)',
         borderRadius: 8, padding: '3px 10px', whiteSpace: 'nowrap', fontSize: 13}}, t(label))
+      const fmtRule = r => r.kind === 'step'
+        ? `${t('ruleStep')}：${r.heading ? `[${r.heading}] ` : ''}${r.from} → ${r.to}`
+        : `${t('ruleTip')}：${r.heading ? `${r.heading} · ` : ''}${r.from} → ${r.toHeading ? `${r.toHeading} · ` : ''}${r.to}`
+      const fmtRVal = (kind, rv) => `${t(kind)} ${!rv ? t('rSkip') : !rv.hits ? `${rv.sources} · ${t('rNone')}`
+        : `${rv.sources} · ${line('rHit', rv.hits)} · ${line('rOk', rv.correct)} · ${line('rBad', rv.wrong)}`}`
       const counts = stats && [...(result.cloud ? [line('devices', stats.devices)] : []),
         line('foods', stats.foods), line('steps', stats.steps), line('tips', stats.tips), line('confirms', stats.confirms)].join(' · ')
+      const d = prev?.diff
       return h('div', null, button('title', () => dialog.current.showModal()),
         h('dialog', {ref: dialog, onClose: () => reset(true), 'aria-label': t('title'), onKeyDown: e => e.stopPropagation(),
-          style: {width: 'min(480px, 88vw)', margin: 'auto', padding: 22, borderRadius: 16, overflowWrap: 'anywhere',
+          style: {width: 'min(520px, 90vw)', maxHeight: '85vh', overflowY: 'auto', margin: 'auto', padding: 22, borderRadius: 16, overflowWrap: 'anywhere',
             background: 'var(--dsw-alias-bg-base, var(--dsw-alias-interactive-bg-hover-solid))', color: 'var(--dsw-alias-label-primary)',
             border: '1px solid var(--dsw-alias-border-l1)', fontSize: 14, lineHeight: 1.7}},
           h('div', {style: {display: 'flex', justifyContent: 'space-between'}}, h('strong', null, t('title')), button('close', () => dialog.current.close())),
@@ -480,19 +737,34 @@ window.__ModuleLoader__.load({
             placeholder: t('token'), 'aria-label': t('token'), disabled: Boolean(busy), style: inputStyle,
             onChange: e => setToken(e.target.value)}),
           h('input', {ref: picker, type: 'file', hidden: true, accept: '.zip', onChange: select}),
-          h('div', {style: {display: 'flex', gap: 8, marginTop: 10}},
+          h('input', {ref: prevPicker, type: 'file', hidden: true, accept: '.json', onChange: selectPrev}),
+          h('div', {style: {display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap'}},
             button('pick', () => { reset(); picker.current.click() }, Boolean(busy)),
             button('pull', pull, Boolean(busy))),
           h('div', {role: 'status'}, busy && h('p', null, t(busy), h('progress', {'aria-label': t(busy)})),
             stats && h('p', null, result.file, h('br'), counts,
               model && h('br'), model && [line('positive', model.positive), line('negative', model.negative), line('groups', model.groups)].join(' · ')),
             issue && h('p', null, t(issue)),
-            blob && h('p', null, v ? `${t('valid')} · ${v.tp + v.tn + v.fp + v.fn} · ${line('fp', v.fp)} · ${line('fn', v.fn)}` : t('skip'))),
+            blob && h('p', null, v ? `${t('valid')} · ${v.tp + v.tn + v.fp + v.fn} · ${line('fp', v.fp)} · ${line('fn', v.fn)}` : t('skip')),
+            ri && h('p', {style: {fontSize: 13}},
+              `${line('rules', ri.rules.length)}（${line('ruleStep', ri.stepCount)} · ${line('ruleTip', ri.tipCount)}）· ${line('conflict', ri.conflicts)} · ${line('unsafe', ri.unsafe)}`,
+              h('br'), `${t('rVal')}：${fmtRVal('ruleStep', ri.validation.step)}；${fmtRVal('ruleTip', ri.validation.tip)}`,
+              ri.rules.slice(0, 3).map((r, i) => h('span', {key: i}, h('br'), fmtRule(r))))),
           blob && h('div', null,
             h('input', {value: name, maxLength: 1024, placeholder: t('test'), 'aria-label': t('test'),
               style: inputStyle, onChange: e => rename(e.target.value)}),
-            h('p', {role: 'status'}, risk !== null && `${t(risk >= .8 ? 'bad' : 'good')} · ${line('risk', risk.toFixed(4))} / 0.80`),
-            button('save', download))))
+            h('p', {role: 'status'}, risk !== null && `${t(risk >= .8 ? 'bad' : 'good')} · ${line('risk', risk.toFixed(4))} / 0.80`)),
+          bundleBlob && h('div', {style: {display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8}},
+            blob && button('save', () => download(blob, 'recipe-food-v1.json')),
+            button('saveAll', () => download(bundleBlob, 'recipe-model-v1.json')),
+            button('cmpPick', () => { if (prevPicker.current) prevPicker.current.value = ''; prevPicker.current?.click() })),
+          bundleBlob && !result.cloud && h('p', {style: {fontSize: 12, opacity: 0.8}}, t('localOnly')),
+          prev && h('p', {role: 'status', style: {fontSize: 13}}, prev.issue ? t(prev.issue) : [
+            prev.file, h('br'),
+            `${t('cmpRule')} · ${line('cmpAdd', d.added)} · ${line('cmpDel', d.removed)} · ${line('cmpChg', d.changed)} · ${line('cmpSame', d.same)}`,
+            h('br'), `${t('cmpHit')}：${d.prevEval.hits}（${d.prevEval.correct}/${d.prevEval.wrong}）→ ${d.currEval.hits}（${d.currEval.correct}/${d.currEval.wrong}）`,
+            d.food && h('span', null, h('br'), `${t('cmpFood')}：${d.food.prev ? `${d.food.prev.fp}/${d.food.prev.fn}` : t('cmpNone')} → ${d.food.curr ? `${d.food.curr.fp}/${d.food.curr.fn}` : t('cmpNone')}`)
+          ])))
     }
     return {
       inject: ['slots', 'locale'],
