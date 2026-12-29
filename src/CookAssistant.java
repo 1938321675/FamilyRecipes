@@ -484,6 +484,35 @@ final class CookAssistant {
     for (ForegroundColorSpan span : text.getSpans(0, text.length(), ForegroundColorSpan.class))
       text.setSpan(new StyleSpan(Typeface.BOLD), text.getSpanStart(span), text.getSpanEnd(span), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     m.label(body, "", 20, m.theme.ink).setText(text);
+    List<String[]> stepTips = Import.matchTips(m.book, s.text, 3);
+    if (!stepTips.isEmpty()) {
+      m.gap(body, 6);
+      LinearLayout tipCard = m.box(body, false);
+      tipCard.setBackground(m.theme.shape(m.theme.warmSoft, m.dp(12), m.theme.border, m.dp(1)));
+      m.pad(tipCard, 10, 6);
+      TextView tipHead = m.label(tipCard, "相关技巧", 12, m.theme.warmInk);
+      tipHead.setTypeface(Typeface.DEFAULT_BOLD);
+      for (int ti = 0; ti < stepTips.size(); ti++) {
+        String[] match = stepTips.get(ti);
+        LinearLayout row = m.box(tipCard, true);
+        m.pad(row, 0, 3);
+        String subj = match[2] == null ? "" : match[2].trim();
+        String det = match[3] == null ? "" : match[3].trim();
+        String line = subj.isEmpty() ? det : subj + " · " + det;
+        TextView tv = m.label(row, line, 13, m.theme.body);
+        tv.setMaxLines(2);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        m.grow(tv);
+        if (!subj.isEmpty()) {
+          SpannableString sp = new SpannableString(line);
+          sp.setSpan(new ForegroundColorSpan(m.theme.warmInk), 0, subj.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+          sp.setSpan(new StyleSpan(Typeface.BOLD), 0, subj.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+          tv.setText(sp);
+        }
+        m.label(row, "  ›", 14, m.theme.muted);
+        row.setOnClickListener(v -> m.showTipPopup(match, this::show));
+      }
+    }
     boolean timed = timers.containsKey(s), completed = done.contains(s);
     LinearLayout center = m.box(body, false);
     center.setGravity(Gravity.CENTER_HORIZONTAL);

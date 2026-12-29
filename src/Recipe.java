@@ -9,11 +9,45 @@ import org.json.*;
 final class Recipe {
   final File dir;
   String title = "", text = "", url = "", id = "", tag = "";
-  String alias = "", category = "";
+  String alias = "", category = "", kind = "";
   static final List<String> TYPES = Arrays.asList("小炒", "汤", "蒸菜", "烧炖", "凉菜", "主食", "其他");
+  static final List<String> TIP_TYPES = Arrays.asList("调味", "备菜", "火候", "保鲜", "其他");
+  // null 表示自动提取；非 null 表示手动覆盖（空列表表示已清空）。每条：{subject, detail, imageIndexStr}。
+  List<String[]> manualTipPoints;
+
+  boolean isTip() { return "tip".equals(kind); }
 
   String type(String display) {
+    if (isTip()) return TIP_TYPES.contains(category) ? category : Import.tipType(display, text + "\n" + photoText());
     return category.isEmpty() ? Import.type(display, text) : category;
+  }
+
+  List<String[]> tipPoints() {
+    if (manualTipPoints != null) {
+      List<String[]> copy = new ArrayList<>(manualTipPoints.size());
+      for (String[] row : manualTipPoints) copy.add(row.clone());
+      return copy;
+    }
+    return Import.tipPoints(title, text, images, readings);
+  }
+
+  void saveTipPoints(List<String[]> points) throws Exception {
+    List<String[]> old = manualTipPoints;
+    if (points == null) manualTipPoints = null;
+    else {
+      List<String[]> copy = new ArrayList<>(points.size());
+      for (String[] row : points) {
+        if (row == null) continue;
+        copy.add(new String[] {
+            row.length > 0 && row[0] != null ? row[0].trim() : "",
+            row.length > 1 && row[1] != null ? row[1].trim() : "",
+            row.length > 2 && row[2] != null && !row[2].trim().isEmpty() ? row[2].trim() : "-1"
+        });
+      }
+      manualTipPoints = copy;
+    }
+    try { save(); }
+    catch (Exception e) { manualTipPoints = old; throw e; }
   }
   boolean star;
   final Set<String> dishStars = new HashSet<>();
@@ -162,6 +196,7 @@ final class Recipe {
 
   // 菜名、独立正文、原图下标、今日选择键、篇内收藏键。旧编号 #1 指向末道。
   List<String[]> children() {
+    if (isTip()) return Collections.emptyList();
     List<String[]> parts = Import.dishes(title, text);
     boolean photo = parts.isEmpty();
     if (photo && !videoSource && images.size() >= 3 && !new File(dir, "video.mp4").isFile())
@@ -208,10 +243,21 @@ final class Recipe {
   }
 
   String searchableTitle() {
+    if (isTip()) {
+      String disp = Import.tipTitle(title, text);
+      String base = disp.isEmpty() ? title : title + " " + disp;
+      return alias.isEmpty() ? base : base + " " + alias;
+    }
     return alias.isEmpty() ? title : title + " " + Import.shortName(title, text);
   }
 
   String name() {
+    if (isTip()) {
+      if (!alias.isEmpty()) return alias;
+      String s = Import.tipTitle(title, text);
+      if (!s.isEmpty()) return s;
+      return title.trim().isEmpty() ? "做饭技巧" : title.trim();
+    }
     if (url.isEmpty()) return title;
     if (!alias.isEmpty()) return alias;
     if (title.isEmpty() && text.isEmpty()) return "";
@@ -248,8 +294,23 @@ final class Recipe {
     url = o.getString("url");
     id = o.getString("id");
     tag = o.optString("tag");
-    category = o.optString("category", TYPES.contains(tag) ? tag : "");
+    kind = o.optString("kind", "");
+    category = o.optString("category", (isTip() ? TIP_TYPES : TYPES).contains(tag) ? tag : "");
     star = o.optBoolean("star");
+    if (o.has("manualTipPoints") && !o.isNull("manualTipPoints")) {
+      JSONArray tp = o.optJSONArray("manualTipPoints");
+      if (tp != null) {
+        List<String[]> list = new ArrayList<>(tp.length());
+        for (int i = 0; i < tp.length(); i++) {
+          JSONArray row = tp.optJSONArray(i);
+          if (row == null || row.length() < 2) continue;
+          String s = row.optString(0), d = row.optString(1);
+          String img = row.length() >= 3 ? row.optString(2, "-1") : "-1";
+          if (!s.isEmpty() || !d.isEmpty()) list.add(new String[] {s, d, img.isEmpty() ? "-1" : img});
+        }
+        manualTipPoints = list;
+      } else manualTipPoints = null;
+    } else manualTipPoints = null;
     loadRows(o.optJSONObject("manualFoods"), foods, 3);
     loadRows(o.optJSONObject("manualSteps"), steps, 2);
     lessons.clear();
@@ -329,6 +390,13 @@ final class Recipe {
             .put("url", url)
             .put("id", id)
             .put("images", new JSONArray(images));
+    if (!kind.isEmpty()) o.put("kind", kind);
+    if (manualTipPoints != null) {
+      JSONArray tp = new JSONArray();
+      for (String[] row : manualTipPoints)
+        tp.put(new JSONArray().put(row[0]).put(row[1]).put(row[2]));
+      o.put("manualTipPoints", tp);
+    }
     if (!dishStars.isEmpty()) o.put("dishStars", new JSONArray(dishStars));
     if (!foods.isEmpty()) o.put("manualFoods", saveRows(foods));
     if (!steps.isEmpty()) o.put("manualSteps", saveRows(steps));

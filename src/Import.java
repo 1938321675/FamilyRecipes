@@ -942,4 +942,315 @@ final class Import {
     String cat = type(name, body);
     return new ParsedText(name, cat, body, d.foods.size(), d.steps.size());
   }
+
+  private static final Pattern TIP_STRONG = Pattern.compile(
+      "技巧|秘诀|秘密|窍门|讲究|放调料.{0,4}时机|调料.{0,4}时机|避坑|口诀|原理|保鲜|去腥|腌制方法|万能公式|指南|常识|怎么选|怎么挑|刀工|火候|开锅|养锅");
+  private static final Pattern TIP_NEGATED = Pattern.compile("(?:无|没|零|不需要|不用|无需|不讲|不靠)\\s*技巧");
+  private static final Pattern TIP_WATERMARK = Pattern.compile(
+      "^(?:小\\s*红\\s*书(?:号.*)?|rednote|已收录到.*合集)$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern TIP_SHARE = Pattern.compile(
+      "(?:存下链接[,，]?\\s*去【?(?:小红书|抖音)】?阅读全文.*|复制.{0,8}打开(?:小红书|抖音).*|去【?(?:小红书|抖音)】?(?:看|阅读)全文.*|\\s*[-—–]\\s*(?:小红书|rednote))$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern TIP_INTERACT = Pattern.compile(
+      ".*(?:点赞收藏|点赞关注|记得点赞|关注我|记得关注|评论区|欢迎留言|觉得有用|希望对你有帮助|快收藏|赶紧收藏|收藏起来|分享给|别忘了点赞).*");
+  private static final Pattern TIP_ORDINAL = Pattern.compile(
+      "^(?:([①-⑳])|([0-9]{1,2})(?:[.．](?![0-9])|[、:：)）]|\\uFE0F?\\u20E3))\\s*(.*)$");
+  private static final Pattern TIP_SPLIT_SEP = Pattern.compile("^([^—–\\-:：]{1,12})\\s*(?:——|—|–|--|[：:])\\s*(.+)$");
+  private static final Pattern TIP_OCR_DASH = Pattern.compile("^([\\p{IsHan}A-Za-z]{1,6})\\s*一\\s*(.+)$");
+  private static final String TIP_MEASURE_HEAD = "勺克个半碗滴片块斤份些点会下起次步边锅杯把根瓣小两三四五六七八九十百千万定直样般共并同切味旁角侧头尾层圈面身口眼秒分天年月周晚早倍成度升毫致";
+  private static final String TIP_BAD_LEFT_TAIL = "统第唯单逐进上下前后另再又做煎煮放加炒等这那哪每任多少好像如不只仅才就先把它给让在是有和与或也还都很更最太挺真可能要会想去来到从对向被用按跟比为因虽但而则即若当之了着过看说听吃喝";
+  private static final String TIP_SINGLE_OK = "盐糖醋酒姜蒜葱油酱椒";
+  private static final String[][] TIP_ALIASES = {
+      {"酒", "料酒", "黄酒", "米酒", "花雕"},
+      {"油", "食用油", "热油", "热锅凉油", "凉油", "冷油", "底油", "炒油"},
+      {"酱油", "生抽", "老抽", "豉油"},
+      {"葱", "葱花", "葱段", "小葱", "大葱", "香葱"},
+      {"姜", "姜片", "姜丝", "姜末", "生姜", "老姜"},
+      {"蒜", "蒜末", "蒜片", "蒜蓉", "大蒜", "蒜粒"},
+      {"醋", "香醋", "陈醋", "米醋", "白醋"},
+      {"糖", "白糖", "冰糖", "红糖", "白砂糖"},
+      {"盐", "食盐", "细盐", "海盐"},
+      {"胡椒", "胡椒粉", "白胡椒", "黑胡椒"},
+      {"辣椒", "干辣椒", "小米辣", "小米椒", "辣椒面", "辣椒粉"},
+      {"淀粉", "生粉", "玉米淀粉", "红薯淀粉", "土豆淀粉", "水淀粉"},
+      {"鸡精", "味精", "鸡粉", "松茸鲜"}
+  };
+  private static final String[] TIP_ACTIONS = {
+      "焯水", "去腥", "腌制", "勾芡", "爆香", "收汁", "热锅凉油", "过凉", "拍碎", "切片", "切丝", "控水", "擦干", "开锅", "养锅"
+  };
+
+  private static String cleanTipText(String raw) {
+    if (raw == null) return "";
+    String t = raw.replace('\u00a0', ' ').replace('\u3000', ' ').replace("\u200b", "")
+        .replace("\uFE0F", "").replace("\uFE0E", "").replace("[话题]", "").trim();
+    t = TIP_SHARE.matcher(t).replaceAll("").trim();
+    t = t.replaceAll("(?:\\s*[#＃][^#＃\\s]+[#＃]?)+$", "").trim();
+    return t.replaceAll("\\s+", " ").trim();
+  }
+
+  private static boolean isTipNoiseLine(String line) {
+    if (line.isEmpty()) return true;
+    if (line.matches("(?:[#＃][^#＃\\s]+[#＃]?\\s*)+")) return true;
+    if (TIP_WATERMARK.matcher(line.replaceAll("[·•.,，。:：]+", "")).matches()) return true;
+    if (TIP_WATERMARK.matcher(line).matches()) return true;
+    if (TIP_INTERACT.matcher(line).matches()) return true;
+    if (EMOJI_LINE.matcher(line).matches()) return true;
+    return false;
+  }
+
+  static String tipTitle(String title, String text) {
+    String clean = cleanTipText(title).replaceFirst("^[^\\p{IsHan}0-9A-Za-z《【（「]+", "").trim();
+    if (!clean.isEmpty() && !TIP_WATERMARK.matcher(clean).matches() && !"图文菜谱".equals(clean))
+      return clean;
+    if (text != null) {
+      for (String raw : text.split("[\\r\\n]+")) {
+        String line = cleanTipText(raw);
+        if (isTipNoiseLine(line) || line.matches(".*[？?]$")) continue;
+        if (line.length() >= 2) return line;
+      }
+    }
+    return clean.isEmpty() ? "" : clean;
+  }
+
+  static boolean looksLikeTip(String title, String text) {
+    return looksLikeTip(title, text, Collections.emptyList());
+  }
+
+  static boolean looksLikeTip(String title, String text, List<String> photos) {
+    String body = text == null ? "" : text;
+    if (!ingredients(body).isEmpty()) return false;
+    String cleanTitle = tipTitle(title, "");
+    String sanitizedTitle = TIP_NEGATED.matcher(cleanTitle).replaceAll("");
+    boolean titleTip = TIP_STRONG.matcher(sanitizedTitle).find();
+    if ((dishCount(cleanTitle) > 1 || cleanTitle.contains("合集")) && !titleTip) return false;
+    String head = "";
+    for (String raw : body.split("[\\r\\n]+")) {
+      String line = cleanTipText(raw);
+      if (isTipNoiseLine(line)) continue;
+      if (END.matcher(stripDecor(line)).matches() || TIP.matcher(stripDecor(line)).matches()) break;
+      head = line;
+      break;
+    }
+    if (titleTip || TIP_STRONG.matcher(TIP_NEGATED.matcher(head).replaceAll("")).find()) return true;
+    if (photos != null && !photos.isEmpty()) {
+      StringBuilder joined = new StringBuilder();
+      for (String p : photos) if (p != null && !p.trim().isEmpty()) joined.append(p).append('\n');
+      if (joined.length() > 0 && !ingredients(joined.toString()).isEmpty()) return false;
+      String compactBody = cleanTipText(body).replaceAll("\\s+", "");
+      if (compactBody.length() < 120) {
+        int rules = 0;
+        for (String raw : joined.toString().split("[\\r\\n]+")) {
+          String line = cleanTipText(raw);
+          Matcher m = TIP_ORDINAL.matcher(line);
+          if (m.matches()) {
+            String[] split = splitTipPoint(m.group(3), true);
+            if (!split[0].isEmpty() && !split[1].isEmpty()) rules++;
+          }
+        }
+        if (rules >= 3) return true;
+      }
+    }
+    return false;
+  }
+
+  private static final String[][] TIP_CAT_KEYS = {
+      {"保鲜", "保鲜|冷藏|冷冻|保存|存放|囤菜|防变质|防发黑|防发芽|回软|解冻|冰冻|密封|冰箱|放多久|能放"},
+      {"火候", "火候|油温|大火|小火|中火|焖煮|炖煮|焯水时间|煎炸|炸制|不粘锅|粘锅|糊锅|收汁|开锅|养锅|铁锅|砂锅|蒸多久|煮多久|几成热|热锅凉油"},
+      {"备菜", "备菜|切菜|切丝|切片|切丁|刀工|去腥|腌制|腌肉|清洗|洗净|去皮|去核|泡发|怎么选|怎么挑|挑.{0,3}技巧|食材处理|处理食材|上浆|挂糊|剥壳|刮鳞"},
+      {"调味", "调味|调料|佐料|酱料|料汁|万能汁|放调料|放盐|放糖|放醋|放酱|生抽|老抽|蚝油|料酒|味精|鸡精|盐|糖|醋|香料|五香|八角|桂皮|勾芡|底味|增香|提鲜|解腻"}
+  };
+
+  private static int hitCount(String src, String regex) {
+    if (src == null || src.isEmpty()) return 0;
+    Matcher m = Pattern.compile(regex).matcher(src);
+    Set<String> hits = new HashSet<>();
+    while (m.find()) hits.add(m.group());
+    return hits.size();
+  }
+
+  static String tipType(String title, String body) {
+    String t = cleanTipText(title);
+    for (String[] pair : TIP_CAT_KEYS) {
+      if (hitCount(t, pair[1]) > 0) return pair[0];
+    }
+    String all = t + "\n" + (body == null ? "" : body);
+    String best = "其他";
+    int bestScore = 0;
+    for (String[] pair : TIP_CAT_KEYS) {
+      int score = hitCount(all, pair[1]);
+      if (score > bestScore) { bestScore = score; best = pair[0]; }
+    }
+    return best;
+  }
+
+  private static String[] splitTipPoint(String raw, boolean numbered) {
+    String s = raw == null ? "" : raw.trim();
+    if (s.isEmpty()) return new String[] {"", ""};
+    Matcher sep = TIP_SPLIT_SEP.matcher(s);
+    if (sep.matches()) {
+      String left = sep.group(1).trim(), right = sep.group(2).trim();
+      if (!left.isEmpty() && !right.isEmpty()) return new String[] {left, right};
+    }
+    if (numbered) {
+      Matcher ocr = TIP_OCR_DASH.matcher(s);
+      if (ocr.matches()) {
+        String left = ocr.group(1).trim(), right = ocr.group(2).trim();
+        char rightHead = right.isEmpty() ? 0 : right.charAt(0);
+        char leftTail = left.isEmpty() ? 0 : left.charAt(left.length() - 1);
+        if (!left.isEmpty() && !right.isEmpty()
+            && TIP_MEASURE_HEAD.indexOf(rightHead) < 0
+            && TIP_BAD_LEFT_TAIL.indexOf(leftTail) < 0)
+          return new String[] {left, right};
+      }
+    }
+    return new String[] {"", s};
+  }
+
+  private static void flushTipEntry(List<String[]> out, Set<String> seen, String body, boolean numbered, String imgIdx) {
+    String clean = body.trim();
+    if (clean.isEmpty() || isTipNoiseLine(clean)) return;
+    if (!numbered && clean.matches(".*[？?]$")) return;
+    String[] pair = splitTipPoint(clean, numbered);
+    if (pair[0].isEmpty() && pair[1].isEmpty()) return;
+    String key = (pair[0] + "\0" + pair[1]).replaceAll("[\\s，,。；;！!、:：—–\\-]+", "");
+    if (seen.add(key)) out.add(new String[] {pair[0], pair[1], imgIdx});
+  }
+
+  private static void parseTipSource(String src, String imgIdx, List<String[]> out, Set<String> seen) {
+    if (src == null || src.trim().isEmpty()) return;
+    StringBuilder cur = new StringBuilder();
+    boolean curNumbered = false;
+    for (String raw : src.split("[\\r\\n]+")) {
+      String line = cleanTipText(raw);
+      if (isTipNoiseLine(line)) continue;
+      Matcher m = TIP_ORDINAL.matcher(line);
+      if (m.matches()) {
+        if (cur.length() > 0) flushTipEntry(out, seen, cur.toString(), curNumbered, imgIdx);
+        cur.setLength(0);
+        cur.append(m.group(3).trim());
+        curNumbered = true;
+      } else if (curNumbered) {
+        if (line.matches(".*[？?]$") && line.length() <= 18) continue;
+        cur.append(line);
+      } else {
+        if (line.matches(".*[？?]$")) continue;
+        flushTipEntry(out, seen, line, false, imgIdx);
+      }
+    }
+    if (cur.length() > 0) flushTipEntry(out, seen, cur.toString(), curNumbered, imgIdx);
+  }
+
+  static List<String[]> tipPoints(String text, List<String> images, Map<String, String> readings) {
+    return tipPoints("", text, images, readings);
+  }
+
+  static List<String[]> tipPoints(String title, String text, List<String> images, Map<String, String> readings) {
+    List<String[]> out = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    parseTipSource(text, "-1", out, seen);
+    if (images != null && readings != null) {
+      for (int i = 0; i < images.size(); i++) {
+        String img = images.get(i);
+        parseTipSource(readings.get(img), String.valueOf(i), out, seen);
+      }
+    }
+    String normTitle = tipTitle(title, text).replaceAll("[\\s，,。；;！!、:：—–\\-《》【】「」]+", "");
+    if (!normTitle.isEmpty() && out.size() > 1) {
+      List<String[]> kept = new ArrayList<>(out.size());
+      for (String[] p : out) {
+        String normDetail = p[1].replaceAll("[\\s，,。；;！!、:：—–\\-《》【】「」]+", "");
+        if (p[0].isEmpty() && normDetail.equals(normTitle)) continue;
+        kept.add(p);
+      }
+      if (!kept.isEmpty()) return kept;
+    }
+    return out;
+  }
+
+  static String formatTipText(String title, String category, List<String[]> points, String fallbackText, String note) {
+    StringBuilder out = new StringBuilder("【").append(title == null ? "" : title.trim()).append("】");
+    if (category != null && !category.trim().isEmpty()) out.append("（").append(category.trim()).append("）");
+    if (points != null && !points.isEmpty()) {
+      out.append("\n\n要点：");
+      for (int i = 0; i < points.size(); i++) {
+        String[] p = points.get(i);
+        String subj = p != null && p.length > 0 && p[0] != null ? p[0].trim() : "";
+        String det = p != null && p.length > 1 && p[1] != null ? p[1].trim() : "";
+        out.append("\n").append(i + 1).append(". ");
+        if (!subj.isEmpty()) out.append(subj).append(det.isEmpty() ? "" : "：" + det);
+        else out.append(det);
+      }
+    } else if (fallbackText != null && !fallbackText.trim().isEmpty()) {
+      out.append("\n\n").append(fallbackText.trim().replaceAll("(?:\\r?\\n[ \\t　]*)+", "\n"));
+    }
+    if (note != null && !note.trim().isEmpty()) out.append("\n\n我的备注：\n").append(note.trim());
+    return out.toString();
+  }
+
+  private static String tipQueryFor(String term, String query) {
+    if ("油".equals(term))
+      return query.replaceAll("蚝油|酱油|香油|麻油|辣油|辣椒油|花椒油|藤椒油|葱油|猪油|牛油|黄油|橄榄油|红油|酥油|奶油", "");
+    return query;
+  }
+
+  private static int tipMatchScore(String subject, String detail, String query) {
+    if (!subject.isEmpty()) {
+      if (subject.length() == 1 && TIP_SINGLE_OK.indexOf(subject.charAt(0)) < 0) return 0;
+      String q = tipQueryFor(subject, query);
+      if (q.contains(subject)) return 100 + Math.min(20, subject.length() * 2);
+      for (String[] group : TIP_ALIASES) {
+        boolean inGroup = false;
+        for (String w : group) if (subject.equals(w)) { inGroup = true; break; }
+        if (!inGroup) continue;
+        for (String w : group) {
+          if (w.equals(subject)) continue;
+          if (tipQueryFor(w, query).contains(w)) return group[0].equals(subject) ? 90 : 85;
+        }
+      }
+      return 0;
+    }
+    if (detail.isEmpty()) return 0;
+    int best = 0;
+    for (String[] group : TIP_ALIASES) {
+      for (String w : group) {
+        if (w.length() < 2) continue;
+        if (detail.contains(w) && tipQueryFor(w, query).contains(w)) best = Math.max(best, 60 + w.length());
+      }
+    }
+    for (String act : TIP_ACTIONS) {
+      if (detail.contains(act) && query.contains(act)) best = Math.max(best, 60 + act.length());
+    }
+    return best;
+  }
+
+  static List<String[]> matchTips(Collection<Recipe> book, String queryText, int limit) {
+    if (book == null || queryText == null || queryText.trim().isEmpty() || limit <= 0)
+      return Collections.emptyList();
+    String query = queryText.trim();
+    List<Object[]> hits = new ArrayList<>();
+    for (Recipe r : book) {
+      if (r == null || !r.isTip()) continue;
+      String tipName = r.name();
+      String dirName = r.dir == null ? "" : r.dir.getName();
+      for (String[] pt : r.tipPoints()) {
+        if (pt == null || pt.length < 2) continue;
+        String subj = pt[0] == null ? "" : pt[0].trim();
+        String det = pt[1] == null ? "" : pt[1].trim();
+        String imgIdx = pt.length >= 3 && pt[2] != null ? pt[2] : "-1";
+        int score = tipMatchScore(subj, det, query);
+        if (score > 0) hits.add(new Object[] {score, new String[] {dirName, tipName, subj, det, imgIdx}});
+      }
+    }
+    hits.sort((a, b) -> Integer.compare((Integer) b[0], (Integer) a[0]));
+    List<String[]> out = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (Object[] h : hits) {
+      String[] row = (String[]) h[1];
+      String key = row[0] + "\0" + row[2] + "\0" + row[3];
+      if (seen.add(key)) {
+        out.add(row);
+        if (out.size() >= limit) break;
+      }
+    }
+    return out;
+  }
 }

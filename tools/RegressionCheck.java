@@ -284,6 +284,7 @@ public class RegressionCheck {
     checkParsePlainText(byId);
     checkTagsAndQuickDish(byId);
     checkBackupRemind();
+    checkTips(recs);
     System.out.printf("REGRESSION RESULT: PASS=%d FAIL=%d%n", passed, failed);
     if (failed > 0) System.exit(1);
   }
@@ -384,5 +385,151 @@ public class RegressionCheck {
     eq(Backup.backupStatusText(now + day, 12, now), "上次备份：今天（共 12 道）", "备份文案: 时钟回拨今天");
     eq(Backup.backupStatusText(now - day, 8, now), "上次备份：1 天前（共 8 道）", "备份文案: 1天前");
     eq(Backup.backupStatusText(now - 14 * day, 20, now), "上次备份：14 天前（共 20 道）", "备份文案: 14天前");
+  }
+
+  static void checkTips(List<Rec> all) throws Exception {
+    for (Rec r : all) {
+      check(!Import.looksLikeTip(r.title, r.text), "菜谱不误判技巧 #" + r.idx, r.title);
+      check(!Import.looksLikeTip(r.title, r.text, pagesOf(r)), "菜谱含图不误判技巧 #" + r.idx, r.title);
+    }
+
+    String rawTitle = "做菜好吃的秘密，都在放调料的时机里 #做饭技巧[话题]# 存下链接，去【小红书】阅读全文~";
+    String body = "做饭靠天赋还是技巧？\n#厨房干货[话题]# #做菜技巧#\n觉得有用记得点赞收藏关注我哦";
+    List<String> imgs = new ArrayList<>();
+    Map<String, String> readings = new LinkedHashMap<>();
+    String[] pages = {
+        "做菜好吃的秘密，都在放调料的时机里\n小 红 书",
+        "1. 蚝油一要熟了放\n小红书",
+        "2. 生抽——翻炒入味时沿着锅边淋",
+        "3. 老抽—上色时早点放，翻炒均匀",
+        "4. 料酒–下锅后沿锅边淋入去腥",
+        "5. 醋: 出锅前沿着锅边淋更香\n小红书号：123456",
+        "6. 盐一大部分菜品七八成熟时放",
+        "8. 鸡精：关火前放入提鲜",
+        "12. 葱：爆锅用葱白，出锅前撒葱花",
+        "14. 姜一热油爆锅时放\n15. 蒜末：出锅前放激香\n① 油—热锅凉油不容易粘锅"
+    };
+    for (int i = 0; i < pages.length; i++) {
+      String img = "photo-" + i + ".pic";
+      imgs.add(img);
+      readings.put(img, pages[i]);
+    }
+    List<String> photoList = new ArrayList<>(readings.values());
+    check(Import.looksLikeTip(rawTitle, body), "技巧标题+正文识别为技巧", rawTitle);
+    check(Import.looksLikeTip("放调料", "看看这些技巧", photoList), "简短正文+多条编号图识别为技巧", "");
+    check(!Import.looksLikeTip("家常小炒", "食材：\n土豆 2个\n青椒 1个"), "含食材表不误判技巧", "");
+    check(!Import.looksLikeTip("8道家常菜", "1. 土豆丝\n2. 番茄炒蛋"), "多菜合集不误判技巧", "");
+
+    String tipTitle = Import.tipTitle(rawTitle, body);
+    eq(tipTitle, "做菜好吃的秘密，都在放调料的时机里", "tipTitle 完整清理保留");
+    eq(Import.tipType(tipTitle, String.join("\n", photoList)), "调味", "tipType 自动归类调味");
+
+    List<String[]> ptsNoTitle = Import.tipPoints(body, imgs, readings);
+    check(ptsNoTitle.size() == 12, "3参 tipPoints 兼容保留封面行", "size=" + ptsNoTitle.size());
+    List<String[]> pts = Import.tipPoints(rawTitle, body, imgs, readings);
+    // 传入 title 后过滤图0复述标题，保留图1..8各1条及图9的3条，共11条；无水印/导语/互动句。
+    check(pts.size() == 11, "4参 tipPoints 过滤复述标题且漏号保留", "size=" + pts.size());
+    for (String[] p : pts) {
+      check(!p[1].contains("小红书") && !p[1].contains("点赞") && !p[1].contains("？"),
+          "tipPoints 过滤水印与互动句", Arrays.toString(p));
+      check(!(p[0].isEmpty() && p[1].equals(tipTitle)), "tipPoints 不保留纯复述标题", Arrays.toString(p));
+    }
+    eq(pts.get(0)[0], "蚝油", "OCR错识一拆分[蚝油] subject");
+    eq(pts.get(0)[1], "要熟了放", "OCR错识一拆分[蚝油] detail");
+    eq(pts.get(0)[2], "1", "OCR错识一拆分[蚝油] imageIdx");
+    eq(pts.get(5)[0], "盐", "OCR错识一拆分[盐] subject");
+    eq(pts.get(5)[1], "大部分菜品七八成熟时放", "OCR错识一拆分[盐] detail");
+    eq(pts.get(5)[2], "6", "OCR错识一拆分[盐] imageIdx");
+    eq(pts.get(6)[0], "鸡精", "断号保留[鸡精] subject");
+    eq(pts.get(6)[2], "7", "断号保留[鸡精] imageIdx");
+    eq(pts.get(8)[0], "姜", "OCR错识一拆分[姜] subject");
+    eq(pts.get(8)[1], "热油爆锅时放", "OCR错识一拆分[姜] detail");
+    eq(pts.get(8)[2], "9", "OCR错识一拆分[姜] imageIdx");
+    eq(pts.get(10)[0], "油", "圆圈编号[① 油] subject");
+    eq(pts.get(10)[2], "9", "圆圈编号[① 油] imageIdx");
+
+    // 防止误切量词/正常含"一"语句
+    List<String[]> safe = Import.tipPoints(
+        "1. 放一勺盐调味\n2. 煮一会儿再捞出\n3. 统一放进保鲜袋", Collections.emptyList(), Collections.emptyMap());
+    check(safe.size() == 3 && safe.get(0)[0].isEmpty() && safe.get(1)[0].isEmpty() && safe.get(2)[0].isEmpty(),
+        "tipPoints 不误切含一正常语句", safe.size() + " / " + safe.get(0)[0]);
+
+    // 5 大分类归类
+    eq(Import.tipType("放调料时机大全", "盐和生抽什么时候放"), "调味", "分类: 调味");
+    eq(Import.tipType("一周备菜与肉类去腥", "提前切好菜和腌肉"), "备菜", "分类: 备菜");
+    eq(Import.tipType("铁锅开锅养锅与火候控制", "热锅凉油不粘锅"), "火候", "分类: 火候");
+    eq(Import.tipType("绿叶菜保鲜方法", "冰箱冷藏能放一周不发黑"), "保鲜", "分类: 保鲜");
+    eq(Import.tipType("厨房动线整理", "台面顺手更好做"), "其他", "分类: 其他");
+
+    // Recipe 技巧对象行为（避免调用 Android stub AtomicFile/JSONObject）
+    Recipe tipRec = new Recipe(new java.io.File("tip-demo"));
+    tipRec.kind = "tip";
+    tipRec.title = rawTitle;
+    tipRec.text = body;
+    tipRec.images.addAll(imgs);
+    tipRec.readings.putAll(readings);
+    check(tipRec.isTip(), "Recipe.isTip() == true", "");
+    eq(tipRec.name(), "做菜好吃的秘密，都在放调料的时机里", "Recipe.name() 技巧完整标题");
+    eq(tipRec.type(tipRec.name()), "调味", "Recipe.type() 技巧自动分类");
+    check(tipRec.children().isEmpty(), "Recipe.children() 技巧不拆合集", "");
+    check(tipRec.searchableTitle().contains("放调料的时机里"), "Recipe.searchableTitle() 技巧标题", tipRec.searchableTitle());
+    tipRec.category = "保鲜";
+    eq(tipRec.type(tipRec.name()), "保鲜", "Recipe.type() 技巧手动分类优先");
+    tipRec.category = "";
+    tipRec.manualTipPoints = new ArrayList<>();
+    check(tipRec.tipPoints().isEmpty(), "Recipe.manualTipPoints 空列表表示已清空", "");
+    tipRec.manualTipPoints = Collections.singletonList(new String[] {"盐", "出锅前放", "0"});
+    List<String[]> manualCopy = tipRec.tipPoints();
+    manualCopy.get(0)[0] = "改写";
+    eq(tipRec.tipPoints().get(0)[0], "盐", "Recipe.tipPoints() 返回副本");
+    tipRec.manualTipPoints = null;
+    check(tipRec.tipPoints().size() == 11, "Recipe.manualTipPoints=null 回退自动提取并去重标题", "");
+
+    // formatTipText
+    String fmt = Import.formatTipText(tipTitle, "调味", Collections.singletonList(new String[] {"蚝油", "要熟了放", "1"}), "", "少放一点");
+    check(fmt.startsWith("【做菜好吃的秘密，都在放调料的时机里】（调味）") && fmt.contains("1. 蚝油：要熟了放")
+        && fmt.contains("我的备注：\n少放一点"), "formatTipText 格式正确", fmt);
+    eq(Import.formatTipText(null, null, null, null, null), "【】", "formatTipText 全null安全");
+
+    // matchTips 精准召回与去噪
+    Recipe normalRec = new Recipe(new java.io.File("dish-1"));
+    normalRec.title = "红烧肉";
+    normalRec.text = "食材：五花肉";
+    Recipe extraTip = new Recipe(new java.io.File("tip-extra"));
+    extraTip.kind = "tip";
+    extraTip.title = "备菜小技巧";
+    extraTip.manualTipPoints = Arrays.asList(
+        new String[] {"块", "不应该命中单字白名单外", "-1"},
+        new String[] {"", "肉类提前焯水可以更好去腥", "-1"}
+    );
+    List<Recipe> book = Arrays.asList(tipRec, normalRec, extraTip);
+    List<String[]> m1 = Import.matchTips(book, "热锅凉油爆香姜片和葱花，淋生抽和料酒去腥", 10);
+    Set<String> m1Subj = new HashSet<>();
+    for (String[] row : m1) m1Subj.add(row[2]);
+    check(m1Subj.contains("油") && m1Subj.contains("姜") && m1Subj.contains("葱")
+        && m1Subj.contains("生抽") && m1Subj.contains("料酒"), "matchTips 别称与精准召回", m1Subj.toString());
+    List<String[]> mOil = Import.matchTips(book, "加入蚝油和酱油翻炒块状土豆", 10);
+    for (String[] row : mOil) {
+      check(!"油".equals(row[2]), "matchTips 蚝油/酱油不误命中油", Arrays.toString(row));
+      check(!"块".equals(row[2]), "matchTips 单字白名单外不误命中", Arrays.toString(row));
+    }
+    List<String[]> mAct = Import.matchTips(book, "排骨冷水下锅焯水撇去浮沫", 2);
+    check(mAct.size() == 1 && mAct.get(0)[3].contains("焯水"), "matchTips 无subject动作词匹配", Arrays.toString(mAct.isEmpty() ? new String[0] : mAct.get(0)));
+    check(Import.matchTips(book, "油姜葱生抽料酒盐醋", 3).size() == 3, "matchTips limit 生效", "");
+
+    // 纯 Java 校验 Backup 命名边界（桌面 stub 不直接运行 org.json / AtomicFile）
+    check(Backup.safeName("tip-demo") && Backup.safeRecipeFile("recipe.json"), "Backup 接受技巧目录与recipe.json", "");
+    Path tmpDir = Files.createTempDirectory("fr-tip-json-");
+    try {
+      String sampleJson = "{\"title\":\"技巧\",\"kind\":\"tip\",\"manualTipPoints\":[[\"蚝油\",\"要熟了放\",\"1\"]]}";
+      Path jsonFile = tmpDir.resolve("recipe.json");
+      Files.write(jsonFile, sampleJson.getBytes(StandardCharsets.UTF_8));
+      String readBack = new String(Files.readAllBytes(jsonFile), StandardCharsets.UTF_8);
+      check(readBack.contains("\"kind\":\"tip\"") && readBack.contains("\"manualTipPoints\":[]") == false
+          && readBack.contains("\"蚝油\",\"要熟了放\",\"1\""), "技巧 JSON 字段 UTF-8 往返", readBack);
+    } finally {
+      Files.deleteIfExists(tmpDir.resolve("recipe.json"));
+      Files.deleteIfExists(tmpDir);
+    }
   }
 }

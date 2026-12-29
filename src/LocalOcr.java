@@ -68,9 +68,9 @@ final class LocalOcr implements AutoCloseable {
       }
     }
     int auto = TessBaseAPI.PageSegMode.PSM_AUTO;
-    if (w < 300 || top < w / 4 || h - top < w / 20) return block(gray, w, h, auto);
+    if (w < 300 || top < w / 4 || h - top < w / 20) return cardOrBlock(page, gray, w, h, auto);
     int left = gutter(gray, w, top, w / 3), right = gutter(gray, w, top, 2 * w / 3);
-    if (left < 0 || right < 0) return block(gray, w, h, auto);
+    if (left < 0 || right < 0) return cardOrBlock(page, gray, w, h, auto);
 
     // 在说明文字后的留白或横线处分开通栏页脚。
     int bottom = h, blank = 0;
@@ -330,12 +330,119 @@ final class LocalOcr implements AutoCloseable {
     return pos;
   }
 
+  private static int hanCount(String s) {
+    int n = 0;
+    if (s != null) for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c >= '\u4e00' && c <= '\u9fa5') n++;
+    }
+    return n;
+  }
+
+  private String cardOrBlock(Bitmap page, byte[] gray, int w, int h, int auto) {
+    String text = block(gray, w, h, auto);
+    if (w >= 300 && h >= 300 && (hanCount(text) < 8 || looksLikeIllustratedCard(gray, w, h))) {
+      String bands = cardBands(page, w, h);
+      if (hanCount(bands) > hanCount(text)) return bands;
+    }
+    return text;
+  }
+
+  // 浅底比例较高且同时存在亮底文字行与大片插画/深色区时，判定为图文漫画卡片。
+  private static boolean looksLikeIllustratedCard(byte[] gray, int w, int h) {
+    int lightRows = 0, darkRows = 0, rows = 0;
+    long lightTotal = 0, sampleTotal = 0;
+    for (int y = 0; y < h; y += 4) {
+      int rowBase = y * w, rowLight = 0, rowCols = 0;
+      for (int x = 0; x < w; x += 4) {
+        rowCols++;
+        if ((gray[rowBase + x] & 255) >= 200) rowLight++;
+      }
+      rows++;
+      lightTotal += rowLight;
+      sampleTotal += rowCols;
+      if (rowLight * 100 >= rowCols * 65) lightRows++;
+      else if (rowLight * 100 <= rowCols * 50) darkRows++;
+    }
+    return rows > 0 && lightTotal * 100 >= sampleTotal * 35
+        && lightRows * 100 >= rows * 12 && darkRows * 100 >= rows * 12;
+  }
+
+  // 按水平浅底文字带裁剪，并用 min(R,G,B) 压暗红/绿等彩色强调字，避开大片插画与水印。
+  private String cardBands(Bitmap page, int w, int h) {
+    int[] row = new int[w];
+    int[] light = new int[h], ink = new int[h], trans = new int[h];
+    int minInk = Math.max(6, w / 80);
+    for (int y = 0; y < h; y++) {
+      page.getPixels(row, 0, w, 0, y, w, 1);
+      boolean prevInk = false;
+      for (int x = 0; x < w; x++) {
+        int p = row[x];
+        int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
+        int minRgb = Math.min(r, Math.min(g, b)), maxRgb = Math.max(r, Math.max(g, b));
+        int luma = (299 * r + 587 * g + 114 * b + 500) / 1000;
+        if (minRgb >= 185 || (luma >= 205 && maxRgb - minRgb <= 35)) light[y]++;
+        boolean isInk = minRgb < 155 && (luma < 195 || maxRgb - minRgb > 45);
+        if (isInk) ink[y]++;
+        if (x > 0 && isInk != prevInk) trans[y]++;
+        prevInk = isInk;
+      }
+    }
+    int gap = Math.max(6, h / 110), maxBand = Math.max(40, h * 30 / 100), border = 8;
+    StringBuilder out = new StringBuilder();
+    int start = -1, last = 0, used = 0;
+    for (int y = 0; y <= h && used < 16; y++) {
+      boolean textRow = y < h && light[y] * 100 >= w * 42 && ink[y] >= minInk && trans[y] >= 8;
+      if (textRow) {
+        if (start < 0) start = y;
+        last = y;
+      }
+      if (start < 0 || (y < h && y - last <= gap)) continue;
+      int bandH = last - start + 1;
+      if (bandH >= 10 && bandH <= maxBand) {
+        int pad = Math.max(6, Math.min(16, bandH / 4));
+        int y0 = Math.max(0, start - pad), y1 = Math.min(h, last + 1 + pad);
+        int cropH = y1 - y0, bw = w + border * 2, bh = cropH + border * 2;
+        byte[] band = new byte[bw * bh];
+        Arrays.fill(band, (byte) 255);
+        for (int cy = 0; cy < cropH; cy++) {
+          page.getPixels(row, 0, w, 0, y0 + cy, w, 1);
+          int dst = (cy + border) * bw + border;
+          for (int x = 0; x < w; x++) {
+            int p = row[x];
+            int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
+            int minRgb = Math.min(r, Math.min(g, b)), maxRgb = Math.max(r, Math.max(g, b));
+            int sat = maxRgb - minRgb;
+            int luma = (299 * r + 587 * g + 114 * b + 500) / 1000;
+            int v;
+            if (minRgb >= 200 && sat < 35) v = 255;
+            else if (sat > 40) v = Math.min(luma, minRgb * 4 / 5);
+            else v = luma;
+            band[dst + x] = (byte) Math.max(0, Math.min(255, v));
+          }
+        }
+        String part = block(band, bw, bh, TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK, 30);
+        if (!part.isEmpty()) {
+          if (out.length() > 0) out.append('\n');
+          out.append(part);
+        }
+        used++;
+      }
+      start = -1;
+    }
+    return out.toString().trim();
+  }
+
   private String block(byte[] gray, int w, int h, int mode) {
+    return block(gray, w, h, mode, 40);
+  }
+
+  private String block(byte[] gray, int w, int h, int mode, int minConf) {
     try {
       api.setPageSegMode(mode);
       api.setImage(gray, w, h, 1, w);
       String text = api.getUTF8Text();
-      if (text == null || api.meanConfidence() < 40) return "";
+      if (text == null || api.meanConfidence() < minConf) return "";
       StringBuilder out = new StringBuilder();
       for (String line : text.split("[\\r\\n]+")) {
         line = line.replaceFirst(".收录到《.*$", "").trim()
@@ -350,7 +457,9 @@ final class LocalOcr implements AutoCloseable {
   }
 
   private static boolean pageLine(String line) {
-    if (line.equals("小红书") || line.matches("^已收录到.*合集$")) return false;
+    String compact = line.replaceAll("[\\s·•.,，。:：]+", "");
+    if (compact.equals("小红书") || compact.startsWith("小红书号")
+        || line.matches("^已收录到.*合集$")) return false;
     // 保留短标题、单字食材和用量；过滤图片纹理产生的孤立虚词、单字夹杂英文字母。
     String han = line.replaceAll("[^一-龥]", "");
     if (han.isEmpty()) return line.matches("(?i)\\d[\\d.～~/-]*\\s*(?:kg|g|mg|ml|l|℃|°C|min)");
