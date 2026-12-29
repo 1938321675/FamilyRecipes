@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 54,
-    "versionName": "0.9.24",
+    "versionCode": 55,
+    "versionName": "0.9.25",
     "date": "2026-12-29",
-    "notes": "新增六步新手指引，用番茄炒蛋演示从收录菜谱到买菜、做菜的流程。首次打开时可体验或跳过，随时可在「设置 → 帮助与指引」重播，或查阅 14 条离线帮助。",
-    "size": 10468497,
-    "sha256": "0c0f4bfd63143315d1920cb6f6543566472f59c18ea10e246bc9aa0055cb7018",
+    "notes": "桌面图标换成了橙红饭碗与翻开的菜谱书，适配圆形、圆角方形等桌面图标样式。",
+    "size": 10681648,
+    "sha256": "fd2fdd247e8bf3d91697784128f1d01e6debde35e4fd8b1ea1f60ad747c42476",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.24/FamilyRecipes-0.9.24.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.25/FamilyRecipes-0.9.25.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 54,
+      "versionName": "0.9.24",
+      "date": "2026-12-29",
+      "notes": "新增六步新手指引，用番茄炒蛋演示从收录菜谱到买菜、做菜的流程。首次打开时可体验或跳过，随时可在「设置 → 帮助与指引」重播，或查阅 14 条离线帮助。",
+      "size": 10468497,
+      "sha256": "0c0f4bfd63143315d1920cb6f6543566472f59c18ea10e246bc9aa0055cb7018",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.24/FamilyRecipes-0.9.24.apk"
+      ]
+    },
     {
       "versionCode": 53,
       "versionName": "0.9.23",
