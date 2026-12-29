@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 47,
-    "versionName": "0.9.17",
+    "versionCode": 48,
+    "versionName": "0.9.18",
     "date": "2026-12-29",
-    "notes": "编辑技巧时可勾选「用于学习」记录要点纠错，支持在学习中心查看、撤销和导出。新导入技巧遇到相同错误时，可选择采纳或忽略建议。",
-    "size": 10419347,
-    "sha256": "dd11cd00ba91e0edfed70613b5735d1a59f610a681bee6345bef72cb7050fab0",
+    "notes": "学习开关移至保存旁。菜谱和技巧编辑页支持分区切换，保留各区滚动位置，添加入口固定在列表上方。技巧要点可按图号快速定位。",
+    "size": 10419346,
+    "sha256": "29ec960c64496a64120a92dd7286e612939d7c0af84b2d909d94ea737b675bd3",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.17/FamilyRecipes-0.9.17.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.18/FamilyRecipes-0.9.18.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 47,
+      "versionName": "0.9.17",
+      "date": "2026-12-29",
+      "notes": "编辑技巧时可勾选「用于学习」记录要点纠错，支持在学习中心查看、撤销和导出。新导入技巧遇到相同错误时，可选择采纳或忽略建议。",
+      "size": 10419347,
+      "sha256": "dd11cd00ba91e0edfed70613b5735d1a59f610a681bee6345bef72cb7050fab0",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.17/FamilyRecipes-0.9.17.apk"
+      ]
+    },
     {
       "versionCode": 46,
       "versionName": "0.9.16",
