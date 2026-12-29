@@ -223,7 +223,7 @@ final class Import {
 
   private static final String HEADING = "^(?:[一二三四五六七八九十0-9]+[、.．｜|]\\s*)?【?";
   static final Pattern FOOD = Pattern.compile(HEADING
-      + "(食材准备|准备食材|所需食材|准备调味品|两人份?食材|食材|用料|材料|主料|配料|辅料|调料|调味料|调味品|调味|腌料|红烧汁)"
+      + "(" + Shopping.FOOD_NAMES + "|红烧汁)(?:" + Shopping.FOOD_COUNT + ")?"
       + "(?:[（(][^）)]*[）)])?】?\\s*(?:[｜|]([^：:]*))?(?:[：:]\\s*(.*))?$");
   static final Pattern METHOD = Pattern.compile(HEADING
       + "(?:制作步骤|烹饪步骤|做法步骤|详细步骤|具体步骤|简单步骤|简易步骤|步骤简单|操作步骤|步骤|做法|制作方法|制作过程)"
@@ -660,8 +660,12 @@ final class Import {
   private static final Pattern COUNT = Pattern.compile(
       "([0-9]{1,2}|[一二两三四五六七八九十]{1,3})\\s*[道种款](?!食材|调料|材料|配料|调味|工序|步骤|酱料)");
 
+  // “食材只需要三种”统计的是食材，不是菜品。
+  private static final Pattern COUNTED_FOOD = Pattern.compile(
+      HEADING + "[ \\t]*(?:" + Shopping.FOOD_NAMES + ")" + Shopping.FOOD_COUNT, Pattern.MULTILINE);
+
   static int dishCount(String title) {
-    Matcher m = COUNT.matcher(title);
+    Matcher m = COUNT.matcher(COUNTED_FOOD.matcher(title).replaceAll(""));
     return m.find() ? number(m.group(1).replace('两', '二')) : 0;
   }
 
