@@ -11,8 +11,35 @@ final class Learning {
   final boolean manual;
   final List<String[]> before, after;
   final int[] positions;
+  final Import.Detail confirmed;
+
+  private Learning(String title, Import.Detail snapshot) {
+    this.title = title;
+    confirmed = snapshot;
+    food = manual = false;
+    before = after = Collections.emptyList();
+    positions = new int[0];
+  }
+
+  // 详情的人数换算会改写行数组，确认只保留换算前的自动结果。
+  static Learning confirmation(String title, Import.Detail detail) {
+    if (detail.manualFoods || detail.manualSteps || detail.foods.isEmpty() && detail.steps.isEmpty()) return null;
+    Import.Detail snapshot = new Import.Detail();
+    snapshot.foods = apply(detail.foods, Collections.emptyMap());
+    snapshot.steps = apply(detail.steps, Collections.emptyMap());
+    snapshot.portion = detail.portion;
+    return new Learning(title, snapshot);
+  }
+
+  boolean sameConfirmation(Learning old) {
+    return old != null && old.confirmed != null && title.equals(old.title)
+        && confirmed.portion.equals(old.confirmed.portion)
+        && Arrays.deepEquals(confirmed.foods.toArray(), old.confirmed.foods.toArray())
+        && Arrays.deepEquals(confirmed.steps.toArray(), old.confirmed.steps.toArray());
+  }
 
   Learning(boolean food, String title, boolean manual, List<String[]> before, List<String[]> after, int[] positions) {
+    confirmed = null;
     this.food = food;
     this.title = title;
     this.manual = manual;
@@ -52,7 +79,24 @@ final class Learning {
     return rows;
   }
 
+  static Learning readConfirmation(JSONObject data) throws JSONException {
+    Import.Detail result = new Import.Detail();
+    result.foods = rows(data.getJSONArray("foods"), 3);
+    result.steps = rows(data.getJSONArray("steps"), 2);
+    result.portion = data.optString("portion");
+    if (result.foods.isEmpty() && result.steps.isEmpty()) throw new JSONException("空确认结果");
+    return new Learning(data.getString("title"), result);
+  }
+
+  String description() {
+    if (confirmed != null) return "原人数 · " + confirmed.portion + "\n食材\n" + display(confirmed.foods)
+        + "\n\n步骤\n" + display(confirmed.steps);
+    return (manual ? "修改前" : "自动识别") + "\n" + display(before) + "\n\n纠错后\n" + display(after);
+  }
+
   JSONObject json() throws JSONException {
+    if (confirmed != null) return new JSONObject().put("title", title).put("portion", confirmed.portion)
+        .put("foods", rows(confirmed.foods)).put("steps", rows(confirmed.steps));
     return new JSONObject().put("title", title).put("manual", manual).put("before", rows(before))
         .put("after", rows(after)).put("positions", new JSONArray(positions));
   }
@@ -163,7 +207,7 @@ final class Learning {
       if (r.lessons.isEmpty() || r.dir.equals(target.dir)) continue;
       String source = source(r);
       if (own.equals(source)) continue;
-      for (Learning sample : r.lessons.values()) sample.contribute(matches, source);
+      for (Learning sample : r.lessons.values()) if (sample.confirmed == null) sample.contribute(matches, source);
     }
     List<Hint> result = new ArrayList<>();
     if (matches.isEmpty()) return result;

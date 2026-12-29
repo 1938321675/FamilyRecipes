@@ -256,9 +256,11 @@ final class Recipe {
     JSONObject samples = o.optJSONObject("lessons");
     if (samples != null) for (Iterator<String> keys = samples.keys(); keys.hasNext();) {
       String key = keys.next();
-      if (!key.startsWith("food:") && !key.startsWith("step:")) continue;
-      try { lessons.put(key, Learning.read(key.startsWith("food:"), samples.getJSONObject(key))); }
-      catch (JSONException ignored) { } // 单条纠错损坏不影响菜谱读取
+      try {
+        if (key.startsWith("correct:")) lessons.put(key, Learning.readConfirmation(samples.getJSONObject(key)));
+        else if (key.startsWith("food:") || key.startsWith("step:"))
+          lessons.put(key, Learning.read(key.startsWith("food:"), samples.getJSONObject(key)));
+      } catch (JSONException ignored) { } // 单条样本损坏不影响菜谱读取
     }
     decisions.clear();
     JSONObject usage = o.optJSONObject("decisions");

@@ -1654,6 +1654,13 @@ public class Main extends Activity {
         if (!recipe.empty()) {
           LinearLayout list = section(tabs, pages, "菜谱");
           if (!readOnly) {
+            Learning positive = Learning.confirmation(title, recipe);
+            if (positive != null) {
+              if (positive.sameConfirmation(r.lessons.get("correct:" + servingKey)))
+                label(list, "已确认识别正确 · 可在学习中心撤销", 14, theme.accent);
+              else action(list, "识别正确，加入学习", false, () -> confirmLearning(r, servingKey, positive,
+                  () -> detail(r, child, prev, false, "")));
+            }
             List<Learning.Hint> hints = Learning.suggest(book, r, servingKey, recipe);
             if (!hints.isEmpty()) {
               List<String[]> foods = recipe.foods, steps = recipe.steps;
@@ -2452,6 +2459,7 @@ public class Main extends Activity {
         String title = child == null ? r.name() : child[0];
         Learning food = foodSample.sample(true, title, foods.get(key));
         Learning step = stepSample.sample(false, title, steps.get(key));
+        if (food != null || step != null) samples.remove("correct:" + key);
         if (food != null) samples.put("food:" + key, food);
         if (step != null) samples.put("step:" + key, step);
       }
@@ -2672,6 +2680,9 @@ public class Main extends Activity {
       }
     } else if (req == 45 && result == RESULT_OK && data != null && data.getData() != null) {
       runScan(data.getData());
+    } else if (req == 46 || req == 47) {
+      if (result == RESULT_OK && data != null && data.getData() != null) runTraining(data.getData(), req == 47);
+      else say("已取消导出训练数据");
     }
   }
 
@@ -2826,7 +2837,25 @@ public class Main extends Activity {
           Map<String, List<String[]>> newFoods = new HashMap<>(r.foods), newSteps = new HashMap<>(r.steps);
           if (!foodChanges.isEmpty()) newFoods.put(key, Learning.apply(foods, foodChanges));
           if (!stepChanges.isEmpty()) newSteps.put(key, Learning.apply(steps, stepChanges));
-          try { r.saveEdits(newFoods, newSteps, r.lessons, decisions); }
+          Map<String, Learning> samples = new LinkedHashMap<>(r.lessons);
+          if (!foodChanges.isEmpty() || !stepChanges.isEmpty()) samples.remove("correct:" + key);
+          try { r.saveEdits(newFoods, newSteps, samples, decisions); }
+          catch (Exception e) { say("保存失败，请检查存储空间后重试"); return; }
+          markBookDirty();
+          refresh.run();
+        }).show();
+  }
+
+  private void confirmLearning(Recipe r, String key, Learning positive, Runnable refresh) {
+    Map<String, Learning> samples = new LinkedHashMap<>(r.lessons);
+    samples.remove("food:" + key);
+    samples.remove("step:" + key);
+    samples.remove("correct:" + key);
+    String warning = samples.size() == r.lessons.size() ? "" : "将替换这道菜已有的学习样本。\n\n";
+    theme.dialog(this).setTitle("确认原人数识别结果？").setMessage(warning + positive.description())
+        .setNegativeButton("取消", null).setPositiveButton("加入学习", (d, w) -> {
+          samples.put("correct:" + key, positive);
+          try { r.saveEdits(r.foods, r.steps, samples, r.decisions); }
           catch (Exception e) { say("保存失败，请检查存储空间后重试"); return; }
           markBookDirty();
           refresh.run();
@@ -2845,14 +2874,15 @@ public class Main extends Activity {
     }
     label(page, samples + " 份样本 · " + sources.size() + " 个来源", 19, theme.ink);
     label(page, "建议已采纳 " + used + " 条 · 已忽略 " + ignored + " 条", 16, theme.accent);
-    label(page, "仅统计当前菜谱。编辑时勾选「用于学习」并保存即可记录。相同来源只计一票，有冲突或涉及用量、时间和温度的改写不建议套用。", 14, theme.muted);
+    label(page, "详情可确认识别正确，编辑时可勾选「用于学习」提交纠错。只有纠错会产生建议，相同来源只计一票，有冲突或涉及用量、时间和温度的改写不建议套用。", 14, theme.muted);
+    action(page, "导出训练数据", false, this::pickTraining);
     gap(page, 12);
     for (Recipe r : book) for (Map.Entry<String, Learning> entry : r.lessons.entrySet()) {
       Learning sample = entry.getValue();
-      String title = sample.title + (sample.food ? " · 食材" : " · 步骤");
-      settingsRow(page, title, sample.summary() + " · 查看或撤销", () -> theme.dialog(this).setTitle(title)
-          .setMessage((sample.manual ? "修改前" : "自动识别") + "\n" + Learning.display(sample.before)
-              + "\n\n纠错后\n" + Learning.display(sample.after))
+      boolean positive = sample.confirmed != null;
+      String title = sample.title + (positive ? " · 识别正确" : sample.food ? " · 食材纠错" : " · 步骤纠错");
+      settingsRow(page, title, (positive ? "正样本" : sample.summary()) + " · 查看或撤销", () -> theme.dialog(this).setTitle(title)
+          .setMessage(sample.description())
           .setNegativeButton("关闭", null).setNeutralButton("撤销学习", (d, w) -> theme.dialog(this)
               .setMessage("移除这份样本？保留菜谱修改和已采纳的结果。")
               .setNegativeButton("取消", null).setPositiveButton("移除", (dialog, which) -> {
@@ -2996,6 +3026,34 @@ public class Main extends Activity {
       exporting = null;
       say("没有可用的文件保存器");
     }
+  }
+
+  private void pickTraining() {
+    if (busy) { say("正在处理，请稍候"); return; }
+    if (book.stream().allMatch(r -> r.lessons.isEmpty())) { say("还没有可导出的学习样本"); return; }
+    CheckBox images = new CheckBox(this);
+    images.setText("附带相关本地原图（可能含位置等隐私）");
+    images.setTextColor(theme.ink);
+    theme.dialog(this).setTitle("导出训练数据").setView(images)
+        .setMessage("只导出学习样本、菜名和对应的当前正文及图片文字，不是提交时的原文快照。文字和原图可能包含个人信息，请谨慎分享。训练包不能用于恢复菜谱。")
+        .setNegativeButton("取消", null).setPositiveButton("选择保存位置", (d, w) -> {
+          Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+              .setType("application/zip").putExtra(Intent.EXTRA_TITLE, "菜谱训练数据.zip")
+              .putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOADS_URI);
+          try { startActivityForResult(i, images.isChecked() ? 47 : 46); }
+          catch (Exception e) { say("没有可用的文件保存器"); }
+        }).show();
+  }
+
+  private void runTraining(Uri uri, boolean images) {
+    runBusy("正在导出训练数据…", "训练数据导出失败", true, p -> {
+      String summary;
+      try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+        if (out == null) throw new IOException("无法写入所选文件");
+        summary = TrainingExport.write(book, out, images);
+      }
+      return () -> theme.dialog(this).setTitle("训练数据已导出").setMessage(summary).setPositiveButton("知道了", null).show();
+    });
   }
 
   private void pickBackup() {
