@@ -1653,6 +1653,18 @@ public class Main extends Activity {
         Import.Detail recipe = r.detail(servingKey, whole ? r.title : title, text, readings);
         if (!recipe.empty()) {
           LinearLayout list = section(tabs, pages, "菜谱");
+          if (!readOnly) {
+            List<Learning.Hint> hints = Learning.suggest(book, r, servingKey, recipe);
+            if (!hints.isEmpty()) {
+              List<String[]> foods = recipe.foods, steps = recipe.steps;
+              // 下方人数换算会原地改写数组，建议只处理原始用量。
+              recipe.foods = Learning.apply(foods, Collections.emptyMap());
+              recipe.steps = Learning.apply(steps, Collections.emptyMap());
+              action(list, "有 " + hints.size() + " 条纠错建议 · 查看", true, () -> reviewHints(r, servingKey,
+                  hints, foods, steps, () -> detail(r, child, prev, false, "")));
+              gap(list, 8);
+            }
+          }
           if (recipe.fromImage || !whole && child[4].startsWith("photo:"))
             label(list, "图片识别内容，请对照原图核实用量和时间。", 13, theme.muted);
           int[] counts = r.servings.get(servingKey);
@@ -2213,7 +2225,7 @@ public class Main extends Activity {
     editor(r, "");
   }
 
-  private void editRow(boolean food, List<String[]> rows, int index, Runnable changed) {
+  private void editRow(boolean food, List<String[]> rows, int index, Runnable changed, Learning.Draft sample) {
     boolean add = index == rows.size();
     String[] old = add ? new String[] {"", "", ""} : rows.get(index);
     LinearLayout form = box(null, false);
@@ -2231,20 +2243,24 @@ public class Main extends Activity {
       }
       String[] row = food ? new String[] {old[0], a, b} : new String[] {a, b};
       if (add) rows.add(row); else if (Arrays.equals(old, row)) { dialog.dismiss(); return; }
-      else rows.set(index, row);
+      else {
+        sample.origin.put(row, sample.origin.remove(old));
+        rows.set(index, row);
+      }
       changed.run();
       dialog.dismiss();
     });
   }
 
   private void correctionRows(LinearLayout section, String key, boolean food,
-      Map<String, List<String[]>> edits, java.util.function.Supplier<Import.Detail> automatic) {
+      Map<String, List<String[]>> edits, java.util.function.Supplier<Import.Detail> automatic, Learning.Draft sample) {
     section.removeAllViews();
     String title = food ? "食材" : "步骤";
     boolean manual = edits.containsKey(key);
     Import.Detail d = manual ? null : automatic.get();
     List<String[]> rows = new ArrayList<>(manual ? edits.get(key) : food ? d.foods : d.steps);
-    Runnable redraw = () -> correctionRows(section, key, food, edits, automatic);
+    if (!manual || sample.before == null) sample.start(rows, manual);
+    Runnable redraw = () -> correctionRows(section, key, food, edits, automatic, sample);
     Runnable changed = () -> { edits.put(key, rows); redraw.run(); };
     LinearLayout head = box(section, true);
     head.setGravity(Gravity.CENTER_VERTICAL);
@@ -2260,7 +2276,7 @@ public class Main extends Activity {
       TextView item = label(line, (i + 1) + ". " + text, 15, theme.ink);
       grow(item);
       pad(item, 4, 10);
-      item.setOnClickListener(v -> editRow(food, rows, n, changed));
+      item.setOnClickListener(v -> editRow(food, rows, n, changed, sample));
       TextView up = icon(line, "↑", "上移");
       TextView down = icon(line, "↓", "下移");
       if (n == 0) up.setVisibility(View.INVISIBLE);
@@ -2269,7 +2285,7 @@ public class Main extends Activity {
       down.setOnClickListener(v -> { Collections.swap(rows, n, n + 1); changed.run(); });
       icon(line, "×", "删除").setOnClickListener(v -> { rows.remove(n); changed.run(); });
     }
-    action(section, "＋ 添加" + title, false, () -> editRow(food, rows, rows.size(), changed));
+    action(section, "＋ 添加" + title, false, () -> editRow(food, rows, rows.size(), changed, sample));
     gap(section, 10);
   }
 
@@ -2385,6 +2401,8 @@ public class Main extends Activity {
     }
     String key = child == null ? "" : child[4];
     Map<String, List<String[]>> foods = new HashMap<>(r.foods), steps = new HashMap<>(r.steps);
+    Learning.Draft foodSample = new Learning.Draft(), stepSample = new Learning.Draft();
+    CheckBox learn = new CheckBox(this);
     if (child == null && !r.children().isEmpty()) {
       label(page, "要调整食材和步骤，请进入合集内对应菜品的详情，点「编辑」。", 14, theme.muted);
     } else {
@@ -2393,8 +2411,12 @@ public class Main extends Activity {
       java.util.function.Supplier<Import.Detail> automatic = () -> child == null
           ? Import.detail(r.url.isEmpty() ? name.getText().toString() : r.title, body.getText().toString(), r.pages(key, -1))
           : Import.detail(child[0], child[1], r.pages(key, Integer.parseInt(child[2])));
-      correctionRows(box(page, false), key, true, foods, automatic);
-      correctionRows(box(page, false), key, false, steps, automatic);
+      learn.setText("用于学习 · 本次是识别纠错");
+      learn.setTextColor(theme.accent);
+      page.addView(learn);
+      label(page, "个人配方请留空。勾选保存后，食材和步骤各保留最近一次纠错，供其他菜谱参考。", 13, theme.muted);
+      correctionRows(box(page, false), key, true, foods, automatic, foodSample);
+      correctionRows(box(page, false), key, false, steps, automatic, stepSample);
     }
     pics = box(page, false);
     pictureBar = box(layout, true);
@@ -2425,15 +2447,18 @@ public class Main extends Activity {
         say("无法唯一对应这道菜，请恢复自动并先保存合集，再进入对应菜品编辑");
         return;
       }
-      Map<String, List<String[]>> oldFoods = r.foods, oldSteps = r.steps;
-      r.foods = foods;
-      r.steps = steps;
+      Map<String, Learning> samples = new LinkedHashMap<>(r.lessons);
+      if (learn.isChecked()) {
+        String title = child == null ? r.name() : child[0];
+        Learning food = foodSample.sample(true, title, foods.get(key));
+        Learning step = stepSample.sample(false, title, steps.get(key));
+        if (food != null) samples.put("food:" + key, food);
+        if (step != null) samples.put("step:" + key, step);
+      }
       try {
-        r.save();
+        r.saveEdits(foods, steps, samples, r.decisions);
         markBookDirty();
       } catch (Exception e) {
-        r.foods = oldFoods;
-        r.steps = oldSteps;
         say("保存失败，请检查存储空间后重试");
         return;
       }
@@ -2778,6 +2803,69 @@ public class Main extends Activity {
     pad(snooze, 12, 6); snooze.setMinHeight(dp(34)); snooze.setTextSize(13);
   }
 
+  private void reviewHints(Recipe r, String key, List<Learning.Hint> hints,
+      List<String[]> foods, List<String[]> steps, Runnable refresh) {
+    boolean[] accepted = new boolean[hints.size()];
+    String[] labels = new String[hints.size()];
+    for (int i = 0; i < labels.length; i++) {
+      Learning.Hint h = hints.get(i);
+      labels[i] = h.label() + (h.indices.size() > 1 ? "（" + h.indices.size() + " 处）" : "")
+          + "\n来自《" + h.title + "》" + (h.sources.size() > 1 ? "等 " + h.sources.size() + " 个来源" : "");
+    }
+    theme.dialog(this).setTitle("勾选采纳，未选将忽略")
+        .setMultiChoiceItems(labels, accepted, (d, i, checked) -> accepted[i] = checked)
+        .setNegativeButton("取消", null).setPositiveButton("确认保存", (d, w) -> {
+          Map<Integer, String> foodChanges = new HashMap<>(), stepChanges = new HashMap<>();
+          Map<String, Boolean> decisions = new HashMap<>(r.decisions);
+          for (int i = 0; i < hints.size(); i++) {
+            Learning.Hint hint = hints.get(i);
+            decisions.put(hint.id(key), accepted[i]);
+            if (accepted[i]) for (int index : hint.indices)
+              (hint.food ? foodChanges : stepChanges).put(index, hint.to);
+          }
+          Map<String, List<String[]>> newFoods = new HashMap<>(r.foods), newSteps = new HashMap<>(r.steps);
+          if (!foodChanges.isEmpty()) newFoods.put(key, Learning.apply(foods, foodChanges));
+          if (!stepChanges.isEmpty()) newSteps.put(key, Learning.apply(steps, stepChanges));
+          try { r.saveEdits(newFoods, newSteps, r.lessons, decisions); }
+          catch (Exception e) { say("保存失败，请检查存储空间后重试"); return; }
+          markBookDirty();
+          refresh.run();
+        }).show();
+  }
+
+  private void learningCenter() {
+    screen(this::settingsPage);
+    bar("学习中心", this::settingsPage);
+    int samples = 0, used = 0, ignored = 0;
+    Set<String> sources = new HashSet<>();
+    for (Recipe r : book) {
+      samples += r.lessons.size();
+      if (!r.lessons.isEmpty()) sources.add(Learning.source(r));
+      for (boolean accepted : r.decisions.values()) if (accepted) used++; else ignored++;
+    }
+    label(page, samples + " 份样本 · " + sources.size() + " 个来源", 19, theme.ink);
+    label(page, "建议已采纳 " + used + " 条 · 已忽略 " + ignored + " 条", 16, theme.accent);
+    label(page, "仅统计当前菜谱。编辑时勾选「用于学习」并保存即可记录。相同来源只计一票，有冲突或涉及用量、时间和温度的改写不建议套用。", 14, theme.muted);
+    gap(page, 12);
+    for (Recipe r : book) for (Map.Entry<String, Learning> entry : r.lessons.entrySet()) {
+      Learning sample = entry.getValue();
+      String title = sample.title + (sample.food ? " · 食材" : " · 步骤");
+      settingsRow(page, title, sample.summary() + " · 查看或撤销", () -> theme.dialog(this).setTitle(title)
+          .setMessage((sample.manual ? "修改前" : "自动识别") + "\n" + Learning.display(sample.before)
+              + "\n\n纠错后\n" + Learning.display(sample.after))
+          .setNegativeButton("关闭", null).setNeutralButton("撤销学习", (d, w) -> theme.dialog(this)
+              .setMessage("移除这份样本？保留菜谱修改和已采纳的结果。")
+              .setNegativeButton("取消", null).setPositiveButton("移除", (dialog, which) -> {
+                Map<String, Learning> remaining = new LinkedHashMap<>(r.lessons);
+                remaining.remove(entry.getKey());
+                try { r.saveEdits(r.foods, r.steps, remaining, r.decisions); }
+                catch (Exception e) { say("撤销失败，请检查存储空间后重试"); return; }
+                markBookDirty();
+                learningCenter();
+              }).show()).show());
+    }
+  }
+
   private void settingsPage() {
     screen(this::home);
     refreshBackupUi = this::settingsPage;
@@ -2806,6 +2894,7 @@ public class Main extends Activity {
     View rule = new View(this);
     rule.setBackgroundColor(theme.divider);
     group.addView(rule, -1, dp(1));
+    settingsRow(group, "学习中心", "查看纠错样本、建议使用情况与撤销学习", this::learningCenter);
     settingsRow(group, "备份与恢复", backupStatus(), this::backupPage);
     gap(page, 22);
     String ver = versionName();
@@ -2825,7 +2914,7 @@ public class Main extends Activity {
     gap(summary, 6);
     label(summary, "已收录 " + book.size() + " 道菜谱，共 " + photos + " 张图片", 16, theme.accent);
     gap(summary, 8);
-    label(summary, "备份包含图片、原文、识别与校对文字、收藏状态、人数换算及保留的本地视频；恢复时支持整包备份或家人分享的单道菜谱。", 14, theme.muted);
+    label(summary, "备份包含图片、原文、识别与校对文字、收藏状态、人数换算、学习样本、建议处理记录及保留的本地视频；恢复时支持整包备份或家人分享的单道菜谱。", 14, theme.muted);
     gap(page, 6);
     action(page, "导出全部菜谱", true, () -> startExport(null));
     gap(page, 10);

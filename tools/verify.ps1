@@ -17,6 +17,7 @@ try {
         (Join-Path $root 'src\Import.java'),
         (Join-Path $root 'src\CookPlan.java'),
         (Join-Path $root 'src\Recipe.java'),
+        (Join-Path $root 'src\Learning.java'),
         (Join-Path $root 'src\Backup.java'),
         (Join-Path $root 'src\LocalOcr.java'),
         (Join-Path $root 'src\VideoFrames.java'),

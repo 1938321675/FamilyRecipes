@@ -20,6 +20,27 @@ final class Recipe {
   // 单菜用空键，合集复用篇内收藏键，不跟随目录顺序变化。
   final Map<String, int[]> servings = new HashMap<>();
   final Map<String, String> notes = new HashMap<>();
+  Map<String, Learning> lessons = new LinkedHashMap<>();
+  Map<String, Boolean> decisions = new HashMap<>();
+
+  void saveEdits(Map<String, List<String[]>> newFoods, Map<String, List<String[]>> newSteps,
+      Map<String, Learning> samples, Map<String, Boolean> usage) throws Exception {
+    Map<String, List<String[]>> oldFoods = foods, oldSteps = steps;
+    Map<String, Learning> oldLessons = lessons;
+    Map<String, Boolean> oldDecisions = decisions;
+    foods = newFoods;
+    steps = newSteps;
+    lessons = samples;
+    decisions = usage;
+    try { save(); }
+    catch (Exception e) {
+      foods = oldFoods;
+      steps = oldSteps;
+      lessons = oldLessons;
+      decisions = oldDecisions;
+      throw e;
+    }
+  }
   final Map<String, long[]> cookLog = new HashMap<>();
 
   String note(String key) { String v = notes.get(key); return v == null ? "" : v; }
@@ -231,6 +252,20 @@ final class Recipe {
     star = o.optBoolean("star");
     loadRows(o.optJSONObject("manualFoods"), foods, 3);
     loadRows(o.optJSONObject("manualSteps"), steps, 2);
+    lessons.clear();
+    JSONObject samples = o.optJSONObject("lessons");
+    if (samples != null) for (Iterator<String> keys = samples.keys(); keys.hasNext();) {
+      String key = keys.next();
+      if (!key.startsWith("food:") && !key.startsWith("step:")) continue;
+      try { lessons.put(key, Learning.read(key.startsWith("food:"), samples.getJSONObject(key))); }
+      catch (JSONException ignored) { } // 单条纠错损坏不影响菜谱读取
+    }
+    decisions.clear();
+    JSONObject usage = o.optJSONObject("decisions");
+    if (usage != null) for (Iterator<String> keys = usage.keys(); keys.hasNext();) {
+      String key = keys.next();
+      if (usage.opt(key) instanceof Boolean) decisions.put(key, usage.optBoolean(key));
+    }
     servings.clear();
     JSONObject portions = o.optJSONObject("servings");
     if (portions != null) for (Iterator<String> keys = portions.keys(); keys.hasNext();) {
@@ -284,6 +319,12 @@ final class Recipe {
     if (!dishStars.isEmpty()) o.put("dishStars", new JSONArray(dishStars));
     if (!foods.isEmpty()) o.put("manualFoods", saveRows(foods));
     if (!steps.isEmpty()) o.put("manualSteps", saveRows(steps));
+    if (!lessons.isEmpty()) {
+      JSONObject samples = new JSONObject();
+      for (Map.Entry<String, Learning> e : lessons.entrySet()) samples.put(e.getKey(), e.getValue().json());
+      o.put("lessons", samples);
+    }
+    if (!decisions.isEmpty()) o.put("decisions", new JSONObject(decisions));
     if (!servings.isEmpty()) {
       JSONObject portions = new JSONObject();
       for (Map.Entry<String, int[]> e : servings.entrySet())
