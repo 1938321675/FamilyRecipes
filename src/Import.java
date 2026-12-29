@@ -954,7 +954,14 @@ final class Import {
       ".*(?:点赞收藏|点赞关注|记得点赞|关注我|记得关注|评论区|欢迎留言|觉得有用|希望对你有帮助|快收藏|赶紧收藏|收藏起来|分享给|别忘了点赞).*");
   private static final Pattern TIP_ORDINAL = Pattern.compile(
       "^(?:([①-⑳])|([0-9]{1,2})(?:[.．](?![0-9])|[、:：)）]|\\uFE0F?\\u20E3))\\s*(.*)$");
-  private static final Pattern TIP_SPLIT_SEP = Pattern.compile("^([^—–\\-:：]{1,12})\\s*(?:——|—|–|--|[：:])\\s*(.+)$");
+  private static final Pattern TIP_SPLIT_SEP = Pattern.compile(
+      "^([^—–\\-:：]{1,12}?)\\s*(?:——|—一|一—|-一|一-|—|–|--|[：:])\\s*(.+)$");
+  private static final Pattern TIP_BAD_LEAD_ONE = Pattern.compile(
+      "^([|lI])([0-9](?:[.．](?![0-9])|[、:：)）]|\\uFE0F?\\u20E3))");
+  private static final Pattern TIP_INLINE_ORD = Pattern.compile(
+      "(?<=[。！？!])\\s*(?=(?:[①-⑳]|(?:[0-9]{1,2}|[|lI][0-9])(?:[.．](?![0-9])|[、:：)）]|\\uFE0F?\\u20E3)))");
+  private static final Pattern TIP_SENT_END = Pattern.compile("[。！？!]$");
+  private static final Pattern TIP_GARBAGE_ASCII = Pattern.compile("(?<!\\d)[A-Za-z]{2,}");
   private static final Pattern TIP_OCR_DASH = Pattern.compile("^([\\p{IsHan}A-Za-z]{1,6})\\s*一\\s*(.+)$");
   private static final String TIP_MEASURE_HEAD = "勺克个半碗滴片块斤份些点会下起次步边锅杯把根瓣小两三四五六七八九十百千万定直样般共并同切味旁角侧头尾层圈面身口眼秒分天年月周晚早倍成度升毫致";
   private static final String TIP_BAD_LEFT_TAIL = "统第唯单逐进上下前后另再又做煎煮放加炒等这那哪每任多少好像如不只仅才就先把它给让在是有和与或也还都很更最太挺真可能要会想去来到从对向被用按跟比为因虽但而则即若当之了着过看说听吃喝";
@@ -1105,12 +1112,29 @@ final class Import {
     return new String[] {"", s};
   }
 
+  private static int hanCount(String s) {
+    int n = 0;
+    if (s != null) for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c >= '\u4e00' && c <= '\u9fa5') n++;
+    }
+    return n;
+  }
+
+  private static boolean isTipGarbageLine(String line) {
+    if (line.indexOf('|') >= 0 || TIP_GARBAGE_ASCII.matcher(line).find()) return true;
+    String compact = line.replaceAll("\\s+", "");
+    int han = hanCount(compact);
+    return !compact.isEmpty() && (han < 2 || han * 2 < compact.length());
+  }
+
   private static void flushTipEntry(List<String[]> out, Set<String> seen, String body, boolean numbered, String imgIdx) {
     String clean = body.trim();
     if (clean.isEmpty() || isTipNoiseLine(clean)) return;
     if (!numbered && clean.matches(".*[？?]$")) return;
     String[] pair = splitTipPoint(clean, numbered);
     if (pair[0].isEmpty() && pair[1].isEmpty()) return;
+    if (!numbered && pair[0].isEmpty() && hanCount(pair[1]) < 4) return;
     String key = (pair[0] + "\0" + pair[1]).replaceAll("[\\s，,。；;！!、:：—–\\-]+", "");
     if (seen.add(key)) out.add(new String[] {pair[0], pair[1], imgIdx});
   }
@@ -1120,20 +1144,25 @@ final class Import {
     StringBuilder cur = new StringBuilder();
     boolean curNumbered = false;
     for (String raw : src.split("[\\r\\n]+")) {
-      String line = cleanTipText(raw);
-      if (isTipNoiseLine(line)) continue;
-      Matcher m = TIP_ORDINAL.matcher(line);
-      if (m.matches()) {
-        if (cur.length() > 0) flushTipEntry(out, seen, cur.toString(), curNumbered, imgIdx);
-        cur.setLength(0);
-        cur.append(m.group(3).trim());
-        curNumbered = true;
-      } else if (curNumbered) {
-        if (line.matches(".*[？?]$") && line.length() <= 18) continue;
-        cur.append(line);
-      } else {
-        if (line.matches(".*[？?]$")) continue;
-        flushTipEntry(out, seen, line, false, imgIdx);
+      String cleaned = cleanTipText(raw);
+      if (cleaned.isEmpty()) continue;
+      for (String piece : TIP_INLINE_ORD.split(cleaned)) {
+        String line = TIP_BAD_LEAD_ONE.matcher(piece.trim()).replaceFirst("1$2");
+        if (isTipNoiseLine(line)) continue;
+        Matcher m = TIP_ORDINAL.matcher(line);
+        if (m.matches()) {
+          if (cur.length() > 0) flushTipEntry(out, seen, cur.toString(), curNumbered, imgIdx);
+          cur.setLength(0);
+          cur.append(m.group(3).trim());
+          curNumbered = true;
+        } else if (curNumbered) {
+          if (line.matches(".*[？?]$") && line.length() <= 18) continue;
+          if (TIP_SENT_END.matcher(cur).find() && isTipGarbageLine(line)) continue;
+          cur.append(line);
+        } else {
+          if (line.matches(".*[？?]$")) continue;
+          flushTipEntry(out, seen, line, false, imgIdx);
+        }
       }
     }
     if (cur.length() > 0) flushTipEntry(out, seen, cur.toString(), curNumbered, imgIdx);

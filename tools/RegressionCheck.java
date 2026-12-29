@@ -531,5 +531,44 @@ public class RegressionCheck {
       Files.deleteIfExists(tmpDir.resolve("recipe.json"));
       Files.deleteIfExists(tmpDir);
     }
+
+    // 真机手绘漫画技巧 OCR 常见破折号变体、编号误识、同行切分、碎片与句末乱码续行过滤
+    List<String> ocrImgs = Arrays.asList("ocr-0.pic", "ocr-1.pic", "ocr-2.pic", "ocr-3.pic");
+    Map<String, String> ocrReads = new LinkedHashMap<>();
+    ocrReads.put("ocr-0.pic",
+        "1. 味精：关火前放入。\n多一 .一年人一 SSD 上一 是巍站|有\n人曙一 SS人\n名、\n---///");
+    ocrReads.put("ocr-1.pic",
+        "9. 姜：热油时放入。|0.八角-一炖肉时放\n"
+            + "l1.桂皮—一卤煮时放\n"
+            + "I2.香叶一—去腥增香\n"
+            + "13.花椒一-爆香后捞出\n"
+            + "14.陈皮--炖牛羊肉解腻");
+    ocrReads.put("ocr-2.pic",
+        "1. 盐：大部分菜品\n七八成熟时放。\n"
+            + "再加100ml清水炖煮即可！① 油：热锅凉油");
+    ocrReads.put("ocr-3.pic", "放入。\n名、\n洪\n妃\n灾\n炒\n出锅前放盐更健康\n2. 鸡精");
+    List<String[]> ocrPts = Import.tipPoints("", "", ocrImgs, ocrReads);
+    check(ocrPts.size() == 11, "手绘OCR容错提取条数", "size=" + ocrPts.size());
+    eq(ocrPts.get(0)[0], "味精", "句末乱码续行不污染主题[味精]");
+    eq(ocrPts.get(0)[1], "关火前放入。", "句末乱码续行不拼入上一条");
+    eq(ocrPts.get(1)[0], "姜", "句末紧跟编号拆分第一条[姜]");
+    eq(ocrPts.get(1)[1], "热油时放入。", "句末紧跟编号拆分第一条 detail");
+    eq(ocrPts.get(2)[0], "八角", "|0.+(-一)容错拆分 subject");
+    eq(ocrPts.get(2)[1], "炖肉时放", "|0.+(-一)容错拆分 detail");
+    eq(ocrPts.get(3)[0], "桂皮", "l1.+(—一)容错拆分 subject");
+    eq(ocrPts.get(3)[1], "卤煮时放", "l1.+(—一)容错拆分 detail");
+    eq(ocrPts.get(4)[0], "香叶", "I2.+(一—)容错拆分 subject");
+    eq(ocrPts.get(4)[1], "去腥增香", "I2.+(一—)容错拆分 detail");
+    eq(ocrPts.get(5)[0], "花椒", "一-破折号变体拆分 subject");
+    eq(ocrPts.get(5)[1], "爆香后捞出", "一-破折号变体拆分 detail");
+    eq(ocrPts.get(6)[0], "陈皮", "--破折号变体拆分 subject");
+    eq(ocrPts.get(6)[1], "炖牛羊肉解腻", "--破折号变体拆分 detail");
+    eq(ocrPts.get(7)[0], "盐", "跨行续行与带单位正常续行保留 subject");
+    eq(ocrPts.get(7)[1], "大部分菜品七八成熟时放。再加100ml清水炖煮即可！", "带单位续行正常拼接且!后切分");
+    eq(ocrPts.get(8)[0], "油", "!后圆圈编号拆分[油] subject");
+    eq(ocrPts.get(8)[1], "热锅凉油", "!后圆圈编号拆分[油] detail");
+    eq(ocrPts.get(9)[0], "", "汉字>=4无编号提示保留且短碎片已过滤");
+    eq(ocrPts.get(9)[1], "出锅前放盐更健康", "汉字>=4无编号提示内容");
+    eq(ocrPts.get(10)[1], "鸡精", "有编号短条目[2. 鸡精]保留");
   }
 }

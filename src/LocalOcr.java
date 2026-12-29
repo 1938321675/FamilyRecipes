@@ -4,7 +4,7 @@ import android.content.Context;
 import android.graphics.*;
 import com.googlecode.tesseract.android.TessBaseAPI;
 import java.io.*;
-import java.util.Arrays;
+import java.util.*;
 
 final class LocalOcr implements AutoCloseable {
   private final TessBaseAPI api;
@@ -340,8 +340,15 @@ final class LocalOcr implements AutoCloseable {
   }
 
   private String cardOrBlock(Bitmap page, byte[] gray, int w, int h, int auto) {
+    if (w >= 300 && h >= 300 && looksLikeIllustratedCard(gray, w, h)) {
+      String bands = cardBands(page, w, h);
+      int bh = hanCount(bands);
+      if (bh >= 8) return bands;
+      String text = block(gray, w, h, auto);
+      return (bh >= 4 && bh >= hanCount(text)) ? bands : text;
+    }
     String text = block(gray, w, h, auto);
-    if (w >= 300 && h >= 300 && (hanCount(text) < 8 || looksLikeIllustratedCard(gray, w, h))) {
+    if (w >= 300 && h >= 300 && hanCount(text) < 8) {
       String bands = cardBands(page, w, h);
       if (hanCount(bands) > hanCount(text)) return bands;
     }
@@ -368,67 +375,192 @@ final class LocalOcr implements AutoCloseable {
         && lightRows * 100 >= rows * 12 && darkRows * 100 >= rows * 12;
   }
 
-  // 按水平浅底文字带裁剪，并用 min(R,G,B) 压暗红/绿等彩色强调字，避开大片插画与水印。
+  // 连通域紧凑浅底文字行提取：去除大块插画与外框/细长装饰线，聚行分段后逐段白底抗锯齿识别。
   private String cardBands(Bitmap page, int w, int h) {
+    int n = w * h;
+    byte[] bg = new byte[n], mask = new byte[n], inkGray = new byte[n];
     int[] row = new int[w];
-    int[] light = new int[h], ink = new int[h], trans = new int[h];
-    int minInk = Math.max(6, w / 80);
+    int mxB = Math.max(4, w / 50), myB = Math.max(4, h / 60);
     for (int y = 0; y < h; y++) {
       page.getPixels(row, 0, w, 0, y, w, 1);
-      boolean prevInk = false;
+      int base = y * w;
+      boolean inY = y >= myB && y < h - myB;
       for (int x = 0; x < w; x++) {
         int p = row[x];
         int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
         int minRgb = Math.min(r, Math.min(g, b)), maxRgb = Math.max(r, Math.max(g, b));
+        int sat = maxRgb - minRgb;
         int luma = (299 * r + 587 * g + 114 * b + 500) / 1000;
-        if (minRgb >= 185 || (luma >= 205 && maxRgb - minRgb <= 35)) light[y]++;
-        boolean isInk = minRgb < 155 && (luma < 195 || maxRgb - minRgb > 45);
-        if (isInk) ink[y]++;
-        if (x > 0 && isInk != prevInk) trans[y]++;
-        prevInk = isInk;
+        int idx = base + x;
+        if (luma >= 205 && sat <= 42) bg[idx] = 1;
+        if (inY && x >= mxB && x < w - mxB && (luma < 115
+            || (r >= 120 && r - g >= 50 && r - b >= 50 && luma < 170)
+            || (minRgb < 95 && sat >= 55 && luma < 160))) mask[idx] = 1;
+        int v = (sat > 45 && minRgb < 130) ? Math.min(luma, minRgb * 3 / 4) : luma;
+        v = v >= 205 ? 255 : (v <= 85 ? 0 : (v - 85) * 255 / 120);
+        inkGray[idx] = (byte) v;
       }
     }
-    int gap = Math.max(6, h / 110), maxBand = Math.max(40, h * 30 / 100), border = 8;
-    StringBuilder out = new StringBuilder();
-    int start = -1, last = 0, used = 0;
-    for (int y = 0; y <= h && used < 16; y++) {
-      boolean textRow = y < h && light[y] * 100 >= w * 42 && ink[y] >= minInk && trans[y] >= 8;
-      if (textRow) {
-        if (start < 0) start = y;
-        last = y;
+    int[] compId = new int[n], queue = new int[n];
+    int nextId = 1, minMainH = Math.max(14, h / 55);
+    List<int[]> mainComps = new ArrayList<>(), smallComps = new ArrayList<>();
+    for (int y = myB; y < h - myB; y++) {
+      for (int x = mxB; x < w - mxB; x++) {
+        int start = y * w + x;
+        if (mask[start] == 0 || compId[start] != 0) continue;
+        int id = nextId++, head = 0, tail = 0;
+        int x0 = x, x1 = x, y0 = y, y1 = y;
+        compId[start] = id;
+        queue[tail++] = start;
+        while (head < tail) {
+          int cur = queue[head++], cx = cur % w, cy = cur / w;
+          if (cx < x0) x0 = cx; else if (cx > x1) x1 = cx;
+          if (cy < y0) y0 = cy; else if (cy > y1) y1 = cy;
+          if (cx > 0 && mask[cur - 1] != 0 && compId[cur - 1] == 0) { compId[cur - 1] = id; queue[tail++] = cur - 1; }
+          if (cx + 1 < w && mask[cur + 1] != 0 && compId[cur + 1] == 0) { compId[cur + 1] = id; queue[tail++] = cur + 1; }
+          if (cy > 0 && mask[cur - w] != 0 && compId[cur - w] == 0) { compId[cur - w] = id; queue[tail++] = cur - w; }
+          if (cy + 1 < h && mask[cur + w] != 0 && compId[cur + w] == 0) { compId[cur + w] = id; queue[tail++] = cur + w; }
+        }
+        int cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+        if (cw > w * 16 / 100 || ch > h * 95 / 1000 || (cw > w * 14 / 100 && ch < h * 12 / 1000)) {
+          for (int k = 0; k < tail; k++) compId[queue[k]] = -1;
+          continue;
+        }
+        if (tail < 10) continue;
+        int[] c = {id, x0, y0, x1, y1, tail};
+        if (ch >= minMainH) mainComps.add(c);
+        else smallComps.add(c);
       }
-      if (start < 0 || (y < h && y - last <= gap)) continue;
-      int bandH = last - start + 1;
-      if (bandH >= 10 && bandH <= maxBand) {
-        int pad = Math.max(6, Math.min(16, bandH / 4));
-        int y0 = Math.max(0, start - pad), y1 = Math.min(h, last + 1 + pad);
-        int cropH = y1 - y0, bw = w + border * 2, bh = cropH + border * 2;
-        byte[] band = new byte[bw * bh];
-        Arrays.fill(band, (byte) 255);
-        for (int cy = 0; cy < cropH; cy++) {
-          page.getPixels(row, 0, w, 0, y0 + cy, w, 1);
-          int dst = (cy + border) * bw + border;
-          for (int x = 0; x < w; x++) {
-            int p = row[x];
-            int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
-            int minRgb = Math.min(r, Math.min(g, b)), maxRgb = Math.max(r, Math.max(g, b));
-            int sat = maxRgb - minRgb;
-            int luma = (299 * r + 587 * g + 114 * b + 500) / 1000;
-            int v;
-            if (minRgb >= 200 && sat < 35) v = 255;
-            else if (sat > 40) v = Math.min(luma, minRgb * 4 / 5);
-            else v = luma;
-            band[dst + x] = (byte) Math.max(0, Math.min(255, v));
+    }
+    mainComps.sort((a, b) -> Integer.compare(a[2] + a[4], b[2] + b[4]));
+    List<int[]> lineBounds = new ArrayList<>();
+    List<List<int[]>> lines = new ArrayList<>();
+    for (int[] c : mainComps) {
+      int cy = (c[2] + c[4]) / 2, hit = -1;
+      for (int i = 0; i < lineBounds.size(); i++) {
+        int[] lb = lineBounds.get(i);
+        if (cy >= lb[0] - 6 && cy <= lb[1] + 6 && Math.max(lb[1], c[4]) - Math.min(lb[0], c[2]) <= h * 10 / 100) {
+          hit = i;
+          break;
+        }
+      }
+      if (hit < 0) {
+        lineBounds.add(new int[] {c[2], c[4]});
+        List<int[]> list = new ArrayList<>();
+        list.add(c);
+        lines.add(list);
+      } else {
+        int[] lb = lineBounds.get(hit);
+        lb[0] = Math.min(lb[0], c[2]);
+        lb[1] = Math.max(lb[1], c[4]);
+        lines.get(hit).add(c);
+      }
+    }
+    for (int[] c : smallComps) {
+      int cy = (c[2] + c[4]) / 2, best = -1, bestDist = Integer.MAX_VALUE;
+      for (int i = 0; i < lineBounds.size(); i++) {
+        int[] lb = lineBounds.get(i);
+        if (cy >= lb[0] - 8 && cy <= lb[1] + 8) {
+          int d = Math.abs(cy * 2 - lb[0] - lb[1]);
+          if (d < bestDist) { bestDist = d; best = i; }
+        }
+      }
+      if (best >= 0) lines.get(best).add(c);
+    }
+    List<List<int[]>> segs = new ArrayList<>();
+    List<int[]> segBoxes = new ArrayList<>();
+    int minSegW = w * 14 / 100, minSegH = Math.max(18, h / 55);
+    for (int i = 0; i < lines.size(); i++) {
+      List<int[]> items = lines.get(i);
+      items.sort((a, b) -> Integer.compare(a[1], b[1]));
+      int lh = lineBounds.get(i)[1] - lineBounds.get(i)[0] + 1;
+      int maxGap = Math.max(lh * 14 / 10, w * 8 / 100);
+      int from = 0, segX1 = items.get(0)[3];
+      for (int j = 1; j <= items.size(); j++) {
+        if (j < items.size() && items.get(j)[1] - segX1 <= maxGap) {
+          segX1 = Math.max(segX1, items.get(j)[3]);
+          continue;
+        }
+        List<int[]> seg = items.subList(from, j);
+        from = j;
+        if (j < items.size()) segX1 = items.get(j)[3];
+        if (seg.size() < 3) continue;
+        int sx0 = w, sy0 = h, sx1 = 0, sy1 = 0, covCols = 0, covEnd = -1;
+        long sumArea = 0;
+        for (int[] c : seg) {
+          if (c[1] < sx0) sx0 = c[1];
+          if (c[2] < sy0) sy0 = c[2];
+          if (c[3] > sx1) sx1 = c[3];
+          if (c[4] > sy1) sy1 = c[4];
+          sumArea += c[5];
+          if (c[1] > covEnd) { covCols += c[3] - c[1] + 1; covEnd = c[3]; }
+          else if (c[3] > covEnd) { covCols += c[3] - covEnd; covEnd = c[3]; }
+        }
+        int sw = sx1 - sx0 + 1, sh = sy1 - sy0 + 1;
+        if (sw < minSegW || sh < minSegH || covCols * 100 / sw < 50) continue;
+        long inkRatio = sumArea * 100L / ((long) sw * sh);
+        if (inkRatio < 8 || inkRatio > 60) continue;
+        int nonMask = 0, bgCnt = 0;
+        for (int sy = sy0; sy <= sy1; sy++) {
+          int sr = sy * w;
+          for (int sx = sx0; sx <= sx1; sx++) {
+            int idx = sr + sx;
+            if (mask[idx] == 0) { nonMask++; if (bg[idx] != 0) bgCnt++; }
           }
         }
-        String part = block(band, bw, bh, TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK, 30);
-        if (!part.isEmpty()) {
-          if (out.length() > 0) out.append('\n');
-          out.append(part);
-        }
-        used++;
+        if (nonMask == 0 || bgCnt * 100L / nonMask < 70) continue;
+        segs.add(new ArrayList<>(seg));
+        segBoxes.add(new int[] {sx0, sy0, sx1, sy1});
       }
-      start = -1;
+    }
+    Integer[] order = new Integer[segs.size()];
+    for (int i = 0; i < order.length; i++) order[i] = i;
+    Arrays.sort(order, (a, b) -> {
+      int[] ba = segBoxes.get(a), bb = segBoxes.get(b);
+      return ba[1] != bb[1] ? Integer.compare(ba[1], bb[1]) : Integer.compare(ba[0], bb[0]);
+    });
+    boolean[] inSeg = new boolean[nextId];
+    StringBuilder out = new StringBuilder();
+    int limit = Math.min(order.length, 24), border = 16;
+    for (int oi = 0; oi < limit; oi++) {
+      List<int[]> seg = segs.get(order[oi]);
+      int[] box = segBoxes.get(order[oi]);
+      int sx0 = box[0], sy0 = box[1], sx1 = box[2], sy1 = box[3];
+      int sh = sy1 - sy0 + 1, pad = Math.max(6, Math.min(18, sh / 4));
+      int cx0 = Math.max(0, sx0 - pad), cy0 = Math.max(0, sy0 - pad);
+      int cx1 = Math.min(w - 1, sx1 + pad), cy1 = Math.min(h - 1, sy1 + pad);
+      int bw = cx1 - cx0 + 1 + border * 2, bh = cy1 - cy0 + 1 + border * 2;
+      byte[] band = new byte[bw * bh];
+      Arrays.fill(band, (byte) 255);
+      for (int[] c : seg) inSeg[c[0]] = true;
+      int wy0 = Math.max(cy0, sy0 - 2), wy1 = Math.min(cy1, sy1 + 2);
+      int wx0 = Math.max(cx0, sx0 - 2), wx1 = Math.min(cx1, sx1 + 2);
+      for (int y = wy0; y <= wy1; y++) {
+        int dstRow = (y - cy0 + border) * bw + border, srcRow = y * w;
+        for (int x = wx0; x <= wx1; x++) {
+          int idx = srcRow + x, cid = compId[idx];
+          if (cid < 0) continue;
+          boolean keep = cid > 0 && inSeg[cid];
+          if (!keep) {
+            int ny0 = Math.max(0, y - 2), ny1 = Math.min(h - 1, y + 2);
+            int nx0 = Math.max(0, x - 2), nx1 = Math.min(w - 1, x + 2);
+            for (int ny = ny0; ny <= ny1 && !keep; ny++) {
+              int nr = ny * w;
+              for (int nx = nx0; nx <= nx1; nx++) {
+                int nc = compId[nr + nx];
+                if (nc > 0 && inSeg[nc]) { keep = true; break; }
+              }
+            }
+          }
+          if (keep) band[dstRow + (x - cx0)] = inkGray[idx];
+        }
+      }
+      for (int[] c : seg) inSeg[c[0]] = false;
+      String part = block(band, bw, bh, TessBaseAPI.PageSegMode.PSM_SINGLE_LINE, 45);
+      if (!part.isEmpty()) {
+        if (out.length() > 0) out.append('\n');
+        out.append(part);
+      }
     }
     return out.toString().trim();
   }
