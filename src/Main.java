@@ -214,7 +214,7 @@ public class Main extends Activity {
     else finish();
   }
 
-  private boolean clipboardPending, clipboardPage;
+  private boolean clipboardPending, clipboardPage, guidePending;
   private AlertDialog clipboardDialog;
 
   boolean canPromptUpdate() {
@@ -252,7 +252,15 @@ public class Main extends Activity {
   private void checkClipboard() {
     if (!clipboardPending || !inForeground || !hasWindowFocus()) return;
     clipboardPending = false;
+    boolean showGuide = guidePending;
+    guidePending = false;
     if (!clipboardPage || busy || isFinishing() || isDestroyed()) return;
+    readClipboard();
+    // 导入已切页，或已收录提示正在显示时，留到下次普通启动。
+    if (showGuide && canPromptUpdate()) startGuide(false);
+  }
+
+  private void readClipboard() {
     SharedPreferences prefs = getPreferences(MODE_PRIVATE);
     if (!prefs.getBoolean("auto_clipboard", false)) return;
     String link;
@@ -313,8 +321,14 @@ public class Main extends Activity {
     });
     home();
     Intent i = getIntent();
-    if (state != null || i == null) return;
+    if (i == null) return;
     String action = i.getAction(), type = i.getType();
+    if (Intent.ACTION_MAIN.equals(action)) {
+      guidePending = Guide.pending(this);
+      clipboardPending = state == null || guidePending;
+      return;
+    }
+    if (state != null) return;
     if (Intent.ACTION_SEND.equals(action)) {
       if ("text/plain".equals(type)) {
         CharSequence v = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
@@ -332,8 +346,6 @@ public class Main extends Activity {
     } else if (Intent.ACTION_VIEW.equals(action)) {
       Uri u = i.getData();
       if (u != null && "content".equals(u.getScheme())) runScan(u);
-    } else if (Intent.ACTION_MAIN.equals(action)) {
-      clipboardPending = true;
     }
   }
 
@@ -459,6 +471,10 @@ public class Main extends Activity {
   }
 
   LinearLayout kitchen(int active, String title, Runnable prev) {
+    return kitchen(active, title, prev, null);
+  }
+
+  private LinearLayout kitchen(int active, String title, Runnable prev, Guide guide) {
     todayBadge = null;
     LinearLayout layout = box(null, false);
     if (theme.floatingNav) noClip(layout);
@@ -502,6 +518,7 @@ public class Main extends Activity {
         final int tab = i;
         boolean on = tab == active;
         LinearLayout link = box(nav, false);
+        if (guide != null && tab > 0) guide.targets[tab + 2] = link;
         grow(link);
         link.setGravity(Gravity.CENTER);
         pad(link, 0, theme.floatingNav ? 5 : 3);
@@ -704,12 +721,30 @@ public class Main extends Activity {
     }
     picked.retainAll(options.keySet());
     if (!saved.equals(picked)) savePlan();
-    LinearLayout head = kitchen(0, greeting(), null);
-    clipboardPage = true;
-    updater.promptPending();
+    renderHome(null);
+  }
+
+  private void helpPage() {
+    HelpCenter.open(this, this::settingsPage, () -> startGuide(true), () -> navigate(1),
+        this::learningCenter, this::backupPage);
+  }
+
+  private void startGuide(boolean replay) {
+    Guide guide = new Guide(this, replay, replay ? this::helpPage : this::home);
+    renderHome(guide);
+  }
+
+  private void renderHome(Guide guide) {
+    boolean tips = guide == null && homeTips;
+    LinearLayout head = kitchen(0, greeting(), guide == null ? null : guide::previous, guide);
+    if (guide == null) {
+      clipboardPage = true;
+      updater.promptPending();
+    }
     View favorite = glyph(head, favorites ? 6 : 5, favorites ? theme.warm : theme.ink, 25, favorites ? "查看全部" : "只看收藏");
     favorite.setOnClickListener(v -> { favorites = !favorites; home(); });
-    glyph(head, 9, theme.accent, 27, homeTips ? "导入做饭技巧" : "导入菜谱").setOnClickListener(v -> addPage());
+    View add = glyph(head, 9, theme.accent, 27, tips ? "导入做饭技巧" : "导入菜谱");
+    add.setOnClickListener(v -> addPage());
     FrameLayout settingsBox = new FrameLayout(this);
     LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(30), dp(30));
     slp.leftMargin = dp(9); slp.rightMargin = dp(1);
@@ -727,7 +762,7 @@ public class Main extends Activity {
     String[] segNames = {"菜谱", "技巧"};
     for (int i = 0; i < 2; i++) {
       boolean isTipsTab = i == 1;
-      boolean on = homeTips == isTipsTab;
+      boolean on = tips == isTipsTab;
       TextView tab = label(seg, segNames[i], 14, on ? theme.onAccent : theme.muted);
       tab.setGravity(Gravity.CENTER);
       tab.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -746,12 +781,17 @@ public class Main extends Activity {
     LinearLayout field = box(page, true);
     field.setBackground(theme.shape(theme.surface, dp(11), theme.border, dp(1)));
     glyph(field, 4, theme.muted, 19, "搜索");
-    EditText search = input(field, homeTips ? "搜索技巧标题、调料或关键词…" : "搜索菜名或食材，空格分隔多个", query, false);
+    EditText search = input(field, tips ? "搜索技巧标题、调料或关键词…" : "搜索菜名或食材，空格分隔多个",
+        guide == null ? query : "", false);
     pad(search, 8, 6);
     search.setTextSize(15);
     search.setBackground(null);
     search.setMinHeight(dp(36));
     grow(search);
+    if (guide != null) {
+      guide.open(add, field, favorite, settingsBox);
+      return;
+    }
     LinearLayout layout = (LinearLayout) page.getParent();
     TextView count;
     if (!homeTips) {
@@ -4475,6 +4515,7 @@ public class Main extends Activity {
     gap(page, 8);
     LinearLayout group = card(page);
     pad(group, 12, 4);
+    settingsRow(group, "帮助与指引", "重播新手指引、查看使用帮助", this::helpPage);
     clipboardSetting(group);
     settingsRow(group, "视频导入设置", "Wi-Fi 下载、原视频保留与字幕识别", this::videoSettings);
     View rule = new View(this);
