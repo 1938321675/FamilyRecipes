@@ -1,7 +1,7 @@
 {
   "name": "dsh-recipe-trainer",
-  "version": "1.1.0",
-  "description": "家常菜谱食材误提与步骤/技巧规则训练验证（支持本地 ZIP 与 GitHub 私有仓库拉取）",
+  "version": "1.2.0",
+  "description": "家常菜谱食材误提与步骤/技巧规则训练验证（支持 GitHub App 设备授权、手动令牌与本地 ZIP）",
   "private": true,
   "type": "module",
   "engines": { "dsh": "^0.4.0-rc.1" },
@@ -18,7 +18,7 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-locale"]
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-connection"]
     }
   }
 }

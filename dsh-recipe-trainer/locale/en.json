@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Recipe trainer",
-    "description": "Train and validate ingredient mistake models and step/tip rules from local ZIPs or the private repo snapshot, compare versions, download JSON, and publish cloud-trained bundles. Tokens stay in memory and clear on close."
+    "description": "Train and validate ingredient mistake models and step/tip rules via GitHub App device authorization (host-side credential storage), manual tokens, or local ZIPs, with version comparison, JSON export, and confirmed publishing. Bound tokens never reach the browser."
   }
 }

@@ -396,7 +396,40 @@ function mergePacks(packs, {cloud = false, devices = 0} = {}) {
 
 const MiB = 1024 * 1024, MAX_PACK = 12 * MiB, MAX_CLOUD = 64 * MiB, MAX_JSON = 32 * MiB, MAX_PACKS = 32
 const GH_REPO = '1938321675/FamilyRecipes-Learning', GH_API = `https://api.github.com/repos/${GH_REPO}`
-const KNOWN_ISSUES = new Set(['limit', 'oversize', 'invalid', 'token', 'auth', 'forbidden', 'repo', 'redirect', 'path', 'network', 'oldInvalid', 'verRollback', 'conflictPub', 'pubFail'])
+const KNOWN_ISSUES = new Set(['limit', 'oversize', 'invalid', 'token', 'auth', 'forbidden', 'repo', 'redirect', 'path', 'network', 'oldInvalid', 'verRollback', 'conflictPub', 'pubFail',
+  'clientId', 'deviceFail', 'deviceDenied', 'deviceExpired', 'hostUnavailable', 'loopbackOnly', 'notBound', 'bindingInvalid'])
+const CLIENT_ID_RE = /^Iv[1-9][0-9]*(?:\.[0-9a-fA-F]{16}|[A-Za-z0-9]{10,48})$/, CLIENT_ID_KEY = 'dsh-recipe-trainer.clientId', HOST_API = 'api/recipe-trainer'
+const GH_VERIFY_URL = 'https://github.com/login/device'
+const isValidClientId = v => typeof v === 'string' && v.length <= 64 && CLIENT_ID_RE.test(v)
+const readSavedClientId = () => { try { const v = localStorage.getItem(CLIENT_ID_KEY); return isValidClientId(v) ? v : '' } catch { return '' } }
+const saveClientId = v => { try { if (!v) localStorage.removeItem(CLIENT_ID_KEY); else if (isValidClientId(v)) localStorage.setItem(CLIENT_ID_KEY, v) } catch {} }
+const base64ToBlob = b64 => new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))])
+async function hostReq(action, payload, signal) {
+  let res
+  try {
+    res = await fetch(HOST_API, {method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action, ...payload})})
+  } catch (e) { if (signal?.aborted) throw e; throw Error('hostUnavailable') }
+  if (res.status === 404 || res.status === 503) throw Error('hostUnavailable')
+  let data
+  try { data = await res.json() } catch { throw Error(res.status === 403 ? 'loopbackOnly' : 'hostUnavailable') }
+  if (!res.ok || data?.ok === false) throw Error(KNOWN_ISSUES.has(data?.issue) ? data.issue : (res.status === 403 ? 'loopbackOnly' : 'network'))
+  return data
+}
+async function pullViaHost(signal) {
+  const data = await hostReq('pull', {}, signal)
+  const list = Array.isArray(data.packs) ? data.packs : []
+  if (list.length > MAX_PACKS) throw Error('limit')
+  const budget = {json: 0, entries: 0}, dl = {total: 0}, packs = []
+  for (const item of list) {
+    signal.throwIfAborted()
+    if (!item || !/^[0-9a-f]{32}\.zip$/.test(item.name) || typeof item.dataBase64 !== 'string') throw Error('invalid')
+    const blob = base64ToBlob(item.dataBase64)
+    if (!blob.size || blob.size > MAX_PACK || (dl.total += blob.size) > MAX_CLOUD) throw Error('limit')
+    packs.push(await readZip(blob, signal, {cloud: true, budget}))
+  }
+  return finish(packs, {cloud: true, devices: list.length})
+}
 
 // 只读中央目录和指定 JSON；原图不进入解压流。兼容手机写出的数据描述符。
 async function readZip(file, signal, {cloud = false, budget = {json: 0, entries: 0}} = {}) {
@@ -680,7 +713,18 @@ window.__ModuleLoader__.load({
       pubSummary: `目标：${GH_REPO}（main）models/latest.json。将整包覆盖线上文件，旧版本由 Git 提交历史保留。`,
       pubOk: '已发布统一模型包，版本', pubFirst: '首次发布', pubReplaced: '已覆盖旧版本', pubAbort: '已取消等待；如请求已发出，请以仓库历史为准。',
       oldInvalid: '线上已有模型无法解析或格式异常，已拒绝覆盖。', verRollback: '版本号低于或等于线上已有版本，已拒绝覆盖。',
-      conflictPub: '线上文件发生并发变更或校验冲突，请重新核对后再试。', pubFail: '发布失败，未更新成功，请检查权限与网络。'
+      conflictPub: '线上文件发生并发变更或校验冲突，请重新核对后再试。', pubFail: '发布失败，未更新成功，请检查权限与网络。',
+      bindTitle: 'GitHub 账号授权', boundAs: '已绑定', notBound: '未绑定（可设备授权或手动输入令牌）',
+      bindingInvalid: '绑定授权已失效，请重新授权。', rebind: '换绑', unbind: '解除本机授权',
+      unbindDone: '已解除本机授权；如需彻底撤销，请到 GitHub → Settings → Applications 手动撤销。',
+      cidHint: '输入公开 Client ID（Iv1. / Iv23 前缀，非纯数字 App ID，记忆可换）', cidPh: 'GitHub App Client ID（Iv1. 或 Iv23…）',
+      clientId: 'Client ID 格式无效：仅接受 GitHub App 的 Iv1. 或 Iv23 前缀公开 ID，切勿粘贴 App ID 或令牌。',
+      devStart: '开始设备授权', devCancel: '取消授权', devWait: '等待 GitHub 授权中…', devCopy: '复制短码', devCopied: '已复制',
+      devOpen: '打开官方授权页', devOk: '绑定成功。', devCancelMsg: '已取消设备授权。',
+      deviceFail: '设备授权失败，请核对 Client ID 与 App 已启用 Device Flow 及私库 Contents 权限。',
+      deviceDenied: '你已拒绝授权。', deviceExpired: '授权短码已过期，请重新发起。',
+      hostUnavailable: '主机侧授权服务不可用，请改用手动令牌或离线 ZIP。', loopbackOnly: '仅限本机受信会话发起设备授权与绑定操作。',
+      useManual: '改用手动令牌', useBound: '使用绑定账号', pubUseBound: '将使用已绑定账号发布，无需粘贴令牌。', pubUseManual: '改用手动发布令牌'
     }
     const en = {
       title: 'Recipe trainer', close: 'Close', pick: 'Select training ZIP', pull: 'Pull from GitHub',
@@ -719,23 +763,96 @@ window.__ModuleLoader__.load({
       pubSummary: `Target: ${GH_REPO} (main) models/latest.json. Full-file overwrite; prior versions remain in Git history.`,
       pubOk: 'Published unified bundle, version', pubFirst: 'initial release', pubReplaced: 'replaced previous', pubAbort: 'Cancelled waiting; check repo history if already sent.',
       oldInvalid: 'Existing remote model cannot be parsed; overwrite refused.', verRollback: 'Version is older than or equal to remote; overwrite refused.',
-      conflictPub: 'Remote file changed concurrently or conflict occurred. Review and retry.', pubFail: 'Publish failed. Nothing marked as published.'
+      conflictPub: 'Remote file changed concurrently or conflict occurred. Review and retry.', pubFail: 'Publish failed. Nothing marked as published.',
+      bindTitle: 'GitHub account binding', boundAs: 'Bound', notBound: 'Not bound (use device flow or manual token)',
+      bindingInvalid: 'Saved authorization expired or was revoked. Please re-authorize.', rebind: 'Rebind', unbind: 'Remove local binding',
+      unbindDone: 'Local binding removed. To revoke on GitHub, visit Settings → Applications → Authorized GitHub Apps.',
+      cidHint: 'Public Client ID (Iv1. / Iv23 prefix, not numeric App ID; remembered and editable)', cidPh: 'GitHub App Client ID (Iv1. or Iv23…)',
+      clientId: 'Invalid Client ID: only GitHub App public IDs starting with Iv1. or Iv23 are accepted.',
+      devStart: 'Start device auth', devCancel: 'Cancel auth', devWait: 'Waiting for GitHub authorization…', devCopy: 'Copy code', devCopied: 'Copied',
+      devOpen: 'Open GitHub device page', devOk: 'Account bound.', devCancelMsg: 'Device authorization cancelled.',
+      deviceFail: 'Device authorization failed. Check Client ID, Device Flow, and private repo Contents access.',
+      deviceDenied: 'Authorization was denied.', deviceExpired: 'Device code expired. Start again.',
+      hostUnavailable: 'Host auth bridge unavailable. Use a manual token or local ZIP.', loopbackOnly: 'Device authorization is allowed only from a trusted local session.',
+      useManual: 'Use manual token', useBound: 'Use bound account', pubUseBound: 'Publishes with the bound account; no token paste needed.', pubUseManual: 'Use manual publish token'
     }
-    function Trainer({t}) {
+    function Trainer({t, isLocal = () => true}) {
       const dialog = useRef(null), picker = useRef(null), prevPicker = useRef(null), task = useRef(null), pubTask = useRef(null)
+      const devTask = useRef(null), devTimer = useRef(null), devFlowRef = useRef(null)
       const [result, set] = useState({}), [name, rename] = useState(''), [token, setToken] = useState(''), [prev, setPrev] = useState(null)
       const [pubOpen, setPubOpen] = useState(false), [pubToken, setPubToken] = useState(''), [pubState, setPubState] = useState(null)
-      useEffect(() => () => { task.current?.abort(); pubTask.current?.abort() }, [])
+      const [binding, setBinding] = useState({bound: false}), [clientId, setClientId] = useState(() => readSavedClientId())
+      const [devFlow, setDevFlow] = useState(null), [devMsg, setDevMsg] = useState(null), [rebind, setRebind] = useState(false)
+      const [manualMode, setManualMode] = useState(false), [manualPub, setManualPub] = useState(false), [copied, setCopied] = useState(false)
+      const [hostReady, setHostReady] = useState(true)
+      const setFlow = f => { devFlowRef.current = f; setDevFlow(f) }
+      const stopDev = () => { if (devTimer.current) { clearTimeout(devTimer.current); devTimer.current = null }; devTask.current?.abort(); devTask.current = null }
+      useEffect(() => () => { task.current?.abort(); pubTask.current?.abort(); stopDev(); if (devFlowRef.current) hostReq('device-cancel', {flowId: devFlowRef.current.flowId}).catch(() => {}) }, [])
       function clearPub(keepMsg) {
         pubTask.current?.abort(); pubTask.current = null
         setPubOpen(false); setPubToken(''); setPubState(keepMsg || null)
+      }
+      function cancelDevice(silent = false) {
+        const cur = devFlowRef.current
+        stopDev(); setFlow(null); setCopied(false)
+        if (cur) hostReq('device-cancel', {flowId: cur.flowId}).catch(() => {})
+        if (!silent) setDevMsg('devCancelMsg')
       }
       function reset(clearToken = false) {
         task.current?.abort(); task.current = null
         clearPub(); set({}); rename(''); setPrev(null)
         if (picker.current) picker.current.value = ''
         if (prevPicker.current) prevPicker.current.value = ''
-        if (clearToken) setToken('')
+        if (clearToken) { setToken(''); cancelDevice(true); setDevMsg(null); setRebind(false) }
+      }
+      async function refreshBinding() {
+        if (!isLocal()) { setHostReady(false); return }
+        try {
+          const d = await hostReq('status', {})
+          setHostReady(true); setBinding(d.binding || {bound: false})
+          if (d.binding?.clientId && isValidClientId(d.binding.clientId)) { setClientId(d.binding.clientId); saveClientId(d.binding.clientId) }
+        } catch (e) { setHostReady(false); if (e.message === 'loopbackOnly') setDevMsg('loopbackOnly') }
+      }
+      function pollDevice(flowId, delayMs) {
+        if (devTimer.current) clearTimeout(devTimer.current)
+        devTimer.current = setTimeout(async () => {
+          devTimer.current = null
+          const ac = new AbortController()
+          devTask.current = ac
+          try {
+            const r = await hostReq('device-poll', {flowId}, ac.signal)
+            if (ac.signal.aborted || devFlowRef.current?.flowId !== flowId) return
+            if (r.status === 'pending') return pollDevice(flowId, Math.max(Number(r.retryAfterMs) || 5000, 1000))
+            setFlow(null)
+            if (r.status === 'authorized') {
+              setBinding(r.binding || {bound: false}); setRebind(false); setManualMode(false); setManualPub(false); setDevMsg('devOk')
+            } else if (r.status === 'expired') setDevMsg('deviceExpired')
+            else if (r.status === 'denied') setDevMsg('deviceDenied')
+          } catch (e) {
+            if (!ac.signal.aborted) { setFlow(null); setDevMsg(KNOWN_ISSUES.has(e.message) ? e.message : 'deviceFail') }
+          }
+        }, delayMs)
+      }
+      async function startDevice() {
+        if (!isLocal()) return setDevMsg('loopbackOnly')
+        if (/[\r\n]/.test(clientId)) return setDevMsg('clientId')
+        const cid = clientId.trim()
+        if (!isValidClientId(cid)) return setDevMsg('clientId')
+        cancelDevice(true); saveClientId(cid); setDevMsg(null)
+        const ac = new AbortController(); devTask.current = ac
+        try {
+          const r = await hostReq('device-start', {clientId: cid}, ac.signal)
+          if (ac.signal.aborted || r.status === 'cancelled') return
+          setHostReady(true); setFlow(r); pollDevice(r.flowId, Math.max((r.intervalSec || 5) * 1000, 5000))
+        } catch (e) { if (!ac.signal.aborted) setDevMsg(KNOWN_ISSUES.has(e.message) ? e.message : 'deviceFail') }
+      }
+      async function unbind() {
+        cancelDevice(true)
+        try { await hostReq('unbind', {}); setBinding({bound: false}); setRebind(false); setDevMsg('unbindDone') }
+        catch (e) { setDevMsg(KNOWN_ISSUES.has(e.message) ? e.message : 'hostUnavailable') }
+      }
+      async function copyCode() {
+        try { await navigator.clipboard?.writeText(devFlow?.userCode || ''); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch {}
       }
       async function select(event) {
         const file = event.target.files[0]
@@ -765,27 +882,31 @@ window.__ModuleLoader__.load({
       }
       async function pull() {
         reset()
-        if (!token.trim()) return set({issue: 'token'})
+        const useBound = hostReady && isLocal() && binding.bound && !binding.invalidated && !manualMode
+        if (!useBound && !token.trim()) return set({issue: binding.invalidated && !manualMode ? 'bindingInvalid' : 'token'})
         const ac = new AbortController()
         task.current = ac
         set({busy: 'pulling'})
         try {
-          const data = await pullGithub(token, ac.signal)
+          const data = useBound ? await pullViaHost(ac.signal) : await pullGithub(token, ac.signal)
           if (!ac.signal.aborted) set({...data, file: GH_REPO, cloud: true})
         } catch (e) {
+          if (useBound && (e.message === 'auth' || e.message === 'bindingInvalid')) refreshBinding()
           if (!ac.signal.aborted) set({issue: KNOWN_ISSUES.has(e.message) ? e.message : 'network'})
         }
       }
       async function publish() {
         if (!result.cloud || !result.canPublish || !result.bundle) return
-        if (!pubToken.trim()) return setPubState({issue: 'token'})
+        const useBound = hostReady && isLocal() && binding.bound && !binding.invalidated && !manualPub
+        if (!useBound && !pubToken.trim()) return setPubState({issue: binding.invalidated && !manualPub ? 'bindingInvalid' : 'token'})
         const ac = new AbortController()
         pubTask.current?.abort(); pubTask.current = ac
         setPubState({busy: true})
         try {
-          const ok = await publishGithub(result.bundle, pubToken, ac.signal)
+          const ok = useBound ? (await hostReq('publish', {bundle: result.bundle}, ac.signal)).result : await publishGithub(result.bundle, pubToken, ac.signal)
           if (!ac.signal.aborted) { setPubToken(''); setPubOpen(false); setPubState({ok}) }
         } catch (e) {
+          if (useBound && (e.message === 'auth' || e.message === 'bindingInvalid')) refreshBinding()
           if (!ac.signal.aborted) setPubState({issue: KNOWN_ISSUES.has(e.message) ? e.message : 'pubFail'})
         }
       }
@@ -798,8 +919,12 @@ window.__ModuleLoader__.load({
       }
       const {stats, model, busy, issue, blob, bundleBlob, rulesInfo: ri} = result, v = model?.validation
       const pubBusy = Boolean(pubState?.busy), locked = Boolean(busy) || pubBusy
+      const boundOk = hostReady && isLocal() && binding.bound && !binding.invalidated
+      const showBindForm = (!binding.bound || binding.invalidated || rebind) && !devFlow
+      const showManualInput = !boundOk || manualMode, showManualPub = !boundOk || manualPub
       const risk = blob && name.trim() ? score(model, name) : null
       const line = (key, value) => `${t(key)} ${value}`
+      const boxStyle = {marginTop: 10, padding: 10, borderRadius: 10, border: '1px solid var(--dsw-alias-border-l1)', fontSize: 13}
       const inputStyle = {width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 8,
         border: '1px solid var(--dsw-alias-border-l1)', color: 'inherit', background: 'transparent'}
       const button = (label, onClick, disabled) => h('button', {type: 'button', onClick, disabled, style: {
@@ -813,16 +938,44 @@ window.__ModuleLoader__.load({
       const counts = stats && [...(result.cloud ? [line('devices', stats.devices)] : []),
         line('foods', stats.foods), line('steps', stats.steps), line('tips', stats.tips), line('confirms', stats.confirms)].join(' · ')
       const d = prev?.diff
-      return h('div', null, button('title', () => dialog.current.showModal()),
+      return h('div', null, button('title', () => { dialog.current.showModal(); refreshBinding() }),
         h('dialog', {ref: dialog, onClose: () => reset(true), 'aria-label': t('title'), onKeyDown: e => e.stopPropagation(),
           style: {width: 'min(520px, 90vw)', maxHeight: '85vh', overflowY: 'auto', margin: 'auto', padding: 22, borderRadius: 16, overflowWrap: 'anywhere',
             background: 'var(--dsw-alias-bg-base, var(--dsw-alias-interactive-bg-hover-solid))', color: 'var(--dsw-alias-label-primary)',
             border: '1px solid var(--dsw-alias-border-l1)', fontSize: 14, lineHeight: 1.7}},
           h('div', {style: {display: 'flex', justifyContent: 'space-between'}}, h('strong', null, t('title')), button('close', () => dialog.current.close())),
           h('p', null, t('hint')),
-          h('p', {style: {fontSize: 12, opacity: 0.8}}, t('ghHint')),
-          h('input', {type: 'password', value: token, autoComplete: 'off', spellCheck: false, maxLength: 512,
-            placeholder: t('token'), 'aria-label': t('token'), disabled: locked, style: inputStyle,
+          h('div', {style: boxStyle},
+            h('strong', null, t('bindTitle')),
+            h('p', {style: {margin: '4px 0', fontSize: 12, opacity: 0.85}},
+              binding.bound ? `${t('boundAs')}：@${binding.login || '?'} · ${binding.clientId}` : t('notBound'),
+              binding.invalidated && h('span', null, h('br'), t('bindingInvalid'))),
+            binding.bound && !devFlow && h('div', {style: {display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 6}},
+              button('rebind', () => { setRebind(true); setDevMsg(null) }, locked),
+              button('unbind', unbind, locked)),
+            showBindForm && h('div', null,
+              h('p', {style: {margin: '4px 0', fontSize: 12, opacity: 0.8}}, t('cidHint')),
+              h('input', {value: clientId, autoComplete: 'off', spellCheck: false, maxLength: 64,
+                placeholder: t('cidPh'), 'aria-label': t('cidPh'), disabled: locked, style: inputStyle,
+                onChange: e => { setClientId(e.target.value); if (isValidClientId(e.target.value.trim())) saveClientId(e.target.value.trim()) }}),
+              h('div', {style: {display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap'}},
+                button('devStart', startDevice, locked),
+                rebind && button('pubCancel', () => setRebind(false), locked))),
+            devFlow && h('div', null,
+              h('p', {style: {margin: '4px 0'}}, t('devWait'), ' ',
+                h('code', {style: {fontSize: 16, fontWeight: 700, letterSpacing: 2}}, devFlow.userCode), ' ',
+                h('progress', {'aria-label': t('devWait')})),
+              h('div', {style: {display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center'}},
+                button(copied ? 'devCopied' : 'devCopy', copyCode),
+                devFlow.verificationUri === GH_VERIFY_URL && h('a', {href: GH_VERIFY_URL, target: '_blank', rel: 'noopener noreferrer',
+                  style: {color: 'inherit', fontSize: 13}}, t('devOpen')),
+                button('devCancel', () => cancelDevice(false)))),
+            devMsg && h('p', {role: 'status', style: {margin: '6px 0 0', fontSize: 12}}, t(devMsg))),
+          h('div', {style: {display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, gap: 8}},
+            h('p', {style: {fontSize: 12, opacity: 0.8, margin: 0}}, t('ghHint')),
+            boundOk && button(manualMode ? 'useBound' : 'useManual', () => setManualMode(x => !x), locked)),
+          showManualInput && h('input', {type: 'password', value: token, autoComplete: 'off', spellCheck: false, maxLength: 512,
+            placeholder: t('token'), 'aria-label': t('token'), disabled: locked, style: {...inputStyle, marginTop: 6},
             onChange: e => setToken(e.target.value)}),
           h('input', {ref: picker, type: 'file', hidden: true, accept: '.zip', onChange: select}),
           h('input', {ref: prevPicker, type: 'file', hidden: true, accept: '.json', onChange: selectPrev}),
@@ -848,11 +1001,13 @@ window.__ModuleLoader__.load({
             button('cmpPick', () => { if (prevPicker.current) prevPicker.current.value = ''; prevPicker.current?.click() }),
             result.canPublish && button('pub', () => { setPubOpen(true); setPubState(null) }, locked)),
           bundleBlob && !result.cloud && h('p', {style: {fontSize: 12, opacity: 0.8}}, t('localOnly')),
-          pubOpen && result.canPublish && result.bundle && h('div', {style: {marginTop: 10, padding: 10, borderRadius: 10, border: '1px solid var(--dsw-alias-border-l1)', fontSize: 13}},
+          pubOpen && result.canPublish && result.bundle && h('div', {style: boxStyle},
             h('p', {style: {margin: 0}}, t('pubSummary'), h('br'),
               `${t('pubFood')}：${t(result.bundle.food ? 'pubYes' : 'pubNo')} · ${line('rules', result.bundle.rules.length)}（${line('ruleStep', ri?.stepCount || 0)} · ${line('ruleTip', ri?.tipCount || 0)}）· v${result.bundle.version}`),
-            h('p', {style: {fontSize: 12, opacity: 0.8, margin: '6px 0'}}, t('pubHint')),
-            h('input', {type: 'password', value: pubToken, autoComplete: 'off', spellCheck: false, maxLength: 512,
+            h('div', {style: {display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '6px 0', gap: 8}},
+              h('p', {style: {fontSize: 12, opacity: 0.8, margin: 0}}, t(showManualPub ? 'pubHint' : 'pubUseBound')),
+              boundOk && button(manualPub ? 'useBound' : 'pubUseManual', () => setManualPub(x => !x), pubBusy)),
+            showManualPub && h('input', {type: 'password', value: pubToken, autoComplete: 'off', spellCheck: false, maxLength: 512,
               placeholder: t('pubToken'), 'aria-label': t('pubToken'), disabled: pubBusy, style: inputStyle,
               onChange: e => setPubToken(e.target.value)}),
             h('div', {style: {display: 'flex', gap: 8, marginTop: 8}},
@@ -871,8 +1026,8 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(ns, {zh, en}))
-        const slot = 'conversation.composer.dock'
-        ctx.slots.inject(slot, () => ctx.slots.register({name: slot, id: ns, order: 5, locale: ns}, Trainer))
+        const slot = 'conversation.composer.dock', isLocal = () => ctx.get('connection')?.isLoopback !== false
+        ctx.slots.inject(slot, () => ctx.slots.register({name: slot, id: ns, order: 5, locale: ns}, props => h(Trainer, {...props, isLocal})))
       }
     }
   }

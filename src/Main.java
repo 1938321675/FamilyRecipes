@@ -66,6 +66,12 @@ public class Main extends Activity {
       KEY_LAST_BACKUP_AT = "last_full_backup_at", KEY_LAST_BACKUP_COUNT = "last_full_backup_count",
       KEY_BACKUP_SNOOZE = "backup_remind_snooze_until";
   private String cloudToken;
+  private volatile String authToken, authAccount;
+  private volatile GitHubAuth.DeviceCode pendingAuth;
+  private volatile java.util.concurrent.atomic.AtomicBoolean authCancel;
+  private volatile java.net.HttpURLConnection authConn;
+  private AlertDialog authDialog;
+  private boolean inLearningCenter;
   private java.util.concurrent.atomic.AtomicBoolean cloudCancel;
   EditText name, body, tag;
   LinearLayout pics, pictureBar;
@@ -168,6 +174,7 @@ public class Main extends Activity {
   }
 
   void show(View content, Runnable prev) {
+    inLearningCenter = false;
     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     backupListBox = null;
     refreshBackupUi = null;
@@ -210,8 +217,9 @@ public class Main extends Activity {
 
   @Override
   public void onDestroy() {
-    cloudToken = null;
+    cloudToken = null; authToken = null;
     if (cloudCancel != null) cloudCancel.set(true);
+    cancelDeviceAuth(false);
     if (updater != null) updater.cancel();
     worker.shutdownNow();
     thumbPool.shutdownNow();
@@ -228,7 +236,11 @@ public class Main extends Activity {
     root.mkdirs();
     updater = new Updater(this);
     updater.cleanCache(null);
-    worker.execute(() -> { try { loadFoodModel(); } catch (Exception ignored) {} });
+    worker.execute(() -> {
+      try { loadFoodModel(); } catch (Exception ignored) {}
+      GitHubAuth.AuthResult a = GitHubAuth.loadEncrypted(this);
+      if (a != null) { authToken = a.token; authAccount = a.login; }
+    });
     home();
     Intent i = getIntent();
     if (state != null || i == null) return;
@@ -4005,14 +4017,15 @@ public class Main extends Activity {
 
   private void openModelUpdate() {
     if (busy) { say("正在处理，请稍候"); return; }
+    if (authToken != null) { startModelUpdate(authToken, true); return; }
     LinearLayout panel = box(null, false); pad(panel, 20, 10);
     EditText tokenInput = new EditText(this);
     tokenInput.setSingleLine(true); tokenInput.setTextColor(theme.ink); tokenInput.setHintTextColor(theme.muted);
     tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
     tokenInput.setHint(cloudToken == null ? "输入仓库只读令牌" : "留空沿用当前内存令牌");
     panel.addView(tokenInput, -1, -2);
-    label(panel, "检查目标：" + LearningCloud.REPO + "（" + LearningCloud.BRANCH + "/" + LearningCloud.MODEL_PATH
-        + "，核实私有）。\n需 Contents 只读权限（或复用上传令牌），仅存进程内存不落盘不记录。", 13, theme.muted);
+    label(panel, "推荐先在「云端同步」点「GitHub 授权」免粘贴令牌。\n检查目标：" + LearningCloud.REPO + "（" + LearningCloud.BRANCH + "/" + LearningCloud.MODEL_PATH
+        + "，核实私有）。手动令牌仅存进程内存不落盘不记录。", 13, theme.muted);
     AlertDialog d = theme.dialog(this).setTitle("检查模型更新").setView(panel)
         .setNegativeButton("取消", null).setPositiveButton("检查更新", null).show();
     d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -4021,11 +4034,11 @@ public class Main extends Activity {
       try { token = raw.trim().isEmpty() && cloudToken != null ? cloudToken : LearningCloud.cleanToken(raw); }
       catch (Exception e) { say(e.getMessage()); return; }
       cloudToken = token; tokenInput.setText(""); d.dismiss();
-      startModelUpdate(token);
+      startModelUpdate(token, false);
     });
   }
 
-  private void startModelUpdate(String token) {
+  private void startModelUpdate(String token, boolean usingAuth) {
     busy = true;
     java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
     java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection> connRef = new java.util.concurrent.atomic.AtomicReference<>();
@@ -4037,7 +4050,7 @@ public class Main extends Activity {
           if (c != null) new Thread(() -> { try { c.disconnect(); } catch (Throwable ignored) {} }, "cloud-abort").start();
         }).show();
     worker.execute(() -> {
-      JSONObject entry = null, current = null; String statusMsg = null, err = null;
+      JSONObject entry = null, current = null; String statusMsg = null, err = null; boolean expired = false;
       try {
         String raw = LearningCloud.fetchLatestModel(token, cancelled, connRef::set);
         if (cancelled.get() || Thread.currentThread().isInterrupted()) throw new IOException("已取消检查");
@@ -4052,8 +4065,10 @@ public class Main extends Activity {
           }
         }
       } catch (Exception e) {
+        if (usingAuth && e instanceof LearningCloud.AuthException && !cancelled.get()) { clearLocalAuth(); expired = true; }
         String msg = e.getMessage();
-        err = cancelled.get() ? "已取消检查" : (msg == null || msg.trim().isEmpty() ? "检查更新失败" : msg);
+        err = cancelled.get() ? "已取消检查" : expired ? "GitHub 授权已失效，已清除本机绑定，请重新授权"
+            : (msg == null || msg.trim().isEmpty() ? "检查更新失败" : msg);
       }
       final JSONObject next = entry, cur = current; final String info = statusMsg, fail = err;
       runOnUiThread(() -> {
@@ -4061,7 +4076,7 @@ public class Main extends Activity {
         busy = false;
         if (isDestroyed()) return;
         try { p.dismiss(); } catch (Exception ignored) {}
-        learningCenter();
+        if (inLearningCenter) learningCenter();
         if (cancelled.get()) { say("已取消检查，当前模型未变"); return; }
         if (fail != null) { theme.dialog(this).setTitle("检查更新失败").setMessage(fail + "\n当前模型未变。").setPositiveButton("知道了", null).show(); return; }
         if (next == null) { theme.dialog(this).setTitle("检查模型更新").setMessage(info).setPositiveButton("知道了", null).show(); return; }
@@ -4126,6 +4141,7 @@ public class Main extends Activity {
 
   private void learningCenter() {
     screen(this::settingsPage);
+    inLearningCenter = true;
     bar("学习中心", this::settingsPage);
     int samples = 0, tipSamples = 0, used = 0, ignored = 0;
     Set<String> sources = new HashSet<>();
@@ -4323,10 +4339,168 @@ public class Main extends Activity {
         .putString("last_sync_hashes", TextUtils.join("\n", hashes)).commit();
   }
 
+  private void clearLocalAuth() { authToken = null; authAccount = null; GitHubAuth.clearBinding(this); }
+  private void cancelDeviceAuth(boolean refresh) {
+    java.util.concurrent.atomic.AtomicBoolean c = authCancel; if (c != null) c.set(true);
+    java.net.HttpURLConnection conn = authConn;
+    if (conn != null) new Thread(() -> { try { conn.disconnect(); } catch (Throwable ignored) {} }, "gh-abort").start();
+    pendingAuth = null; authCancel = null; authConn = null;
+    AlertDialog d = authDialog; authDialog = null; if (d != null) try { d.dismiss(); } catch (Exception ignored) {}
+    if (refresh && inLearningCenter && !isDestroyed()) learningCenter();
+  }
+  private void openUrl(String url) { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception e) { say("没有可用的浏览器"); } }
+  private void copyText(String label, String text) { ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText(label, text)); say("已复制" + label); }
+
+  private void openClientIdDialog(boolean startAfter) {
+    String cur = GitHubAuth.loadClientId(this);
+    LinearLayout panel = box(null, false); pad(panel, 20, 10);
+    EditText input = input(panel, "公开 Client ID（非数字 App ID）", cur, false);
+    input.setSingleLine(true);
+    label(panel, "请在 GitHub App 设置页复制公开 Client ID（通常以 Iv 开头，不要填写数字 App ID）。保存后可随时更改。", 13, theme.muted);
+    AlertDialog d = theme.dialog(this).setTitle("配置 GitHub Client ID").setView(panel)
+        .setNegativeButton("取消", null).setPositiveButton(startAfter ? "保存并授权" : "保存", null).show();
+    d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+      try {
+        String clean = GitHubAuth.cleanClientId(input.getText().toString());
+        GitHubAuth.saveClientId(this, clean);
+        d.dismiss();
+        learningCenter();
+        if (startAfter) startDeviceAuth(clean);
+      } catch (Exception e) { say(e.getMessage()); }
+    });
+  }
+
+  private void showAuthCodeDialog(GitHubAuth.DeviceCode code, String note) {
+    if (isDestroyed()) return;
+    if (authDialog != null) try { authDialog.dismiss(); } catch (Exception ignored) {}
+    LinearLayout panel = box(null, false); pad(panel, 20, 10);
+    TextView codeView = label(panel, code.userCode, 28, theme.accent);
+    codeView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+    codeView.setGravity(Gravity.CENTER);
+    codeView.setTextIsSelectable(true);
+    label(panel, note, 14, theme.muted).setGravity(Gravity.CENTER);
+    gap(panel, 6);
+    action(panel, "复制短码并打开 GitHub", true, () -> {
+      copyText("授权短码", code.userCode);
+      openUrl(GitHubAuth.VERIFY_URL);
+    });
+    authDialog = theme.dialog(this).setTitle("GitHub 设备授权").setView(panel)
+        .setCancelable(false).setNeutralButton("稍后查看", (dg, w) -> authDialog = null)
+        .setNegativeButton("取消授权", (dg, w) -> cancelDeviceAuth(true)).show();
+  }
+
+  private void showAuthWaitingDialog() {
+    if (isDestroyed() || !inLearningCenter) return;
+    if (authDialog != null) try { authDialog.dismiss(); } catch (Exception ignored) {}
+    authDialog = theme.dialog(this).setTitle("GitHub 设备授权").setMessage("正在获取授权短码，请稍候…")
+        .setCancelable(false).setNeutralButton("稍后查看", (dg, w) -> authDialog = null)
+        .setNegativeButton("取消授权", (dg, w) -> cancelDeviceAuth(true)).show();
+  }
+
+  private void startDeviceAuth(String clientId) {
+    if (authCancel != null) {
+      GitHubAuth.DeviceCode cur = pendingAuth;
+      if (cur != null) showAuthCodeDialog(cur, "在浏览器输入上方短码并同意授权，返回后自动完成绑定");
+      else showAuthWaitingDialog();
+      return;
+    }
+    if (clientId == null || clientId.isEmpty()) { openClientIdDialog(true); return; }
+    java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+    authCancel = cancelled;
+    pendingAuth = null;
+    showAuthWaitingDialog();
+    if (inLearningCenter) learningCenter();
+    new Thread(() -> {
+      String fail = null, okUser = null;
+      boolean isCurrent = false;
+      try {
+        GitHubAuth.DeviceCode code = GitHubAuth.requestDeviceCode(clientId, c -> { if (authCancel == cancelled) authConn = c; });
+        if (cancelled.get() || authCancel != cancelled) return;
+        pendingAuth = code;
+        runOnUiThread(() -> {
+          if (cancelled.get() || authCancel != cancelled || isDestroyed()) return;
+          if (inLearningCenter) {
+            copyText("授权短码", code.userCode);
+            showAuthCodeDialog(code, "已复制短码，点击下方打开网页同意授权，切回本应用将自动完成绑定");
+            learningCenter();
+          } else {
+            say("已获取 GitHub 授权码，请回学习中心查看");
+          }
+        });
+        int interval = code.intervalSec;
+        while (true) {
+          long deadline = System.currentTimeMillis() + interval * 1000L;
+          while (System.currentTimeMillis() < deadline) {
+            if (cancelled.get() || authCancel != cancelled) return;
+            if (System.currentTimeMillis() >= code.expiresAtMs) throw new IOException("授权码已过期，请重新发起授权");
+            try { Thread.sleep(250); } catch (InterruptedException e) { return; }
+          }
+          if (cancelled.get() || authCancel != cancelled) return;
+          GitHubAuth.PollOutcome poll = GitHubAuth.pollTokenOnce(clientId, code.deviceCode, interval, c -> { if (authCancel == cancelled) authConn = c; });
+          if (cancelled.get() || authCancel != cancelled) return;
+          if (poll.pending) { interval = poll.intervalSec; continue; }
+          if (poll.token == null) throw new IOException(poll.error == null ? "授权未完成" : poll.error);
+          String login = GitHubAuth.verifyBinding(poll.token, c -> { if (authCancel == cancelled) authConn = c; });
+          if (cancelled.get() || authCancel != cancelled) return;
+          GitHubAuth.saveEncrypted(this, clientId, login, poll.token);
+          if (cancelled.get() || authCancel != cancelled) return;
+          authToken = poll.token; authAccount = login; okUser = login;
+          break;
+        }
+      } catch (Exception e) {
+        String msg = e.getMessage();
+        fail = msg == null || msg.trim().isEmpty() ? "授权未完成，请稍后重试" : msg;
+      } finally {
+        if (authCancel == cancelled) { isCurrent = true; pendingAuth = null; authCancel = null; authConn = null; }
+      }
+      final boolean owner = isCurrent;
+      final String user = okUser, err = fail;
+      runOnUiThread(() -> {
+        if (!owner) return;
+        AlertDialog d = authDialog; authDialog = null;
+        if (d != null) try { d.dismiss(); } catch (Exception ignored) {}
+        if (isDestroyed() || cancelled.get()) return;
+        if (inLearningCenter) {
+          learningCenter();
+          if (err != null) theme.dialog(this).setTitle("授权未完成").setMessage(err + "\n原账号绑定未改变。").setPositiveButton("知道了", null).show();
+          else theme.dialog(this).setTitle("GitHub 授权成功").setMessage("已安全绑定 @" + user + "\n后续上传和模型更新将自动使用该授权。").setPositiveButton("知道了", null).show();
+        } else {
+          say(err != null ? "GitHub 授权未完成：" + err : "GitHub 已绑定 @" + user);
+        }
+      });
+    }, "gh-device-auth").start();
+  }
+
+  private void confirmUnbindAuth() {
+    theme.dialog(this).setTitle("解除本机绑定")
+        .setMessage("解除后仅清除本机加密授权，不影响原云端数据。\n如需彻底撤销该 App 访问权限，请前往 GitHub 网页 Authorized GitHub Apps 移除授权。")
+        .setNeutralButton("打开撤销页", (d, w) -> openUrl(GitHubAuth.APPS_URL))
+        .setNegativeButton("取消", null)
+        .setPositiveButton("解除绑定", (d, w) -> { clearLocalAuth(); say("已解除本机绑定"); learningCenter(); }).show();
+  }
+
+  private void openManualTokenDialog() {
+    LinearLayout panel = box(null, false); pad(panel, 20, 10);
+    EditText input = new EditText(this);
+    input.setSingleLine(true); input.setTextColor(theme.ink); input.setHintTextColor(theme.muted);
+    input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    input.setHint(cloudToken == null ? "输入仅内存使用的细粒度令牌" : "留空保留当前备用令牌");
+    panel.addView(input, -1, -2);
+    label(panel, "备用令牌仅保存在当前进程内存，不写入 Keystore 或偏好，退出应用即清除。", 13, theme.muted);
+    AlertDialog d = theme.dialog(this).setTitle("手动令牌（备用）").setView(panel)
+        .setNegativeButton("取消", null).setPositiveButton("保存至内存", null).show();
+    d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+      try {
+        String raw = input.getText().toString();
+        cloudToken = raw.trim().isEmpty() && cloudToken != null ? cloudToken : LearningCloud.cleanToken(raw);
+        input.setText(""); d.dismiss(); say("已设置本次运行备用令牌"); learningCenter();
+      } catch (Exception e) { say(e.getMessage()); }
+    });
+  }
+
   private void addCloudSyncCard(int sampleCount) {
     gap(page, 10);
-    LinearLayout boxCard = card(page);
-    pad(boxCard, 12, 10);
+    LinearLayout boxCard = card(page); pad(boxCard, 12, 10);
     label(boxCard, "云端同步 · 私有仓库", 16, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
     String pendingText;
     try {
@@ -4336,50 +4510,79 @@ public class Main extends Activity {
     long lastAt = getSharedPreferences(CLOUD_PREFS, MODE_PRIVATE).getLong("last_sync_at", 0L);
     String timeText = lastAt <= 0 ? "尚未同步" : new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(new Date(lastAt));
     label(boxCard, pendingText + " · 最后同步：" + timeText, 14, theme.accent);
-    label(boxCard, cloudToken == null ? "令牌：未设置（仅当前运行内存使用）" : "令牌：已临时输入（退出应用即清除）", 13, theme.muted);
+    String cid = GitHubAuth.loadClientId(this);
+    label(boxCard, authAccount != null ? "授权账号：@" + authAccount + "（已加密绑定）" : "授权账号：未绑定", 13, theme.ink);
+    label(boxCard, "Client ID：" + (cid.isEmpty() ? "未配置" : cid.substring(0, Math.min(6, cid.length())) + "…")
+        + (cloudToken != null ? " · 备用令牌：已临时输入" : ""), 12, theme.muted);
     gap(boxCard, 8);
-    LinearLayout row = box(boxCard, true);
-    grow(action(row, "上传到云端", true, () -> openCloudUpload(sampleCount)));
-    if (cloudToken != null) {
-      row.addView(new Space(this), dp(8), 1);
-      action(row, "清除令牌", false, () -> { cloudToken = null; say("已清除本次运行令牌"); learningCenter(); });
+    action(boxCard, "上传到云端", true, () -> openCloudUpload(sampleCount));
+    gap(boxCard, 6);
+    LinearLayout authRow = box(boxCard, true);
+    GitHubAuth.DeviceCode activeCode = pendingAuth;
+    if (activeCode != null) {
+      grow(action(authRow, "查看授权码 " + activeCode.userCode, false, () -> {
+        GitHubAuth.DeviceCode cur = pendingAuth;
+        if (cur == null) { if (inLearningCenter) learningCenter(); return; }
+        showAuthCodeDialog(cur, "在浏览器输入上方短码并同意授权，返回后自动完成绑定");
+      }));
+    } else if (authCancel != null) {
+      grow(action(authRow, "正在获取授权码…", false, this::showAuthWaitingDialog));
+      authRow.addView(new Space(this), dp(8), 1);
+      action(authRow, "取消授权", false, () -> cancelDeviceAuth(true));
+    } else if (authAccount == null) {
+      grow(action(authRow, "使用 GitHub 授权", false, () -> startDeviceAuth(cid)));
+    } else {
+      grow(action(authRow, "换绑账号", false, () -> startDeviceAuth(cid)));
+      authRow.addView(new Space(this), dp(8), 1);
+      action(authRow, "解除绑定", false, this::confirmUnbindAuth);
     }
+    gap(boxCard, 4);
+    LinearLayout subRow = box(boxCard, true);
+    imageTool(subRow, "Client ID", () -> openClientIdDialog(false));
+    imageTool(subRow, "手动令牌", this::openManualTokenDialog);
+    if (cloudToken != null) imageTool(subRow, "清除令牌", () -> { cloudToken = null; say("已清除备用令牌"); learningCenter(); });
   }
 
   private void openCloudUpload(int sampleCount) {
     if (busy) { say("正在处理，请稍候"); return; }
+    boolean useAuth = authToken != null;
     ScrollView scroll = new ScrollView(this);
-    LinearLayout panel = box(null, false);
-    pad(panel, 20, 10);
+    LinearLayout panel = box(null, false); pad(panel, 20, 10);
     scroll.addView(panel);
-    EditText tokenInput = new EditText(this);
-    tokenInput.setSingleLine(true); tokenInput.setTextColor(theme.ink); tokenInput.setHintTextColor(theme.muted);
-    tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-    tokenInput.setHint(cloudToken == null ? "输入仓库专用细粒度令牌" : "留空沿用当前内存令牌");
-    panel.addView(tokenInput, -1, -2);
+    EditText tokenInput = useAuth ? null : new EditText(this);
+    if (tokenInput != null) {
+      tokenInput.setSingleLine(true); tokenInput.setTextColor(theme.ink); tokenInput.setHintTextColor(theme.muted);
+      tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+      tokenInput.setHint(cloudToken == null ? "输入仓库专用细粒度令牌" : "留空沿用当前内存令牌");
+      panel.addView(tokenInput, -1, -2);
+    }
     CheckBox images = new CheckBox(this);
     images.setText("附带相关本地原图（默认不附带，可能含隐私）"); images.setTextColor(theme.ink);
     panel.addView(images, -1, -2);
     label(panel, (sampleCount == 0 ? "当前为 0 份学习样本，本次将发送空快照以同步撤销记录。\n" : "")
+        + (useAuth ? "授权：将使用已绑定账号 @" + authAccount + " 上传。\n" : "提示：推荐先点「使用 GitHub 授权」免粘贴；手动令牌仅存进程内存。\n")
         + "目标：" + LearningCloud.REPO + "（" + LearningCloud.BRANCH + " 分支，上传前核实私有）。\n"
-        + "令牌需具备 Contents 读写权限，仅存当前进程内存，不写入日志或偏好。\n"
         + "私有仓库会保留提交历史（含旧版快照与原图），上传空快照不会删除历史。\n"
         + "限额：单包 ≤12 MB，单 JSON ≤4 MB，总 JSON ≤32 MB；来源仅传 SHA-256 哈希。", 13, theme.muted);
     AlertDialog d = theme.dialog(this).setTitle(sampleCount == 0 ? "上传空快照" : "上传到私有仓库")
         .setView(scroll).setNegativeButton("取消", null).setPositiveButton("确认上传", null).show();
     d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
-      String raw = tokenInput.getText().toString();
       final String token;
-      try { token = raw.trim().isEmpty() && cloudToken != null ? cloudToken : LearningCloud.cleanToken(raw); }
-      catch (Exception e) { say(e.getMessage()); return; }
+      if (useAuth) token = authToken;
+      else {
+        String raw = tokenInput.getText().toString();
+        try { token = raw.trim().isEmpty() && cloudToken != null ? cloudToken : LearningCloud.cleanToken(raw); }
+        catch (Exception e) { say(e.getMessage()); return; }
+      }
       final TrainingExport.Snapshot snap;
       try { snap = TrainingExport.snapshot(book); } catch (Exception e) { say("准备训练快照失败"); return; }
-      cloudToken = token; tokenInput.setText(""); d.dismiss();
-      startCloudUpload(snap, cloudDeviceId(), images.isChecked(), token);
+      if (!useAuth) { cloudToken = token; tokenInput.setText(""); }
+      d.dismiss();
+      startCloudUpload(snap, cloudDeviceId(), images.isChecked(), token, useAuth);
     });
   }
 
-  private void startCloudUpload(TrainingExport.Snapshot snap, String deviceId, boolean includeImages, String token) {
+  private void startCloudUpload(TrainingExport.Snapshot snap, String deviceId, boolean includeImages, String token, boolean usingAuth) {
     busy = true;
     java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
     java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection> connRef = new java.util.concurrent.atomic.AtomicReference<>();
@@ -4391,7 +4594,7 @@ public class Main extends Activity {
           if (c != null) new Thread(() -> { try { c.disconnect(); } catch (Throwable ignored) {} }, "cloud-abort").start();
         }).show();
     worker.execute(() -> {
-      String summary = null, err = null;
+      String summary = null, err = null; boolean expired = false;
       try {
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         summary = TrainingExport.writeCloud(snap, buf, includeImages);
@@ -4400,8 +4603,10 @@ public class Main extends Activity {
         if (cancelled.get() || Thread.currentThread().isInterrupted()) throw new IOException("已取消上传");
         saveCloudSynced(snap.hashes);
       } catch (Exception e) {
+        if (usingAuth && e instanceof LearningCloud.AuthException && !cancelled.get()) { clearLocalAuth(); expired = true; }
         String msg = e.getMessage();
-        err = cancelled.get() ? "已取消上传" : (msg == null || msg.trim().isEmpty() ? "上传失败" : msg);
+        err = cancelled.get() ? "已取消上传" : expired ? "GitHub 授权已失效，已清除本机绑定，请重新授权"
+            : (msg == null || msg.trim().isEmpty() ? "上传失败" : msg);
       }
       final String okMsg = summary, failMsg = err;
       runOnUiThread(() -> {
@@ -4409,7 +4614,7 @@ public class Main extends Activity {
         busy = false;
         if (isDestroyed()) return;
         try { p.dismiss(); } catch (Exception ignored) {}
-        learningCenter();
+        if (inLearningCenter) learningCenter();
         if (cancelled.get()) { say("已取消上传，同步状态未更新"); return; }
         if (failMsg != null) { theme.dialog(this).setTitle("云端上传失败").setMessage(failMsg + "\n同步状态未更新。").setPositiveButton("知道了", null).show(); return; }
         theme.dialog(this).setTitle("已上传到私有仓库").setMessage(okMsg + "\n目标：" + LearningCloud.REPO).setPositiveButton("知道了", null).show();

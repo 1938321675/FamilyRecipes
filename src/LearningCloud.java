@@ -21,6 +21,7 @@ final class LearningCloud {
   private static final char[] HEX = "0123456789abcdef".toCharArray();
 
   private LearningCloud() {}
+  static final class AuthException extends IOException { AuthException(String m) { super(m); } }
   static final class Response { final int code; final String body; Response(int c, String b) { code = c; body = b; } }
   static final class SyncDelta { final int added, removed; SyncDelta(int a, int r) { added = a; removed = r; } int total() { return added + removed; } }
   static String sha256(String text) {
@@ -136,12 +137,14 @@ final class LearningCloud {
   static String fetchLatestModel(String token, AtomicBoolean cancelled, Consumer<HttpURLConnection> connSink) throws IOException {
     checkCancel(cancelled);
     Response repo = request("GET", "", null, "application/vnd.github+json", token, MAX_META, connSink);
+    if (repo.code == 401) throw new AuthException(errorMessage(401, "只读"));
     if (repo.code != 200) throw new IOException(errorMessage(repo.code, "只读"));
     verifyRepo(repo.body);
     checkCancel(cancelled);
     Response raw = request("GET", "/contents/" + MODEL_PATH + "?ref=" + BRANCH, null,
         "application/vnd.github.raw", token, MAX_META, connSink);
     if (raw.code == 404) return null;
+    if (raw.code == 401) throw new AuthException(errorMessage(401, "只读"));
     if (raw.code != 200) throw new IOException(errorMessage(raw.code, "只读"));
     return raw.body;
   }
@@ -151,17 +154,20 @@ final class LearningCloud {
     String path = datasetPath(deviceId);
     checkCancel(cancelled);
     Response repo = request("GET", "", null, token, MAX_META, connSink);
+    if (repo.code == 401) throw new AuthException(errorMessage(401));
     if (repo.code != 200) throw new IOException(errorMessage(repo.code));
     verifyRepo(repo.body);
     checkCancel(cancelled);
     Response list = request("GET", "/contents/datasets?ref=" + BRANCH, null, token, MAX_META, connSink);
     String oldSha = list.code == 404 ? null : list.code == 200 ? findDatasetSha(list.body, deviceId + ".zip") : "";
+    if (list.code == 401) throw new AuthException(errorMessage(401));
     if (list.code != 404 && list.code != 200) throw new IOException(errorMessage(list.code));
     byte[] putBytes;
     try { putBytes = buildPutBody(deviceId, zip, oldSha).toString().getBytes(StandardCharsets.UTF_8); }
     catch (JSONException e) { throw new IOException("构造上传请求失败"); }
     checkCancel(cancelled);
     Response put = request("PUT", "/contents/" + path, putBytes, token, MAX_META, connSink);
+    if (put.code == 401) throw new AuthException(errorMessage(401));
     if (put.code != 200 && put.code != 201) throw new IOException(errorMessage(put.code));
   }
 

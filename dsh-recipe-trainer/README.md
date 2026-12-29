@@ -1,18 +1,21 @@
 # 家常菜谱训练
 
 1. 电脑端 DeepSeek Harness → 插件 → 添加插件，选择本地 `dsh-recipe-trainer` 文件夹。打开会话，在输入框下方点「菜谱训练」。
-2. 离线导入：点「选择训练 ZIP」，选择手机导出的家常菜谱训练包（v1 / v2）。浏览器本地处理，跳过原图，不上传。单份 JSON 上限 4 MiB，合计解压 32 MiB。
-3. 云端拉取：固定从私有仓库 `1938321675/FamilyRecipes-Learning`（`main` 分支，`datasets/<32位小写hex>.zip`）拉取。输入仅授予该仓库细粒度 `Contents` 只读权限的令牌，令牌仅保存在当前窗口内存中，关闭即清空，不持久化、不记录日志；禁止重定向，不读取不可信路径。单包上限 12 MiB，总下载上限 64 MiB，每次拉取以最新快照替换，失败不残留旧结果。
-4. 合并与统计：云端按 `sourceId`（64 位小写 hex）合并多设备同来源并重编来源号，重复或被更新历史包含的记录不累加；`tips/` 独立读取不混入食材。界面显示设备、食材、步骤、技巧、确认数量，仅含技巧或空快照会直接提示。
-5. 规则学习与验证：独立学习步骤与技巧的精确替换规则（排除删除、步骤改标题及含用量/时间/温度等敏感词的改写，去冲突且同源只计一票），展示规则数、冲突过滤、不安全跳过、示例与来源隔离验证。仅含技巧或食材样本不足时仍可生成规则。
-6. 版本对比与导出：可选择上一版 `recipe-model-v1` JSON 在同一批数据上对比规则增删改、命中与食材误报/漏报。食材模型（`recipe-food-v1.json`）保持单独下载，另可下载统一模型包（`recipe-model-v1.json`，单字段 ≤ 1024，最多 2000 条，包 ≤ 4 MiB；本地模式 `sources` 为空且仅本地下载）。
-7. 发布到云端（仅限云端拉取训练结果）：点「发布到 GitHub」核对确认摘要（是否含食材模型、规则数、整包覆盖与历史保留），独立输入限定该私有仓库细粒度 `Contents` 读写权限的发布令牌后确认。目标固定为 `main` 分支 `models/latest.json`（直接存 `recipe-model-v1`，UTF-8 ≤ 4 MiB）；写入前核验私库与全名、经目录取旧 `sha`、按 `raw` 校验旧版本并拒绝倒退或相同版本，首发不带 `sha`。本地导入文件不可发布。关闭窗口或取消会清除令牌、确认状态与本次结果。
+2. **离线导入**：点「选择训练 ZIP」，选择手机导出的家常菜谱训练包（v1 / v2）。浏览器本地处理，跳过原图，不上传。单份 JSON 上限 4 MiB，合计解压 32 MiB。
+3. **GitHub App 设备授权（推荐）**：仅限本机受信会话发起，由插件主机侧直连 `github.com` 设备授权端点，避免跨域限制。首次输入公开 **Client ID**（`Iv1.` 或 `Iv23` 前缀，**不是**纯数字 App ID，记忆在浏览器本地且可随时更换），点击「开始设备授权」后复制短码并打开 `https://github.com/login/device` 完成确认。授权令牌经校验 `/user` 与私有仓库 `1938321675/FamilyRecipes-Learning` 后持久化到 DSH 凭据存储（`ctx.credentials`），**不会返回浏览器、配置或日志**。
+4. **绑定管理与失效处理**：界面显示绑定账号、公开 Client ID 及状态，支持「换绑」（新授权校验通过后才覆盖旧凭据）与「解除本机授权」（删除本机凭据记录；如需彻底撤销授权，请前往 GitHub → Settings → Applications → Authorized GitHub Apps 手动撤销）。若授权返回 401 失效，界面会标记失效并提示重新授权；403/网络错误不会误删绑定。
+5. **一键拉取与确认发布**：已绑定且有效时，「从 GitHub 拉取」和发布确认框默认直接走绑定账号，无需粘贴令牌。仍保留独立的「手动令牌」模式（拉取用细粒度只读令牌，发布用细粒度读写令牌；仅存内存，关闭即清空）。目标固定为 `1938321675/FamilyRecipes-Learning`（`main`）：拉取 `datasets/<32位小写hex>.zip`（单包 ≤ 12 MiB，总计 ≤ 64 MiB，最多 32 包）；发布前**保留确认摘要**，仅在点击「确认发布」后写入 `models/latest.json`（UTF-8 ≤ 4 MiB，校验私库、旧 `sha` 与版本号不倒退，首发不带 `sha`）。本地导入结果不可发布。
+6. **合并、学习与对比**：云端按 `sourceId`（64 位小写 hex）合并多设备同来源并重编来源号，`tips/` 独立读取不混入食材；独立学习步骤与技巧精确替换规则并展示来源隔离验证。支持选择上一版 `recipe-model-v1` JSON 对比差异，单独下载 `recipe-food-v1.json` 或统一包 `recipe-model-v1.json`。
 
-### 端到端流程与授权/回退
-- **手机上传**：在手机端为 `1938321675/FamilyRecipes-Learning` 配置细粒度 `Contents` 读写令牌，按设备上传 `datasets/<32位小写hex>.zip`。
-- **插件拉取**：使用仅对该仓库授予细粒度 `Contents` 只读权限的令牌拉取并合并训练。
-- **插件发布**：核对摘要后单独输入细粒度 `Contents` 读写令牌发布 `models/latest.json`。
-- **手机更新**：使用细粒度 `Contents` 只读令牌拉取 `models/latest.json` 导入并对比。
-- **回退**：每次发布均为单文件覆盖提交，Git 提交历史完整保留旧版本；可在仓库历史中定位上一版 `models/latest.json` 恢复或重新提交更高版本号，或直接在手机端回退上一版模型。
+### 注册与配置 GitHub App
+1. 打开 GitHub → Settings → Developer settings → GitHub Apps → **New GitHub App**。
+2. 填写应用名称与 Homepage URL；**取消勾选 Webhook Active**（不需要回调服务或 Client Secret）。
+3. **勾选 Enable Device Flow**（允许无密钥设备授权）。
+4. Repository permissions 中仅将 **Contents** 设为 **Read and write**，其余权限保持默认 No access。
+5. 创建后在 App 详情页复制 **Client ID**（`Iv1.` 或 `Iv23` 开头，勿复制纯数字 App ID 或生成 Client Secret）。
+6. 在 **Install App** 中仅选择 **Only select repositories**，勾选私有仓库 `1938321675/FamilyRecipes-Learning` 并安装。
 
-客户端已打包。开发时更新训练器后，在本目录执行 `node build.mjs` 同步客户端。
+### 回退与开发
+- 每次发布均为单文件覆盖提交，Git 提交历史完整保留旧版本；可在仓库历史中定位上一版 `models/latest.json` 恢复或重新提交更高版本号，或直接在手机端回退上一版模型。
+- 手机端继续支持独立授权与上传 `datasets/<32位小写hex>.zip`、拉取 `models/latest.json`。
+- 客户端已打包。开发时更新训练器后，在本目录执行 `node build.mjs` 同步客户端。
