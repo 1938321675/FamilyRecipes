@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 44,
-    "versionName": "0.9.14",
+    "versionCode": 45,
+    "versionName": "0.9.15",
     "date": "2026-12-29",
-    "notes": "实测版本：验证 GitHub 联网检测、下载校验与一键覆盖升级",
-    "size": 10386579,
-    "sha256": "e5d3aeea5cc63cb41a5ae144dc8120ddf8a959d0366cb1e85ab429850de488d3",
+    "notes": "新增做饭技巧功能：支持首页菜谱/技巧分段、链接与文字自动识别、手绘图 OCR 增强、要点编辑与互转，以及菜谱详情和做菜步骤自动关联提醒",
+    "size": 10419344,
+    "sha256": "72feaaa4c0bbe70bf90673812eeb90db723ab65088e29c9929bc3fbb67e26473",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.14/FamilyRecipes-0.9.14.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.15/FamilyRecipes-0.9.15.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 44,
+      "versionName": "0.9.14",
+      "date": "2026-12-29",
+      "notes": "实测版本：验证 GitHub 联网检测、下载校验与一键覆盖升级",
+      "size": 10386579,
+      "sha256": "e5d3aeea5cc63cb41a5ae144dc8120ddf8a959d0366cb1e85ab429850de488d3",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.14/FamilyRecipes-0.9.14.apk"
+      ]
+    },
     {
       "versionCode": 43,
       "versionName": "0.9.13",
