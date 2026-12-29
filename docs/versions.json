@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 46,
-    "versionName": "0.9.16",
+    "versionCode": 47,
+    "versionName": "0.9.17",
     "date": "2026-12-29",
-    "notes": "大幅优化小红书手绘图文卡片的本地文字识别：自动剔除插画、边框与下划线干扰，补全漏识条目，并过滤乱码续行与单字碎片",
+    "notes": "编辑技巧时可勾选「用于学习」记录要点纠错，支持在学习中心查看、撤销和导出。新导入技巧遇到相同错误时，可选择采纳或忽略建议。",
     "size": 10419347,
-    "sha256": "1d736bf33606ee2570ecf35ff34357b7f523910161ca5023ef3e223fc723185a",
+    "sha256": "dd11cd00ba91e0edfed70613b5735d1a59f610a681bee6345bef72cb7050fab0",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.16/FamilyRecipes-0.9.16.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.17/FamilyRecipes-0.9.17.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 46,
+      "versionName": "0.9.16",
+      "date": "2026-12-29",
+      "notes": "大幅优化小红书手绘图文卡片的本地文字识别：自动剔除插画、边框与下划线干扰，补全漏识条目，并过滤乱码续行与单字碎片",
+      "size": 10419347,
+      "sha256": "1d736bf33606ee2570ecf35ff34357b7f523910161ca5023ef3e223fc723185a",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.16/FamilyRecipes-0.9.16.apk"
+      ]
+    },
     {
       "versionCode": 45,
       "versionName": "0.9.15",
