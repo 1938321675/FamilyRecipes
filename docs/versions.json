@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 50,
-    "versionName": "0.9.20",
+    "versionCode": 51,
+    "versionName": "0.9.21",
     "date": "2026-12-29",
-    "notes": "云端同步与模型更新支持 GitHub 账号设备授权登录，首次授权后使用系统密钥库加密保存，无需重复粘贴令牌，支持换绑、解除绑定及失效提示，同时保留手动令牌备用入口。",
-    "size": 10452114,
-    "sha256": "549e21fc92a182ebcc68491d71bf4ada4644044b8d1bbeb27bb11800698a92cd",
+    "notes": "优化学习中心界面布局，每张卡片仅突出核心操作，启停模型改用右上角开关，换绑、离线训练、导入导出与移除收进「管理」菜单；修复删除后重导同一链接时不触发云端纠错建议的问题。",
+    "size": 10452112,
+    "sha256": "083b43015c0a996c449b4781fa03f95304da7d7541416205a25ef094f6f6e009",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.20/FamilyRecipes-0.9.20.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.21/FamilyRecipes-0.9.21.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 50,
+      "versionName": "0.9.20",
+      "date": "2026-12-29",
+      "notes": "云端同步与模型更新支持 GitHub 账号设备授权登录，首次授权后使用系统密钥库加密保存，无需重复粘贴令牌，支持换绑、解除绑定及失效提示，同时保留手动令牌备用入口。",
+      "size": 10452114,
+      "sha256": "549e21fc92a182ebcc68491d71bf4ada4644044b8d1bbeb27bb11800698a92cd",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.20/FamilyRecipes-0.9.20.apk"
+      ]
+    },
     {
       "versionCode": 49,
       "versionName": "0.9.19",
