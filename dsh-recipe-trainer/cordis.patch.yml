@@ -1,0 +1,4 @@
+- insert:
+    - id: recipe-trainer
+      name: dsh-recipe-trainer
+      config: {}

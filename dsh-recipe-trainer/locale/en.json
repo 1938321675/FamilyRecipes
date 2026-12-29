@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Recipe trainer",
+    "description": "Select Recipe trainer below the conversation composer to train on a phone export ZIP, review errors, test ingredients and save JSON for your phone. Processing stays in the browser and skips images. Insufficient samples prevent export."
+  }
+}
