@@ -24,6 +24,24 @@ final class Import {
     return false;
   }
 
+  private static boolean shareHost(String host) {
+    return domain(host, "xiaohongshu.com", "xhslink.com", "douyin.com", "iesdouyin.com");
+  }
+
+  static String clipboardLink(String text) {
+    String link = link(text);
+    if (link.isEmpty()) return "";
+    try {
+      URI uri = new URI(link);
+      String host = uri.getHost();
+      if (host == null || !host.equalsIgnoreCase(uri.getRawAuthority())
+          || !shareHost(host.toLowerCase(Locale.ROOT)) || uri.getRawPath().length() <= 1) return "";
+      return link;
+    } catch (URISyntaxException ignored) {
+      return "";
+    }
+  }
+
   static byte[] read(InputStream stream, int limit) throws IOException {
     try (InputStream in = stream;
         ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -63,7 +81,7 @@ final class Import {
                   "douyinstatic.com",
                   "douyincdn.com",
                   "byteimg.com.cn")
-              : domain(h, "xiaohongshu.com", "xhslink.com", "douyin.com", "iesdouyin.com");
+              : shareHost(h);
       HttpURLConnection c = connect(u, ok);
       try {
         int code = c.getResponseCode();

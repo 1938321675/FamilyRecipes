@@ -3,6 +3,7 @@ package cn.family.cookbook;
 import cn.family.cookbook.CookPlan.Step;
 import android.app.*;
 import android.content.*;
+import android.content.ClipboardManager;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.graphics.*;
@@ -57,7 +58,7 @@ public class Main extends Activity {
   int homeSort, heroIndex, importMode;
   boolean favorites, busy, homeTips;
   TextView todayBadge;
-  Recipe draft, videoPreview, exporting;
+  Recipe draft, importPreview, exporting;
   LinearLayout backupListBox;
   Runnable refreshBackupUi;
   static final Uri DOWNLOADS_URI = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload");
@@ -174,6 +175,7 @@ public class Main extends Activity {
   }
 
   void show(View content, Runnable prev) {
+    clipboardPage = false;
     inLearningCenter = false;
     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     backupListBox = null;
@@ -212,8 +214,64 @@ public class Main extends Activity {
     else finish();
   }
 
-  @Override protected void onResume() { super.onResume(); inForeground = true; }
-  @Override protected void onPause() { inForeground = false; super.onPause(); }
+  private boolean clipboardPending, clipboardPage;
+
+  @Override protected void onRestart() {
+    super.onRestart();
+    clipboardPending = true;
+  }
+
+  @Override protected void onResume() {
+    super.onResume();
+    inForeground = true;
+    checkClipboard();
+  }
+
+  @Override protected void onPause() {
+    clipboardPending = false;
+    inForeground = false;
+    super.onPause();
+  }
+
+  @Override public void onWindowFocusChanged(boolean focused) {
+    super.onWindowFocusChanged(focused);
+    if (focused) checkClipboard();
+  }
+
+  private void checkClipboard() {
+    if (!clipboardPending || !inForeground || !hasWindowFocus()) return;
+    clipboardPending = false;
+    if (!clipboardPage || busy || isFinishing() || isDestroyed()) return;
+    SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+    if (!prefs.getBoolean("auto_clipboard", false)) return;
+    String link;
+    try {
+      ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+      ClipData clip = cm.getPrimaryClip();
+      if (clip == null || clip.getItemCount() == 0) return;
+      CharSequence text = clip.getItemAt(0).getText();
+      if (text == null) return;
+      link = Import.clipboardLink(text.toString());
+    } catch (RuntimeException ignored) {
+      return;
+    }
+    if (link.isEmpty()) return;
+    // 开始解析前只记最后一个链接的指纹，取消后切回也不再弹出。
+    String key = UUID.nameUUIDFromBytes(link.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    if (key.equals(prefs.getString("last_clipboard_key", ""))) return;
+    prefs.edit().putString("last_clipboard_key", key).apply();
+    for (Recipe old : book) if (link.equals(old.url)) {
+      collectedLink(old);
+      return;
+    }
+    receive(link, 0, true);
+  }
+
+  private void collectedLink(Recipe old) {
+    theme.dialog(this).setTitle("已收录同一来源").setMessage(old.name())
+        .setNegativeButton("关闭", null)
+        .setPositiveButton(old.isTip() ? "查看技巧" : "查看菜谱", (d, w) -> detail(old)).show();
+  }
 
   @Override
   public void onDestroy() {
@@ -223,7 +281,7 @@ public class Main extends Activity {
     if (updater != null) updater.cancel();
     worker.shutdownNow();
     thumbPool.shutdownNow();
-    if (videoPreview != null) videoPreview.clean(true);
+    if (importPreview != null) importPreview.clean(true);
     super.onDestroy();
   }
 
@@ -263,6 +321,7 @@ public class Main extends Activity {
       Uri u = i.getData();
       if (u != null && "content".equals(u.getScheme())) runScan(u);
     } else if (Intent.ACTION_MAIN.equals(action)) {
+      clipboardPending = true;
       updater.checkSilent();
     }
   }
@@ -537,6 +596,37 @@ public class Main extends Activity {
     return 0;
   }
 
+  // 仅选展示封面，不改变子菜的原图、正文或收藏键。
+  private int childCover(Recipe r, String name, String index, List<String[]> dishes) {
+    int original = Integer.parseInt(index);
+    if (original >= 0 && original < r.images.size()) return original;
+    if (r.images.isEmpty()) return -1;
+    String title = name.replaceAll("[\\s　]+", "");
+    if (title.length() >= 2 && !r.readings.isEmpty()) {
+      // 优先检查内页；同一页列出多道菜时，不能当作某一道菜的独立图。
+      for (int i = 1; i <= r.images.size(); i++) {
+        int image = i % r.images.size();
+        String text = r.readings.get(r.images.get(image));
+        if (text == null) continue;
+        String page = text.replaceAll("[\\s　]+", "");
+        if (!page.contains(title)) continue;
+        if (dishes == null) dishes = r.children();
+        boolean multiple = false;
+        for (String[] dish : dishes) {
+          String other = dish[0].replaceAll("[\\s　]+", "");
+          if (other.isEmpty() || title.equals(other)) continue;
+          String rest = title.contains(other) ? page.replace(title, " ") : page;
+          if (rest.contains(other)) {
+            multiple = true;
+            break;
+          }
+        }
+        if (!multiple) return image;
+      }
+    }
+    return finishedPhoto(r);
+  }
+
   private FrameLayout photo(LinearLayout row, Recipe r, int index, int width, int height, int radius) {
     cover(row, r, index, width == -1);
     FrameLayout frame = (FrameLayout) row.getChildAt(row.getChildCount() - 1);
@@ -558,7 +648,8 @@ public class Main extends Activity {
       int image = finishedPhoto(r);
       if (key.contains("#") && !key.endsWith("#all")) {
         if (options == null) options = choices();
-        image = Integer.parseInt(options.get(key)[4]);
+        String[] item = options.get(key);
+        if (item != null) image = childCover(r, item[3], item[4], null);
       }
       FrameLayout frame = photo(photos, r, image, 32, 32, 16);
       if (theme.framedCard) frame.setForeground(theme.shape(Color.TRANSPARENT, dp(16), theme.surface, dp(2)));
@@ -603,6 +694,7 @@ public class Main extends Activity {
     picked.retainAll(options.keySet());
     if (!saved.equals(picked)) savePlan();
     LinearLayout head = kitchen(0, greeting(), null);
+    clipboardPage = true;
     View favorite = glyph(head, favorites ? 6 : 5, favorites ? theme.warm : theme.ink, 25, favorites ? "查看全部" : "只看收藏");
     favorite.setOnClickListener(v -> { favorites = !favorites; home(); });
     glyph(head, 9, theme.accent, 27, homeTips ? "导入做饭技巧" : "导入菜谱").setOnClickListener(v -> addPage());
@@ -1010,7 +1102,7 @@ public class Main extends Activity {
           tile.setClipToOutline(true);
         }
         int height = Math.min(190, (getResources().getConfiguration().screenWidthDp - 30) * 13 / 40);
-        FrameLayout frame = photo(tile, r, dish == null ? finishedPhoto(r) : Integer.parseInt(dish[2]),
+        FrameLayout frame = photo(tile, r, dish == null ? finishedPhoto(r) : childCover(r, display, dish[2], ds),
             -1, height, theme.framedCard ? 0 : 10);
         if (theme.framedCard) {
           TextView pill = new TextView(this);
@@ -1387,6 +1479,10 @@ public class Main extends Activity {
   }
 
   void receive(String raw, int mode) {
+    receive(raw, mode, false);
+  }
+
+  private void receive(String raw, int mode, boolean preview) {
     String link = Import.link(raw);
     if (link.isEmpty()) {
       if (raw == null || raw.trim().isEmpty()) { editor(newImportItem(mode)); return; }
@@ -1422,6 +1518,11 @@ public class Main extends Activity {
         if (mode == 0 && Import.looksLikeTip(r.title, r.text)) r.kind = "tip";
         for (Recipe old : book) {
           if (!link.equals(old.url) && (a.id.isEmpty() || !a.id.equals(old.id))) continue;
+          if (preview) {
+            home();
+            collectedLink(old);
+            return;
+          }
           if (ok && a.video) {
             theme.dialog(this).setTitle("已收录同一来源")
                 .setMessage("《" + old.name() + "》可能只保存了封面。重新导入视频会另存为新菜谱。")
@@ -1446,17 +1547,17 @@ public class Main extends Activity {
         } else if (a.video) importVideo(a, r);
         else {
           cancel.setVisibility(View.GONE);
-          importPhotos(a, r, state, mode == 0);
+          importPhotos(a, r, state, mode == 0, preview);
         }
       });
     });
   }
 
   void importPhotos(Import a, Recipe r, TextView state) {
-    importPhotos(a, r, state, false);
+    importPhotos(a, r, state, false, false);
   }
 
-  void importPhotos(Import a, Recipe r, TextView state, boolean autoDetect) {
+  private void importPhotos(Import a, Recipe r, TextView state, boolean autoDetect, boolean preview) {
     busy = true;
     worker.execute(
         () -> {
@@ -1473,19 +1574,22 @@ public class Main extends Activity {
                 lost++;
               }
             }
-            if (!r.images.isEmpty() || !r.text.isEmpty()) {
+            if (!preview && (!r.images.isEmpty() || !r.text.isEmpty())) {
               r.save();
               markBookDirty();
               saved = true;
             }
           } catch (Exception ignored) {
           }
-          String result = saved && !a.video && !r.images.isEmpty() ? readPhotos(r, state) : "";
-          if (saved && autoDetect && !r.isTip() && !r.readings.isEmpty()
+          String result = (preview || saved) && !a.video && !r.images.isEmpty()
+              ? readPhotos(r, state, null, preview) : "";
+          if ((preview || saved) && autoDetect && !r.isTip() && !r.readings.isEmpty()
               && Import.looksLikeTip(r.title, r.text, new ArrayList<>(r.readings.values()))) {
             r.kind = "tip";
-            try { r.save(); markBookDirty(); }
-            catch (Exception ignored) { r.kind = ""; }
+            if (!preview) {
+              try { r.save(); markBookDirty(); }
+              catch (Exception ignored) { r.kind = ""; }
+            }
           }
           boolean autoTip = autoDetect && r.isTip();
           int missing = lost;
@@ -1493,6 +1597,13 @@ public class Main extends Activity {
           runOnUiThread(
               () -> {
                 busy = false;
+                if (preview) {
+                  if (isDestroyed()) { r.clean(true); return; }
+                  importPreview = r;
+                  editor(r, "剪贴板导入预览，请核对后点保存收录。"
+                      + (missing == 0 ? "" : "缺少 " + missing + " 张图片。") + result);
+                  return;
+                }
                 if (isDestroyed()) return;
                 if (ok) {
                   detail(r, result);
@@ -1518,6 +1629,10 @@ public class Main extends Activity {
   }
 
   String readPhotos(Recipe r, TextView state, String redoImage) {
+    return readPhotos(r, state, redoImage, false);
+  }
+
+  private String readPhotos(Recipe r, TextView state, String redoImage, boolean preview) {
     Map<String, String> added = new HashMap<>();
     String reason = r.readings.isEmpty() ? "未读到清晰的中文，请查看原图或在编辑中补充做法"
         : "本次未读到清晰的中文，已保留已有文字";
@@ -1556,8 +1671,10 @@ public class Main extends Activity {
     String old = redoImage == null ? null : r.readings.get(redoImage);
     r.readings.putAll(added);
     try {
-      r.save();
-      markBookDirty();
+      if (!preview) {
+        r.save();
+        markBookDirty();
+      }
       return "已识别 " + added.size() + " 张图，请对照原图核对";
     } catch (Exception e) {
       if (old != null) r.readings.put(redoImage, old);
@@ -1668,7 +1785,7 @@ public class Main extends Activity {
           r.clean(true);
           return;
         }
-        videoPreview = r;
+        importPreview = r;
         editor(r, summary + "。请核对或补充正文和配图，点保存后收录。"
             + (localVideo(r).isFile() ? "原视频将保存在应用内。" : ""));
       });
@@ -2077,6 +2194,9 @@ public class Main extends Activity {
           Runnable showDish = () -> detail(r, dish, restore, readOnly, "");
           boolean hit = !query.trim().isEmpty() && dish[0].contains(query.trim());
           LinearLayout row = box(list, true);
+          FrameLayout preview = photo(row, r, childCover(r, dish[0], dish[2], dishes), 44, 44, 10);
+          preview.setOnClickListener(v -> showDish.run());
+          row.addView(new Space(this), dp(8), 1);
           TextView item;
           if (photoCollection) {
             int image = Integer.parseInt(dish[2]);
@@ -3068,8 +3188,8 @@ public class Main extends Activity {
                       imageHistory.clear();
                       openEditorPhotos = null;
                       syncEditorPhotos = null;
-                      if (videoPreview == r) {
-                        videoPreview = null;
+                      if (importPreview == r) {
+                        importPreview = null;
                         r.clean(true);
                         markBookDirty();
                         home();
@@ -3381,7 +3501,7 @@ public class Main extends Activity {
           return;
         }
         if (added > 0) say("已加入学习中心");
-        videoPreview = null;
+        importPreview = null;
         draft = null;
         imageHistory.clear();
         detail(r);
@@ -3418,7 +3538,7 @@ public class Main extends Activity {
         return;
       }
       if (added > 0) say("已加入学习中心");
-      videoPreview = null;
+      importPreview = null;
       draft = null;
       imageHistory.clear();
       if (selected == null) detail(r);
@@ -4290,8 +4410,36 @@ public class Main extends Activity {
     }
   }
 
+  private void clipboardSetting(LinearLayout group) {
+    SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+    LinearLayout row = box(group, true);
+    pad(row, 4, 12);
+    LinearLayout text = box(row, false);
+    grow(text);
+    label(text, "自动识别剪贴板菜谱", 16, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
+    label(text, "打开或切回首页和设置时，识别小红书、抖音分享链接", 13, theme.muted);
+    Switch toggle = new Switch(theme.wrap(this));
+    toggle.setContentDescription("自动识别剪贴板菜谱");
+    toggle.setChecked(prefs.getBoolean("auto_clipboard", false));
+    row.addView(toggle);
+    row.setOnClickListener(v -> toggle.toggle());
+    toggle.setOnCheckedChangeListener((button, enabled) -> {
+      if (enabled == prefs.getBoolean("auto_clipboard", false)) return;
+      if (enabled && !prefs.contains("auto_clipboard")) {
+        button.setChecked(false);
+        theme.dialog(this).setTitle("开启自动识别剪贴板菜谱？")
+            .setMessage("仅在打开或切回应用的首页和设置时读取剪贴板文字。发现小红书或抖音分享链接后，会自动联网解析，预览确认后才保存。不会在后台监听，也不会记录剪贴板原文。")
+            .setNegativeButton("取消", null).setPositiveButton("开启", (d, w) -> {
+              prefs.edit().putBoolean("auto_clipboard", true).apply();
+              button.setChecked(true);
+            }).show();
+      } else prefs.edit().putBoolean("auto_clipboard", enabled).apply();
+    });
+  }
+
   private void settingsPage() {
     screen(this::home);
+    clipboardPage = true;
     refreshBackupUi = this::settingsPage;
     bar("设置", this::home);
     addBackupRemindCard(this::settingsPage);
@@ -4314,6 +4462,7 @@ public class Main extends Activity {
     gap(page, 8);
     LinearLayout group = card(page);
     pad(group, 12, 4);
+    clipboardSetting(group);
     settingsRow(group, "视频导入设置", "Wi-Fi 下载、原视频保留与字幕识别", this::videoSettings);
     View rule = new View(this);
     rule.setBackgroundColor(theme.divider);
@@ -5290,7 +5439,7 @@ public class Main extends Activity {
       Recipe r = recipes.get(item[2]);
       boolean child = item.length > 3;
       String dish = child ? item[3] : item[0];
-      int image = child ? Integer.parseInt(item[4]) : finishedPhoto(r);
+      int image = child ? childCover(r, dish, item[4], null) : finishedPhoto(r);
       LinearLayout row = box(list, true);
       pad(row, 0, 6);
       int w = Math.min(width * 35 / 100, 164);
@@ -5794,15 +5943,19 @@ public class Main extends Activity {
         renderGrid.accept(visible, done);
       }
     };
-    LinearLayout add = box(null, false);
+    LinearLayout add = box(null, true);
     add.setGravity(Gravity.CENTER);
-    pad(add, 6, 5);
-    add.setBackground(theme.shape(theme.translucentBg(), dp(15),
-        theme.framedCard ? theme.border : 0, theme.framedCard ? dp(1) : 0));
-    if (theme.framedCard) add.setElevation(dp(3));
-    add.addView(drawing(9, theme.accent), dp(38), dp(38));
-    label(add, "添加食材", 12, theme.accent).setGravity(Gravity.CENTER);
-    panel.addView(add, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
+    add.setMinimumHeight(dp(44));
+    pad(add, 16, 6);
+    add.setBackground(theme.ripple(Theme.WARM.accent, dp(50), 0, 0));
+    add.setElevation(dp(3));
+    label(add, "+", 21, Color.WHITE);
+    add.addView(new Space(this), dp(6), 1);
+    label(add, "添加食材", 15, Color.WHITE).setSingleLine();
+    FrameLayout.LayoutParams addLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+    addLp.setMarginEnd(dp(16) - page.getPaddingEnd());
+    addLp.bottomMargin = dp(theme.floatingNav ? 12 : 16);
+    panel.addView(add, addLp);
     add.setOnClickListener(v -> addFood(items, () -> {
       selected[0] = 0;
       filters.scrollTo(0, 0);
@@ -5816,7 +5969,8 @@ public class Main extends Activity {
       for (String name : unknown) label(warn, "· " + name, 14, theme.muted);
     }
     pad(label(body, "长按食材查看来源或移除", 12, theme.muted), 4, 8);
-    gap(body, 70);
+    add.addOnLayoutChangeListener((v, l, t, right, b, ol, ot, or, ob) ->
+        body.setPadding(0, 0, 0, b - t + addLp.bottomMargin + dp(8)));
     LinearLayout copy = box(head, true);
     copy.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
     copy.addView(drawing(11, theme.accent), dp(19), dp(19));
