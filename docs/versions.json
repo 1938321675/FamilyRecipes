@@ -1,4 +1,26 @@
 {
-  "latest": null,
-  "history": []
+  "latest": {
+    "versionCode": 44,
+    "versionName": "0.9.14",
+    "date": "2026-12-29",
+    "notes": "实测版本：验证 GitHub 联网检测、下载校验与一键覆盖升级",
+    "size": 10386579,
+    "sha256": "e5d3aeea5cc63cb41a5ae144dc8120ddf8a959d0366cb1e85ab429850de488d3",
+    "urls": [
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.14/FamilyRecipes-0.9.14.apk"
+    ]
+  },
+  "history": [
+    {
+      "versionCode": 43,
+      "versionName": "0.9.13",
+      "date": "2026-12-29",
+      "notes": "新增本机食材模型与应用内联网检查更新",
+      "size": 10386579,
+      "sha256": "c7c940ab8be3340b5ab608983daa4f0b2c253f00ff73aba921554d86ad3249f6",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.13/FamilyRecipes-0.9.13.apk"
+      ]
+    }
+  ]
 }

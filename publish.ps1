@@ -69,20 +69,23 @@ function Get-GitHubToken {
     if ($env:GH_TOKEN)     { return $env:GH_TOKEN.Trim() }
     $gitExe = (Get-Command git -ErrorAction SilentlyContinue).Source
     if ($gitExe) {
-        $psi = New-Object System.Diagnostics.ProcessStartInfo -Property @{
-            FileName = $gitExe; Arguments = 'credential fill'; UseShellExecute = $false
-            RedirectStandardInput = $true; RedirectStandardOutput = $true; RedirectStandardError = $true
-            CreateNoWindow = $true; StandardOutputEncoding = $Utf8NoBom
-        }
-        $psi.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
-        $psi.EnvironmentVariables['GCM_INTERACTIVE'] = 'Never'
-        $p = [System.Diagnostics.Process]::Start($psi)
-        $p.StandardInput.Write("protocol=https`nhost=github.com`n`n"); $p.StandardInput.Close()
-        $out = $p.StandardOutput.ReadToEnd(); $p.WaitForExit()
-        if ($p.ExitCode -eq 0 -and $out) {
-            foreach ($line in ($out -split "`r?`n")) {
-                if ($line -match '^password=(.+)$') { return $Matches[1].Trim() }
+        $prevPrompt = $env:GIT_TERMINAL_PROMPT; $prevGcm = $env:GCM_INTERACTIVE
+        try {
+            $env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'Never'
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $gitExe; $psi.Arguments = 'credential fill'; $psi.UseShellExecute = $false
+            $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+            $psi.CreateNoWindow = $true; $psi.StandardOutputEncoding = $Utf8NoBom
+            $p = [System.Diagnostics.Process]::Start($psi)
+            $p.StandardInput.Write("protocol=https`nhost=github.com`n`n"); $p.StandardInput.Close()
+            $out = $p.StandardOutput.ReadToEnd(); $p.WaitForExit()
+            if ($p.ExitCode -eq 0 -and $out) {
+                foreach ($line in ($out -split "`r?`n")) {
+                    if ($line -match '^password=(.+)$') { return $Matches[1].Trim() }
+                }
             }
+        } finally {
+            $env:GIT_TERMINAL_PROMPT = $prevPrompt; $env:GCM_INTERACTIVE = $prevGcm
         }
     }
     throw '未找到 GitHub 凭据。请设置 $env:GITHUB_TOKEN（需具备 repo 写权限），或确认 git credential helper 已保存 github.com 登录凭据。'
@@ -106,13 +109,17 @@ function Upload-Asset([string]$UploadUrl, [string]$LocalFile, [string]$Token) {
     if (-not $curlExe) { throw '未找到 curl.exe，无法上传 APK 资产。' }
     $safeToken = $Token.Replace('\', '\\').Replace('"', '\"')
     $fileName = [System.IO.Path]::GetFileName($LocalFile)
-    $psi = New-Object System.Diagnostics.ProcessStartInfo -Property @{
-        FileName = $curlExe; WorkingDirectory = [System.IO.Path]::GetDirectoryName($LocalFile)
-        Arguments = "-sS -K - -X POST -H `"Accept: application/vnd.github+json`" -H `"User-Agent: FamilyRecipes-Publisher`" -H `"X-GitHub-Api-Version: 2022-11-28`" -H `"Content-Type: application/vnd.android.package-archive`" --data-binary `"@$fileName`" -w `"`n%{http_code}`" `"$UploadUrl`""
-        UseShellExecute = $false; RedirectStandardInput = $true; RedirectStandardOutput = $true
-        RedirectStandardError = $true; CreateNoWindow = $true
-        StandardOutputEncoding = $Utf8NoBom; StandardErrorEncoding = $Utf8NoBom
-    }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $curlExe
+    $psi.WorkingDirectory = [System.IO.Path]::GetDirectoryName($LocalFile)
+    $psi.Arguments = "-sS -K - -X POST -H `"Accept: application/vnd.github+json`" -H `"User-Agent: FamilyRecipes-Publisher`" -H `"X-GitHub-Api-Version: 2022-11-28`" -H `"Content-Type: application/vnd.android.package-archive`" --data-binary `"@$fileName`" -w `"\n%{http_code}`" `"$UploadUrl`""
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $psi.StandardOutputEncoding = $Utf8NoBom
+    $psi.StandardErrorEncoding = $Utf8NoBom
     $p = [System.Diagnostics.Process]::Start($psi)
     $p.StandardInput.Write("header = `"Authorization: Bearer $safeToken`"`n"); $p.StandardInput.Close()
     $raw = $p.StandardOutput.ReadToEnd(); $err = $p.StandardError.ReadToEnd(); $p.WaitForExit()
