@@ -215,6 +215,12 @@ public class Main extends Activity {
   }
 
   private boolean clipboardPending, clipboardPage;
+  private AlertDialog clipboardDialog;
+
+  boolean canPromptUpdate() {
+    return clipboardPage && !clipboardPending && !busy && hasWindowFocus()
+        && (clipboardDialog == null || !clipboardDialog.isShowing());
+  }
 
   @Override protected void onRestart() {
     super.onRestart();
@@ -225,17 +231,22 @@ public class Main extends Activity {
     super.onResume();
     inForeground = true;
     checkClipboard();
+    updater.resume();
   }
 
   @Override protected void onPause() {
     clipboardPending = false;
     inForeground = false;
+    updater.pause();
     super.onPause();
   }
 
   @Override public void onWindowFocusChanged(boolean focused) {
     super.onWindowFocusChanged(focused);
-    if (focused) checkClipboard();
+    if (focused) {
+      checkClipboard();
+      updater.promptPending();
+    }
   }
 
   private void checkClipboard() {
@@ -268,7 +279,8 @@ public class Main extends Activity {
   }
 
   private void collectedLink(Recipe old) {
-    theme.dialog(this).setTitle("已收录同一来源").setMessage(old.name())
+    clipboardDialog = theme.dialog(this).setTitle("已收录同一来源").setMessage(old.name())
+        .setOnDismissListener(d -> clipboardDialog = null)
         .setNegativeButton("关闭", null)
         .setPositiveButton(old.isTip() ? "查看技巧" : "查看菜谱", (d, w) -> detail(old)).show();
   }
@@ -322,7 +334,6 @@ public class Main extends Activity {
       if (u != null && "content".equals(u.getScheme())) runScan(u);
     } else if (Intent.ACTION_MAIN.equals(action)) {
       clipboardPending = true;
-      updater.checkSilent();
     }
   }
 
@@ -695,6 +706,7 @@ public class Main extends Activity {
     if (!saved.equals(picked)) savePlan();
     LinearLayout head = kitchen(0, greeting(), null);
     clipboardPage = true;
+    updater.promptPending();
     View favorite = glyph(head, favorites ? 6 : 5, favorites ? theme.warm : theme.ink, 25, favorites ? "查看全部" : "只看收藏");
     favorite.setOnClickListener(v -> { favorites = !favorites; home(); });
     glyph(head, 9, theme.accent, 27, homeTips ? "导入做饭技巧" : "导入菜谱").setOnClickListener(v -> addPage());
@@ -4440,6 +4452,7 @@ public class Main extends Activity {
   private void settingsPage() {
     screen(this::home);
     clipboardPage = true;
+    updater.promptPending();
     refreshBackupUi = this::settingsPage;
     bar("设置", this::home);
     addBackupRemindCard(this::settingsPage);

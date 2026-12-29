@@ -24,7 +24,13 @@ final class Updater {
   };
   private static final String[] DOMAINS = {"github.com", "github.io", "githubusercontent.com"};
   private static final String PREFS = "app_updater", KEY_LAST = "last_check_at", KEY_SKIP = "skip_version_code";
-  private static final long DAY_MS = 86_400_000L;
+  private static final long DAY_MS = 86_400_000L, INTERVAL_MS = 7_200_000L, RETRY_MS = 900_000L;
+  private static final String KEY_FAILED = "check_failed", KEY_LATER = "later_code", KEY_LATER_AT = "later_at";
+  private final Handler handler = new Handler(Looper.getMainLooper());
+  private final Runnable tick = this::checkSilent, prompt = this::showPending;
+  private volatile boolean resumed;
+  private Info pending;
+  private AlertDialog.Builder deferredDialog;
   private static final int MAX_MANIFEST = 256 * 1024, MAX_APK = 120 * 1024 * 1024;
   private final Main act;
   private final SharedPreferences prefs;
@@ -72,14 +78,51 @@ final class Updater {
   }
 
   private void dismiss() { AlertDialog d = dialog; dialog = null; if (d != null) try { d.dismiss(); } catch (Exception ignored) {} }
-  private void show(AlertDialog.Builder b) { if (!alive()) return; dismiss(); try { dialog = b.show(); } catch (Exception ignored) {} }
+  private void show(AlertDialog.Builder b) {
+    if (!alive()) return;
+    if (!resumed) { deferredDialog = b; return; }
+    dismiss(); try { dialog = b.show(); } catch (Exception ignored) {}
+  }
   private void alert(String title, String msg) { show(act.theme.dialog(act).setTitle(title).setMessage(msg).setPositiveButton("知道了", null)); }
 
-  void checkSilent() {
-    long now = System.currentTimeMillis(), last = prefs.getLong(KEY_LAST, 0L);
-    if (last > 0 && now >= last && now - last < DAY_MS) return;
-    prefs.edit().putLong(KEY_LAST, now).apply();
-    startCheck(true);
+  void resume() {
+    resumed = true;
+    if (deferredDialog != null) { show(deferredDialog); deferredDialog = null; }
+    checkSilent();
+    promptPending();
+  }
+
+  void pause() {
+    resumed = false;
+    handler.removeCallbacks(tick);
+    handler.removeCallbacks(prompt);
+  }
+
+  private void checkSilent() {
+    handler.removeCallbacks(tick);
+    if (!resumed || !alive() || checking) return;
+    long elapsed = System.currentTimeMillis() - prefs.getLong(KEY_LAST, 0L);
+    long interval = prefs.getBoolean(KEY_FAILED, false) ? RETRY_MS : INTERVAL_MS;
+    if (elapsed >= 0 && elapsed < interval) handler.postDelayed(tick, interval - elapsed);
+    else if (downloading || (dialog != null && dialog.isShowing())) handler.postDelayed(tick, 60_000L);
+    else startCheck(true);
+  }
+
+  void promptPending() {
+    if (!resumed || pending == null) return;
+    handler.removeCallbacks(prompt);
+    handler.post(prompt);
+  }
+
+  private void showPending() {
+    if (!resumed || !alive() || pending == null || checking || downloading || !act.canPromptUpdate()
+        || (dialog != null && dialog.isShowing())) return;
+    Info info = pending;
+    pending = null;
+    if (info.code == prefs.getInt(KEY_SKIP, 0)) return;
+    long elapsed = System.currentTimeMillis() - prefs.getLong(KEY_LATER_AT, 0L);
+    if (info.code == prefs.getInt(KEY_LATER, 0) && elapsed >= 0 && elapsed < DAY_MS) return;
+    showAvailable(info, true);
   }
 
   void checkManual() {
@@ -90,29 +133,44 @@ final class Updater {
 
   private void startCheck(boolean silent) {
     checking = true;
+    handler.removeCallbacks(tick);
     Thread t = new Thread(() -> {
       try {
-        Info info = fetchManifest(); int local = localCode();
-        act.runOnUiThread(() -> {
-          if (!alive()) return;
-          if (!silent) dismiss();
-          if (info != null && info.code > local) {
-            if (!(silent && info.code == prefs.getInt(KEY_SKIP, 0))) showAvailable(info, silent);
-          } else if (!silent) showUpToDate(local);
-        });
+        Info info = fetchManifest(silent); int local = localCode();
+        act.runOnUiThread(() -> finishCheck(silent, info, local, null));
       } catch (Exception e) {
-        if (!silent) { String err = errMsg(e); act.runOnUiThread(() -> { if (alive()) alert("检查更新失败", err + "\n请检查网络或代理后重试。"); }); }
-      } finally { if (!silent) activeThread = null; checking = false; }
+        act.runOnUiThread(() -> finishCheck(silent, null, 0, e));
+      }
     }, "updater-check");
-    if (!silent) activeThread = t;
+    activeThread = t;
     t.start();
+  }
+
+  private void finishCheck(boolean silent, Info info, int local, Exception error) {
+    checking = false;
+    activeThread = null;
+    if (!alive()) return;
+    prefs.edit().putLong(KEY_LAST, System.currentTimeMillis()).putBoolean(KEY_FAILED, error != null).apply();
+    checkSilent();
+    if (!silent) dismiss();
+    if (error != null) {
+      if (!silent) alert("检查更新失败", errMsg(error) + "\n请检查网络或代理后重试。");
+      return;
+    }
+    pending = null;
+    if (info != null && info.code > local) {
+      if (silent) { pending = info; promptPending(); }
+      else showAvailable(info, false);
+    } else if (!silent) showUpToDate(local);
   }
 
   private void showAvailable(Info info, boolean silent) {
     String msg = "新版本：v" + info.name + (info.date.isEmpty() ? "" : "\n发布日期：" + info.date)
         + (info.size > 0 ? "\n安装包大小：" + mb(info.size) : "") + "\n\n更新说明：\n" + (info.notes.isEmpty() ? "优化体验与修复已知问题" : info.notes);
     AlertDialog.Builder b = act.theme.dialog(act).setTitle("发现新版本").setMessage(msg)
-        .setPositiveButton("立即更新", (d, w) -> startDownload(info)).setNegativeButton("稍后再说", null);
+        .setPositiveButton("立即更新", (d, w) -> startDownload(info))
+        .setNegativeButton("稍后再说", (d, w) -> prefs.edit().putInt(KEY_LATER, info.code)
+            .putLong(KEY_LATER_AT, System.currentTimeMillis()).apply());
     if (silent) b.setNeutralButton("忽略此版本", (d, w) -> prefs.edit().putInt(KEY_SKIP, info.code).apply());
     show(b);
   }
@@ -231,9 +289,10 @@ final class Updater {
     }, "updater-install").start();
   }
 
-  private Info fetchManifest() throws Exception {
+  private Info fetchManifest(boolean silent) throws Exception {
     Exception last = null;
     for (String url : MANIFEST_URLS) {
+      if (silent && !resumed) break;
       HttpURLConnection c = null;
       try {
         c = open(url + "?t=" + System.currentTimeMillis());
