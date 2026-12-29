@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 52,
-    "versionName": "0.9.22",
+    "versionCode": 53,
+    "versionName": "0.9.23",
     "date": "2026-12-29",
-    "notes": "新增「自动识别剪贴板菜谱」，可在设置中开启。复制小红书或抖音链接后，打开或切回家常菜谱首页或设置页即可自动解析，预览确认后保存。优化合集菜品封面和买菜清单的「添加食材」按钮。",
+    "notes": "打开或切回应用时，距上次检查满 2 小时自动检查更新，切到后台后停止定时检查。发现新版时在首页或设置页提示，选择「稍后再说」后 24 小时内不再提醒同一版本。",
     "size": 10452113,
-    "sha256": "8acddf495db306bcb4450e9c0e372e5be8ebb2edf3da0180f8aa3fa267b2f77b",
+    "sha256": "eb10c2605cefdad9087b876f9e4f47d2a6203fd5359466cf047e3fcf658f8c8e",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.22/FamilyRecipes-0.9.22.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.23/FamilyRecipes-0.9.23.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 52,
+      "versionName": "0.9.22",
+      "date": "2026-12-29",
+      "notes": "新增「自动识别剪贴板菜谱」，可在设置中开启。复制小红书或抖音链接后，打开或切回家常菜谱首页或设置页即可自动解析，预览确认后保存。优化合集菜品封面和买菜清单的「添加食材」按钮。",
+      "size": 10452113,
+      "sha256": "8acddf495db306bcb4450e9c0e372e5be8ebb2edf3da0180f8aa3fa267b2f77b",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.22/FamilyRecipes-0.9.22.apk"
+      ]
+    },
     {
       "versionCode": 51,
       "versionName": "0.9.21",
