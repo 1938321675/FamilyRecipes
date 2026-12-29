@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 49,
-    "versionName": "0.9.19",
+    "versionCode": 50,
+    "versionName": "0.9.20",
     "date": "2026-12-29",
-    "notes": "编辑配图点缩略图看大图，点复选框勾选。技巧要点支持点图号放大、对照原图修改。学习中心新增私有仓库同步、纠错规则导入、模型在线更新与回退。",
-    "size": 10435731,
-    "sha256": "abb860bec1b624ac712ad5a05f057dc57f95aa8b106aa35cd83a473f3b2df2f2",
+    "notes": "云端同步与模型更新支持 GitHub 账号设备授权登录，首次授权后使用系统密钥库加密保存，无需重复粘贴令牌，支持换绑、解除绑定及失效提示，同时保留手动令牌备用入口。",
+    "size": 10452114,
+    "sha256": "549e21fc92a182ebcc68491d71bf4ada4644044b8d1bbeb27bb11800698a92cd",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.19/FamilyRecipes-0.9.19.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.20/FamilyRecipes-0.9.20.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 49,
+      "versionName": "0.9.19",
+      "date": "2026-12-29",
+      "notes": "编辑配图点缩略图看大图，点复选框勾选。技巧要点支持点图号放大、对照原图修改。学习中心新增私有仓库同步、纠错规则导入、模型在线更新与回退。",
+      "size": 10435731,
+      "sha256": "abb860bec1b624ac712ad5a05f057dc57f95aa8b106aa35cd83a473f3b2df2f2",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.19/FamilyRecipes-0.9.19.apk"
+      ]
+    },
     {
       "versionCode": 48,
       "versionName": "0.9.18",
