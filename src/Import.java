@@ -400,9 +400,12 @@ final class Import {
   static final class Detail {
     List<String[]> foods = new ArrayList<>(), steps = new ArrayList<>();
     String tips = "", portion = "";
-    boolean fromImage;
+    boolean fromImage, manualFoods, manualSteps;
 
-    boolean empty() { return foods.isEmpty() && steps.isEmpty() && tips.isEmpty(); }
+    boolean empty() { return !manualFoods && !manualSteps && foods.isEmpty() && steps.isEmpty() && tips.isEmpty(); }
+
+    // 手动食材为完整清单，不能再从步骤补回已删除的项目。
+    String shoppingText() { return manualFoods ? "" : actions(); }
 
     int[] counts;
     final Set<String> scalable = new HashSet<>();

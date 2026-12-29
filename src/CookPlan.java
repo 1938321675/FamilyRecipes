@@ -112,10 +112,24 @@ final class CookPlan {
   }
 
   static List<Step> parse(String dish, String text, String photoText, Import.Detail adjusted) {
-    // 先按原文拆步、计时；人数仅改变呈现文字。
-    List<Step> steps = parse(dish, text, photoText);
-    if (adjusted == null) return steps;
-    for (Step step : steps) step.text = adjusted.scaleStep(step.text);
+    if (adjusted == null) return parse(dish, text, photoText);
+    List<Step> steps;
+    if (adjusted.manualSteps) {
+      // 手动步骤已按人数换算。逐行保留，即使没有可识别的动作词也不丢弃。
+      steps = new ArrayList<>();
+      for (String[] row : adjusted.steps) {
+        String line = (row[0] + " " + row[1]).trim();
+        int seconds = estimateSeconds(line);
+        Step step = new Step(dish, line, (seconds + 59) / 60, false, true);
+        step.seconds = seconds;
+        steps.add(step.timed(durationSeconds(line)));
+      }
+      finishSteps(steps, dish);
+    } else {
+      steps = parse(dish, text, photoText);
+      if (adjusted.counts != null) for (Step step : steps) step.text = adjusted.scaleStep(step.text);
+    }
+    if (adjusted.foods.isEmpty() && adjusted.portion.isEmpty()) return steps;
     StringBuilder prep = new StringBuilder(adjusted.portion);
     for (String[] food : adjusted.foods) prep.append("  ").append(food[1]).append(food[2]);
     Step first = steps.get(0);
@@ -160,6 +174,10 @@ final class CookPlan {
     }
     if (steps.isEmpty() && text != null) split(steps, dish, text);
     if (steps.isEmpty() && photoText != null) split(steps, dish, photoText);
+    return finishSteps(steps, dish);
+  }
+
+  private static List<Step> finishSteps(List<Step> steps, String dish) {
     if (steps.isEmpty()) steps.add(new Step(dish, "请参照原菜谱补充做法", 10, false, true));
     boolean soup = dish.contains("汤");
     for (Step step : steps) soup |= SIMMER.matcher(step.text).find();

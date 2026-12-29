@@ -1445,7 +1445,7 @@ public class Main extends Activity {
   }
 
   private Runnable detailActions(LinearLayout head, Recipe r, String[] dish, boolean readOnly) {
-    if (!readOnly) action(head, dish == null ? "编辑" : "编辑整篇", true, () -> editor(r));
+    if (!readOnly) action(head, "编辑", true, () -> editor(r, "", dish));
     TextView heart = readOnly ? null : icon(head, "", "");
     icon(head, "⋯", "更多").setOnClickListener(v -> menu(r, dish, readOnly, v));
     if (readOnly) return () -> {};
@@ -1529,7 +1529,7 @@ public class Main extends Activity {
   private void copyRecipeText(Recipe r, String[] child) {
     boolean whole = child == null;
     String title = whole ? r.name() : child[0], text = whole ? r.text : child[1], key = whole ? "" : child[4];
-    Import.Detail d = Import.detail(whole ? r.title : title, text, r.pages(key, whole ? -1 : Integer.parseInt(child[2])));
+    Import.Detail d = r.detail(key, whole ? r.title : title, text, r.pages(key, whole ? -1 : Integer.parseInt(child[2])));
     if (r.servings.get(key) != null && !d.empty()) d.adjust(r.servings.get(key));
     ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(
         ClipData.newPlainText("菜谱文字", Import.formatRecipeText(title, d, text, r.note(key))));
@@ -1640,16 +1640,17 @@ public class Main extends Activity {
     boolean photoCollection = !dishes.isEmpty() && dishes.get(0)[4].startsWith("photo:");
     int[] index = {0};
     Runnable open = () -> view(pictures, index[0], restore);
-    if (photos) gallery(content, pictures, index, open, raw.isEmpty() && !hasReadings && dishes.isEmpty());
+    boolean manual = dishes.isEmpty() && (r.foods.containsKey(servingKey) || r.steps.containsKey(servingKey));
+    if (photos) gallery(content, pictures, index, open, raw.isEmpty() && !hasReadings && dishes.isEmpty() && !manual);
     if (photos) gap(content, 8);
     if (whole && !readOnly && !result.isEmpty()) say(result);
     LinearLayout tabs = box(content, true);
     Swipe pages = new Swipe();
     View method = null;
-    if (!raw.isEmpty() || hasReadings || !dishes.isEmpty()) {
+    if (manual || !raw.isEmpty() || hasReadings || !dishes.isEmpty()) {
       content.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
       if (dishes.isEmpty()) {
-        Import.Detail recipe = Import.detail(whole ? r.title : title, text, readings);
+        Import.Detail recipe = r.detail(servingKey, whole ? r.title : title, text, readings);
         if (!recipe.empty()) {
           LinearLayout list = section(tabs, pages, "菜谱");
           if (recipe.fromImage || !whole && child[4].startsWith("photo:"))
@@ -1817,7 +1818,7 @@ public class Main extends Activity {
           copyRecipeText(r, child);
           break;
         case 1:
-          editor(r);
+          editor(r, "", child);
           break;
         case 2:
           theme.dialog(this).setTitle("原始链接").setMessage(r.url)
@@ -2212,7 +2213,71 @@ public class Main extends Activity {
     editor(r, "");
   }
 
+  private void editRow(boolean food, List<String[]> rows, int index, Runnable changed) {
+    boolean add = index == rows.size();
+    String[] old = add ? new String[] {"", "", ""} : rows.get(index);
+    LinearLayout form = box(null, false);
+    pad(form, 16, 8);
+    EditText first = input(form, food ? "食材名称" : "小标题（可选）", food ? old[1] : old[0], false);
+    EditText second = input(form, food ? "用量，如 2个、300克" : "做法", food ? old[2] : old[1], !food);
+    second.setMaxLines(6);
+    AlertDialog dialog = theme.dialog(this).setTitle((add ? "添加" : "修改") + (food ? "食材" : "步骤"))
+        .setView(form).setNegativeButton("取消", null).setPositiveButton("确定", null).show();
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+      String a = first.getText().toString().trim(), b = second.getText().toString().trim();
+      if (a.isEmpty() && (food || b.isEmpty())) {
+        (food ? first : second).setError(food ? "请填写食材名称" : "请填写做法");
+        return;
+      }
+      String[] row = food ? new String[] {old[0], a, b} : new String[] {a, b};
+      if (add) rows.add(row); else if (Arrays.equals(old, row)) { dialog.dismiss(); return; }
+      else rows.set(index, row);
+      changed.run();
+      dialog.dismiss();
+    });
+  }
+
+  private void correctionRows(LinearLayout section, String key, boolean food,
+      Map<String, List<String[]>> edits, java.util.function.Supplier<Import.Detail> automatic) {
+    section.removeAllViews();
+    String title = food ? "食材" : "步骤";
+    boolean manual = edits.containsKey(key);
+    Import.Detail d = manual ? null : automatic.get();
+    List<String[]> rows = new ArrayList<>(manual ? edits.get(key) : food ? d.foods : d.steps);
+    Runnable redraw = () -> correctionRows(section, key, food, edits, automatic);
+    Runnable changed = () -> { edits.put(key, rows); redraw.run(); };
+    LinearLayout head = box(section, true);
+    head.setGravity(Gravity.CENTER_VERTICAL);
+    grow(label(head, title + (manual ? " · 手动" : " · 自动"), 16, theme.accent));
+    imageTool(head, "清空", () -> { rows.clear(); changed.run(); });
+    imageTool(head, manual ? "恢复自动" : "重新识别", () -> { edits.remove(key); redraw.run(); });
+    for (int i = 0; i < rows.size(); i++) {
+      int n = i;
+      String[] row = rows.get(i);
+      LinearLayout line = box(section, true);
+      line.setGravity(Gravity.CENTER_VERTICAL);
+      String text = food ? row[1] + "  " + row[2] : (row[0] + " " + row[1]).trim();
+      TextView item = label(line, (i + 1) + ". " + text, 15, theme.ink);
+      grow(item);
+      pad(item, 4, 10);
+      item.setOnClickListener(v -> editRow(food, rows, n, changed));
+      TextView up = icon(line, "↑", "上移");
+      TextView down = icon(line, "↓", "下移");
+      if (n == 0) up.setVisibility(View.INVISIBLE);
+      if (n + 1 == rows.size()) down.setVisibility(View.INVISIBLE);
+      up.setOnClickListener(v -> { Collections.swap(rows, n, n - 1); changed.run(); });
+      down.setOnClickListener(v -> { Collections.swap(rows, n, n + 1); changed.run(); });
+      icon(line, "×", "删除").setOnClickListener(v -> { rows.remove(n); changed.run(); });
+    }
+    action(section, "＋ 添加" + title, false, () -> editRow(food, rows, rows.size(), changed));
+    gap(section, 10);
+  }
+
   void editor(Recipe r, String summary) {
+    editor(r, summary, null);
+  }
+
+  void editor(Recipe r, String summary, String[] child) {
     draft = r;
     imageHistory.clear();
     Runnable quit =
@@ -2259,8 +2324,9 @@ public class Main extends Activity {
       label(page, summary, 15, theme.warm);
       gap(page, 12);
     }
-    label(page, "菜名", 15, theme.accent);
-    String initialName = r.name();
+    if (child != null) label(page, "菜名、标签、正文和配图会修改整篇合集。", 14, theme.warm);
+    label(page, child == null ? "菜名" : "合集标题", 15, theme.accent);
+    String initialName = r.name(), initialAlias = r.alias;
     name = input(page, "菜名或合集标题", initialName, false);
     if (!r.url.isEmpty() && !r.title.isEmpty()) label(page, "原题：" + r.title, 14, theme.muted);
     label(page, "类型（合集内的菜按各自做法自动分类）", 15, theme.accent);
@@ -2317,6 +2383,19 @@ public class Main extends Activity {
       label(page, "已保留来源链接", 14, theme.muted);
       gap(page, 8);
     }
+    String key = child == null ? "" : child[4];
+    Map<String, List<String[]>> foods = new HashMap<>(r.foods), steps = new HashMap<>(r.steps);
+    if (child == null && !r.children().isEmpty()) {
+      label(page, "要调整食材和步骤，请进入合集内对应菜品的详情，点「编辑」。", 14, theme.muted);
+    } else {
+      if (child != null) label(page, "仅修改：" + child[0], 17, theme.accent);
+      label(page, "点文字修改，箭头调序。用量按原人数填写，保存后生效。", 14, theme.muted);
+      java.util.function.Supplier<Import.Detail> automatic = () -> child == null
+          ? Import.detail(r.url.isEmpty() ? name.getText().toString() : r.title, body.getText().toString(), r.pages(key, -1))
+          : Import.detail(child[0], child[1], r.pages(key, Integer.parseInt(child[2])));
+      correctionRows(box(page, false), key, true, foods, automatic);
+      correctionRows(box(page, false), key, false, steps, automatic);
+    }
     pics = box(page, false);
     pictureBar = box(layout, true);
     pad(pictureBar, 12, 6);
@@ -2333,20 +2412,36 @@ public class Main extends Activity {
         return;
       }
       if (r.url.isEmpty()) r.title = t;
-      else if (!t.equals(initialName)) r.alias = t;
+      else r.alias = t.equals(initialName) ? initialAlias : t;
       r.text = body.getText().toString();
       r.tag = tag.getText().toString();
+      List<String[]> dishes = r.children();
+      String[] selected = null;
+      int matches = 0;
+      for (String[] dish : dishes) if (key.equals(dish[4])) { selected = dish; matches++; }
+      if ((foods.containsKey(key) && foods.get(key) != r.foods.get(key)
+          || steps.containsKey(key) && steps.get(key) != r.steps.get(key))
+          && (child == null ? !dishes.isEmpty() : matches != 1)) {
+        say("无法唯一对应这道菜，请恢复自动并先保存合集，再进入对应菜品编辑");
+        return;
+      }
+      Map<String, List<String[]>> oldFoods = r.foods, oldSteps = r.steps;
+      r.foods = foods;
+      r.steps = steps;
       try {
         r.save();
         markBookDirty();
       } catch (Exception e) {
+        r.foods = oldFoods;
+        r.steps = oldSteps;
         say("保存失败，请检查存储空间后重试");
         return;
       }
       videoPreview = null;
       draft = null;
       imageHistory.clear();
-      detail(r);
+      if (selected == null) detail(r);
+      else detail(r, selected, () -> detail(r), false, "");
     });
     refresh();
   }
@@ -3205,7 +3300,8 @@ public class Main extends Activity {
       // 子菜不能回退到整篇图片文字，否则可能把相邻菜的步骤拼进来。
       String photos = child ? "" : recipe.photoText();
       List<String[]> parts = child ? Collections.emptyList() : recipe.children();
-      if (parts.isEmpty() && !child) {
+      // 已手动校对的单菜不再按原文二次拆分，否则会绕过校对内容。
+      if (parts.isEmpty() && !child && !recipe.foods.containsKey("") && !recipe.steps.containsKey("")) {
         parts = CookPlan.collection(dish, item[1]);
         if (parts.isEmpty() && !photos.isEmpty()) parts = CookPlan.collection(dish, photos);
       }
@@ -3533,7 +3629,7 @@ public class Main extends Activity {
       Import.Detail detail = recipe.adjusted(item);
       if (detail != null) {
         adjusted.put(texts.size(), detail.foods);
-        texts.add(detail.actions());
+        texts.add(detail.shoppingText());
       } else {
         texts.addAll(shoppingTexts(recipe, item));
       }
@@ -3652,7 +3748,7 @@ public class Main extends Activity {
       Recipe recipe = recipes.get(item[2]);
       Import.Detail detail = recipe.adjusted(item);
       List<String[]> single = detail != null
-          ? Shopping.build(Collections.singletonList(detail.actions()), Collections.singletonMap(0, detail.foods))
+          ? Shopping.build(Collections.singletonList(detail.shoppingText()), Collections.singletonMap(0, detail.foods))
           : Shopping.build(shoppingTexts(recipe, item));
       if (single.isEmpty()) unknown.add(item[0]);
       for (String[] it : single) {

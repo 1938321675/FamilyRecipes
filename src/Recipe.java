@@ -80,15 +80,62 @@ final class Recipe {
     return pages;
   }
 
+  // 没有键表示自动识别；空列表表示用户已清空。人数换算会修改数组，必须使用副本。
+  Map<String, List<String[]>> foods = new HashMap<>(), steps = new HashMap<>();
+
+  Import.Detail detail(String key, String sourceTitle, String body, List<String> pages) {
+    Import.Detail d = Import.detail(sourceTitle, body, pages);
+    d.manualFoods = foods.containsKey(key);
+    d.manualSteps = steps.containsKey(key);
+    if (d.manualFoods) {
+      d.foods.clear();
+      for (String[] row : foods.get(key)) d.foods.add(row.clone());
+    }
+    if (d.manualSteps) {
+      d.steps = new ArrayList<>();
+      for (String[] row : steps.get(key)) d.steps.add(row.clone());
+    }
+    return d;
+  }
+
+  private static void loadRows(JSONObject data, Map<String, List<String[]>> target, int width) {
+    target.clear();
+    if (data == null) return;
+    for (Iterator<String> keys = data.keys(); keys.hasNext();) {
+      String key = keys.next();
+      JSONArray rows = data.optJSONArray(key);
+      if (rows == null) continue;
+      List<String[]> list = new ArrayList<>();
+      for (int i = 0; i < rows.length(); i++) {
+        JSONArray row = rows.optJSONArray(i);
+        if (row == null || row.length() != width) continue;
+        String[] values = new String[width];
+        for (int j = 0; j < width; j++) values[j] = row.optString(j);
+        if (!values[1].isEmpty() || width == 2 && !values[0].isEmpty()) list.add(values);
+      }
+      if (rows.length() == list.size()) target.put(key, list);
+    }
+  }
+
+  private static JSONObject saveRows(Map<String, List<String[]>> source) throws JSONException {
+    JSONObject data = new JSONObject();
+    for (Map.Entry<String, List<String[]>> entry : source.entrySet()) {
+      JSONArray rows = new JSONArray();
+      for (String[] row : entry.getValue()) rows.put(new JSONArray(Arrays.asList(row)));
+      data.put(entry.getKey(), rows);
+    }
+    return data;
+  }
+
   Import.Detail adjusted(String[] item) {
     boolean child = item.length > 3;
     String key = child ? item[5] : "";
     int[] counts = servings.get(key);
-    if (counts == null) return null;
-    Import.Detail detail = Import.detail(child ? item[3] : title, item[1],
+    if (counts == null && !foods.containsKey(key) && !steps.containsKey(key)) return null;
+    Import.Detail detail = detail(key, child ? item[3] : title, item[1],
         pages(key, child ? Integer.parseInt(item[4]) : -1));
     if (detail.empty()) return null;
-    detail.adjust(counts);
+    if (counts != null) detail.adjust(counts);
     return detail;
   }
 
@@ -182,6 +229,8 @@ final class Recipe {
     tag = o.optString("tag");
     category = o.optString("category", TYPES.contains(tag) ? tag : "");
     star = o.optBoolean("star");
+    loadRows(o.optJSONObject("manualFoods"), foods, 3);
+    loadRows(o.optJSONObject("manualSteps"), steps, 2);
     servings.clear();
     JSONObject portions = o.optJSONObject("servings");
     if (portions != null) for (Iterator<String> keys = portions.keys(); keys.hasNext();) {
@@ -233,6 +282,8 @@ final class Recipe {
             .put("id", id)
             .put("images", new JSONArray(images));
     if (!dishStars.isEmpty()) o.put("dishStars", new JSONArray(dishStars));
+    if (!foods.isEmpty()) o.put("manualFoods", saveRows(foods));
+    if (!steps.isEmpty()) o.put("manualSteps", saveRows(steps));
     if (!servings.isEmpty()) {
       JSONObject portions = new JSONObject();
       for (Map.Entry<String, int[]> e : servings.entrySet())
