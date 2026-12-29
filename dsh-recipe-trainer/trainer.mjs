@@ -121,3 +121,60 @@ export function train(dishes) {
   }
   return model
 }
+
+export const isHex = (s, n) => typeof s === 'string' && s.length === n && /^[0-9a-f]+$/.test(s)
+const canon = v => Array.isArray(v) ? '[' + v.map(canon).join(',') + ']'
+  : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}'
+  : JSON.stringify(v)
+const prefixOf = (a, b) => a.length <= b.length && a.every((k, i) => k === b[i])
+
+function dedupItems(items) {
+  const map = new Map()
+  for (const {sourceId: id, samples} of items) {
+    const keys = samples.map(canon), list = map.get(id) || []
+    if (list.some(x => prefixOf(keys, x.keys))) continue
+    map.set(id, [...list.filter(x => !prefixOf(x.keys, keys)), {keys, samples}])
+  }
+  return map
+}
+
+export function mergePacks(packs, {cloud = false, devices = 0} = {}) {
+  const dishes = [], tips = [], stats = {devices, foods: 0, steps: 0, tips: 0, confirms: 0}
+  const typeKey = {food_correction: 'foods', step_correction: 'steps', tip_correction: 'tips', correct: 'confirms'}
+  const seen = new Map(), tipSeen = new Map()
+  const count = (id, samples, store) => {
+    let set = store.get(id)
+    if (!set) store.set(id, set = new Set())
+    for (const s of samples) {
+      const k = canon(s)
+      if (!set.has(k)) { set.add(k); if (typeKey[s.type]) stats[typeKey[s.type]]++ }
+    }
+  }
+  for (const {dishes: ds, tips: ts} of packs) {
+    for (const d of ds) {
+      if (cloud && !isHex(d.sourceId, 64) || !Array.isArray(d.samples) || d.samples.some(s => !s || s.type === 'tip_correction')) throw Error('invalid')
+      dishes.push(d)
+    }
+    for (const t of ts) {
+      if (cloud && !isHex(t.sourceId, 64) || !Array.isArray(t.samples) || t.samples.some(s => !s || s.type !== 'tip_correction')) throw Error('invalid')
+      tips.push(t)
+    }
+  }
+  let trainDishes = dishes
+  if (cloud) {
+    const dishMap = dedupItems(dishes), tipMap = dedupItems(tips)
+    trainDishes = []
+    let gid = 0
+    for (const id of [...dishMap.keys()].sort()) {
+      gid++
+      for (const {samples} of dishMap.get(id)) { count(id, samples, seen); trainDishes.push({group: gid, samples}) }
+    }
+    for (const id of [...tipMap.keys()].sort()) for (const {samples} of tipMap.get(id)) count(id, samples, tipSeen)
+  } else {
+    for (const d of dishes) count(d.sourceId || `g:${d.group}`, d.samples, seen)
+    for (const t of tips) count(t.sourceId || `g:${t.group}`, t.samples, tipSeen)
+  }
+  if (!stats.foods && !stats.steps && !stats.confirms) return {stats, issue: stats.tips ? 'tipOnly' : 'empty'}
+  const model = train(trainDishes)
+  return model.error ? {stats, model, issue: model.positive < 3 || model.negative < 3 || model.groups < 2 ? 'few' : 'same'} : {stats, model}
+}

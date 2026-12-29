@@ -61,8 +61,11 @@ public class Main extends Activity {
   Runnable refreshBackupUi;
   static final Uri DOWNLOADS_URI = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload");
   static final String BACKUP_PREFS = "backup_history", BACKUP_DIR = "家常菜谱",
+      CLOUD_PREFS = "learning_cloud",
       KEY_LAST_BACKUP_AT = "last_full_backup_at", KEY_LAST_BACKUP_COUNT = "last_full_backup_count",
       KEY_BACKUP_SNOOZE = "backup_remind_snooze_until";
+  private String cloudToken;
+  private java.util.concurrent.atomic.AtomicBoolean cloudCancel;
   EditText name, body, tag;
   LinearLayout pics, pictureBar;
   Runnable openEditorPhotos, syncEditorPhotos;
@@ -206,6 +209,8 @@ public class Main extends Activity {
 
   @Override
   public void onDestroy() {
+    cloudToken = null;
+    if (cloudCancel != null) cloudCancel.set(true);
     if (updater != null) updater.cancel();
     worker.shutdownNow();
     thumbPool.shutdownNow();
@@ -3900,6 +3905,8 @@ public class Main extends Activity {
         + " · " + sources.size() + " 个来源", 19, theme.ink);
     label(page, "建议已采纳 " + used + " 条 · 已忽略 " + ignored + " 条", 16, theme.accent);
     label(page, "详情可确认识别正确，编辑菜谱或技巧时可开启顶部「学习」提交纠错（技巧仅调序不记录）。每篇按新到旧排列。相同来源只计一票，有冲突的改写不建议套用；技巧纠错不会混入菜谱建议或食材模型。", 14, theme.muted);
+    addCloudSyncCard(samples);
+    gap(page, 8);
     action(page, "导出训练数据", false, this::pickTraining);
     gap(page, 12);
     for (Recipe r : book) for (int i = r.lessons.size() - 1; i >= 0; i--) {
@@ -4061,6 +4068,117 @@ public class Main extends Activity {
       exporting = null;
       say("没有可用的文件保存器");
     }
+  }
+
+  private String cloudDeviceId() {
+    SharedPreferences sp = getSharedPreferences(CLOUD_PREFS, MODE_PRIVATE);
+    String id = sp.getString("device_id", "");
+    if (!LearningCloud.validDeviceId(id)) { id = LearningCloud.newDeviceId(); sp.edit().putString("device_id", id).apply(); }
+    return id;
+  }
+
+  private List<String> cloudLastHashes() {
+    String raw = getSharedPreferences(CLOUD_PREFS, MODE_PRIVATE).getString("last_sync_hashes", "");
+    return raw.isEmpty() ? Collections.emptyList() : Arrays.asList(raw.split("\n"));
+  }
+
+  private void saveCloudSynced(List<String> hashes) {
+    getSharedPreferences(CLOUD_PREFS, MODE_PRIVATE).edit().putLong("last_sync_at", System.currentTimeMillis())
+        .putString("last_sync_hashes", TextUtils.join("\n", hashes)).commit();
+  }
+
+  private void addCloudSyncCard(int sampleCount) {
+    gap(page, 10);
+    LinearLayout boxCard = card(page);
+    pad(boxCard, 12, 10);
+    label(boxCard, "云端同步 · 私有仓库", 16, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
+    String pendingText;
+    try {
+      LearningCloud.SyncDelta d = LearningCloud.diff(cloudLastHashes(), TrainingExport.sampleHashes(book));
+      pendingText = "待同步 " + d.total() + " 份" + (d.removed > 0 ? "（新增 " + d.added + " · 撤销 " + d.removed + "）" : "");
+    } catch (Exception e) { pendingText = "待同步数量暂不可用"; }
+    long lastAt = getSharedPreferences(CLOUD_PREFS, MODE_PRIVATE).getLong("last_sync_at", 0L);
+    String timeText = lastAt <= 0 ? "尚未同步" : new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(new Date(lastAt));
+    label(boxCard, pendingText + " · 最后同步：" + timeText, 14, theme.accent);
+    label(boxCard, cloudToken == null ? "令牌：未设置（仅当前运行内存使用）" : "令牌：已临时输入（退出应用即清除）", 13, theme.muted);
+    gap(boxCard, 8);
+    LinearLayout row = box(boxCard, true);
+    grow(action(row, "上传到云端", true, () -> openCloudUpload(sampleCount)));
+    if (cloudToken != null) {
+      row.addView(new Space(this), dp(8), 1);
+      action(row, "清除令牌", false, () -> { cloudToken = null; say("已清除本次运行令牌"); learningCenter(); });
+    }
+  }
+
+  private void openCloudUpload(int sampleCount) {
+    if (busy) { say("正在处理，请稍候"); return; }
+    ScrollView scroll = new ScrollView(this);
+    LinearLayout panel = box(null, false);
+    pad(panel, 20, 10);
+    scroll.addView(panel);
+    EditText tokenInput = new EditText(this);
+    tokenInput.setSingleLine(true); tokenInput.setTextColor(theme.ink); tokenInput.setHintTextColor(theme.muted);
+    tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    tokenInput.setHint(cloudToken == null ? "输入仓库专用细粒度令牌" : "留空沿用当前内存令牌");
+    panel.addView(tokenInput, -1, -2);
+    CheckBox images = new CheckBox(this);
+    images.setText("附带相关本地原图（默认不附带，可能含隐私）"); images.setTextColor(theme.ink);
+    panel.addView(images, -1, -2);
+    label(panel, (sampleCount == 0 ? "当前为 0 份学习样本，本次将发送空快照以同步撤销记录。\n" : "")
+        + "目标：" + LearningCloud.REPO + "（" + LearningCloud.BRANCH + " 分支，上传前核实私有）。\n"
+        + "令牌需具备 Contents 读写权限，仅存当前进程内存，不写入日志或偏好。\n"
+        + "私有仓库会保留提交历史（含旧版快照与原图），上传空快照不会删除历史。\n"
+        + "限额：单包 ≤12 MB，单 JSON ≤4 MB，总 JSON ≤32 MB；来源仅传 SHA-256 哈希。", 13, theme.muted);
+    AlertDialog d = theme.dialog(this).setTitle(sampleCount == 0 ? "上传空快照" : "上传到私有仓库")
+        .setView(scroll).setNegativeButton("取消", null).setPositiveButton("确认上传", null).show();
+    d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+      String raw = tokenInput.getText().toString();
+      final String token;
+      try { token = raw.trim().isEmpty() && cloudToken != null ? cloudToken : LearningCloud.cleanToken(raw); }
+      catch (Exception e) { say(e.getMessage()); return; }
+      final TrainingExport.Snapshot snap;
+      try { snap = TrainingExport.snapshot(book); } catch (Exception e) { say("准备训练快照失败"); return; }
+      cloudToken = token; tokenInput.setText(""); d.dismiss();
+      startCloudUpload(snap, cloudDeviceId(), images.isChecked(), token);
+    });
+  }
+
+  private void startCloudUpload(TrainingExport.Snapshot snap, String deviceId, boolean includeImages, String token) {
+    busy = true;
+    java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+    java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection> connRef = new java.util.concurrent.atomic.AtomicReference<>();
+    cloudCancel = cancelled;
+    AlertDialog p = theme.dialog(this).setMessage("正在核实私有仓库并上传…").setCancelable(false)
+        .setNegativeButton("取消", (dg, w) -> {
+          cancelled.set(true);
+          java.net.HttpURLConnection c = connRef.get();
+          if (c != null) new Thread(() -> { try { c.disconnect(); } catch (Throwable ignored) {} }, "cloud-abort").start();
+        }).show();
+    worker.execute(() -> {
+      String summary = null, err = null;
+      try {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        summary = TrainingExport.writeCloud(snap, buf, includeImages);
+        if (cancelled.get() || Thread.currentThread().isInterrupted()) throw new IOException("已取消上传");
+        LearningCloud.uploadDataset(deviceId, buf.toByteArray(), token, cancelled, connRef::set);
+        if (cancelled.get() || Thread.currentThread().isInterrupted()) throw new IOException("已取消上传");
+        saveCloudSynced(snap.hashes);
+      } catch (Exception e) {
+        String msg = e.getMessage();
+        err = cancelled.get() ? "已取消上传" : (msg == null || msg.trim().isEmpty() ? "上传失败" : msg);
+      }
+      final String okMsg = summary, failMsg = err;
+      runOnUiThread(() -> {
+        if (cloudCancel == cancelled) cloudCancel = null;
+        busy = false;
+        if (isDestroyed()) return;
+        try { p.dismiss(); } catch (Exception ignored) {}
+        if (cancelled.get()) { say("已取消上传，同步状态未更新"); return; }
+        if (failMsg != null) { theme.dialog(this).setTitle("云端上传失败").setMessage(failMsg + "\n同步状态未更新。").setPositiveButton("知道了", null).show(); return; }
+        learningCenter();
+        theme.dialog(this).setTitle("已上传到私有仓库").setMessage(okMsg + "\n目标：" + LearningCloud.REPO).setPositiveButton("知道了", null).show();
+      });
+    });
   }
 
   private void pickTraining() {
