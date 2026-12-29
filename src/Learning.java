@@ -4,7 +4,7 @@ import java.util.*;
 import java.util.regex.Pattern;
 import org.json.*;
 
-// 每道菜的食材、步骤各保留最近一次主动提交的纠错。只从本次编辑的差异生成建议。
+// 每次主动提交独立保存；历史顺序以菜谱内的数组为准。
 final class Learning {
   final boolean food;
   final String title;
@@ -12,6 +12,39 @@ final class Learning {
   final List<String[]> before, after;
   final int[] positions;
   final Import.Detail confirmed;
+  String dish = "", body;
+  List<String> pages = Collections.emptyList();
+
+  Learning input(String key, String text, List<String> readings) {
+    dish = key;
+    body = text;
+    pages = readings;
+    return this;
+  }
+
+  // 只比较仍有效的提交。确认正确隔开两轮纠错，同一错误有新改法后允许再次改回。
+  boolean duplicate(List<Learning> history) {
+    List<Learning> recent = new ArrayList<>();
+    for (int i = history.size() - 1; i >= 0; i--) {
+      Learning old = history.get(i);
+      if (!dish.equals(old.dish)) continue;
+      boolean sameInput = old.body == null || body.equals(old.body) && pages.equals(old.pages);
+      if (confirmed != null) return sameInput && sameConfirmation(old);
+      if (old.confirmed != null) break;
+      if (food != old.food) continue;
+      recent.add(old);
+      if (sameInput && title.equals(old.title) && manual == old.manual && Arrays.equals(positions, old.positions)
+          && Arrays.deepEquals(before.toArray(), old.before.toArray()) && Arrays.deepEquals(after.toArray(), old.after.toArray())) {
+        Map<List<String>, Hint> latest = effective(recent), edits = changes(after);
+        for (List<String> key : edits.keySet()) {
+          Hint newer = latest.get(key), prior = edits.get(key);
+          if (newer != null && (!newer.to.equals(prior.to) || newer.conflict != prior.conflict)) return false;
+        }
+        return true;
+      }
+    }
+    return false;
+  }
 
   private Learning(String title, Import.Detail snapshot) {
     this.title = title;
@@ -52,6 +85,8 @@ final class Learning {
   static final class Draft {
     List<String[]> before;
     boolean manual;
+    String body;
+    List<String> pages;
     final Map<String[], Integer> origin = new IdentityHashMap<>();
 
     void start(List<String[]> rows, boolean manual) {
@@ -59,6 +94,11 @@ final class Learning {
       before = new ArrayList<>(rows);
       origin.clear();
       for (int i = 0; i < rows.size(); i++) origin.put(rows.get(i), i);
+    }
+
+    void append(List<Learning> history, String key, boolean food, String title, List<String[]> rows) {
+      Learning sample = sample(food, title, rows);
+      if (sample != null && !sample.input(key, body, pages).duplicate(history)) history.add(sample);
     }
 
     Learning sample(boolean food, String title, List<String[]> rows) {
@@ -89,15 +129,24 @@ final class Learning {
   }
 
   String description() {
+    return resultText() + (body == null ? "\n\n旧样本 · 无原文快照" : "\n\n识别时正文\n" + body
+        + (pages.isEmpty() ? "" : "\n\n图片文字\n" + String.join("\n\n", pages)));
+  }
+
+  private String resultText() {
     if (confirmed != null) return "原人数 · " + confirmed.portion + "\n食材\n" + display(confirmed.foods)
         + "\n\n步骤\n" + display(confirmed.steps);
     return (manual ? "修改前" : "自动识别") + "\n" + display(before) + "\n\n纠错后\n" + display(after);
   }
 
   JSONObject json() throws JSONException {
-    if (confirmed != null) return new JSONObject().put("title", title).put("portion", confirmed.portion)
+    JSONObject data = new JSONObject().put("title", title)
+        .put("type", confirmed != null ? "correct" : food ? "food_correction" : "step_correction");
+    if (body != null) data.put("input", new JSONObject().put("body", body).put("pages", new JSONArray(pages)));
+    else data.put("legacy", true);
+    if (confirmed != null) return data.put("portion", confirmed.portion)
         .put("foods", rows(confirmed.foods)).put("steps", rows(confirmed.steps));
-    return new JSONObject().put("title", title).put("manual", manual).put("before", rows(before))
+    return data.put("manual", manual).put("before", rows(before))
         .put("after", rows(after)).put("positions", new JSONArray(positions));
   }
 
@@ -125,6 +174,26 @@ final class Learning {
       linked.set(index);
     }
     return new Learning(food, data.getString("title"), data.optBoolean("manual"), before, after, positions);
+  }
+
+  static Learning read(JSONObject data) throws JSONException {
+    String type = data.getString("type");
+    Learning sample;
+    switch (type) {
+      case "correct": sample = readConfirmation(data); break;
+      case "food_correction": sample = read(true, data); break;
+      case "step_correction": sample = read(false, data); break;
+      default: throw new JSONException("无效的学习类型");
+    }
+    sample.dish = data.getString("dish");
+    if (!data.optBoolean("legacy")) {
+      JSONObject input = data.getJSONObject("input");
+      sample.body = input.getString("body");
+      JSONArray pages = input.getJSONArray("pages");
+      sample.pages = new ArrayList<>();
+      for (int i = 0; i < pages.length(); i++) sample.pages.add(pages.getString(i));
+    }
+    return sample;
   }
 
   static String source(Recipe r) {
@@ -184,19 +253,57 @@ final class Learning {
     return Arrays.asList(food ? "食材" : "步骤", food ? "" : row[0], row[1]);
   }
 
-  private void contribute(Map<List<String>, Hint> matches, String source) {
+  // 同菜同类从新往旧回推。仅当下一次从手动结果继续、整表完全衔接时，才沿行号追到最终值。
+  private static Map<List<String>, Hint> effective(List<Learning> recent) {
+    Map<List<String>, Hint> latest = new HashMap<>();
+    Learning newer = null;
+    List<String[]> resolved = null;
+    for (Learning sample : recent) {
+      List<String[]> end = newer != null && newer.manual
+          && Arrays.deepEquals(sample.after.toArray(), newer.before.toArray()) ? resolved : sample.after;
+      sample.changes(end).forEach(latest::putIfAbsent);
+      resolved = new ArrayList<>(sample.positions.length);
+      for (int index : sample.positions) resolved.add(index < 0 ? null : end.get(index));
+      newer = sample;
+    }
+    return latest;
+  }
+
+  private Map<List<String>, Hint> changes(List<String[]> end) {
+    Map<List<String>, Hint> matches = new HashMap<>();
     for (int i = 0; i < positions.length; i++) {
-      String[] old = before.get(i), next = positions[i] < 0 ? null : after.get(positions[i]);
-      String from = old[1], to = next == null ? "" : next[1];
-      if (from.isEmpty() || from.equals(to)) continue;
-      if (next == null) {
-        if (!food || !old[0].isEmpty()) continue;
-      } else if (to.isEmpty() || !old[0].equals(next[0]) || PARAM.matcher(from).find() || PARAM.matcher(to).find()) continue;
+      String[] old = before.get(i);
+      int index = positions[i];
+      String from = old[1];
+      if (from.isEmpty() || index >= 0 && from.equals(after.get(index)[1])) continue;
+      String[] next = index < 0 ? null : end.get(index);
+      String to = next == null ? "" : next[1];
+      // 新改法即使不能安全套用，也不能让同一错误的旧建议继续生效。
+      boolean safe = next == null ? food && old[0].isEmpty()
+          : !to.isEmpty() && old[0].equals(next[0]) && !PARAM.matcher(from).find() && !PARAM.matcher(to).find();
       List<String> key = matchKey(food, old);
       Hint hint = matches.get(key);
       if (hint == null) matches.put(key, hint = new Hint(food, old, to, title));
-      if (!hint.to.equals(to)) hint.conflict = true;
-      hint.sources.add(source);
+      if (!safe || from.equals(to) || !hint.to.equals(to)) hint.conflict = true;
+    }
+    return matches;
+  }
+
+  private static void contribute(List<Learning> history, Map<List<String>, Hint> matches, String source) {
+    for (boolean food : new boolean[] {true, false}) {
+      Map<String, List<Learning>> byDish = new HashMap<>();
+      for (Learning sample : history) {
+        if (sample.confirmed != null) byDish.remove(sample.dish);
+        else if (sample.food == food) byDish.computeIfAbsent(sample.dish, k -> new ArrayList<>()).add(sample);
+      }
+      for (List<Learning> dish : byDish.values()) {
+        Collections.reverse(dish);
+        effective(dish).forEach((key, h) -> {
+          Hint vote = matches.computeIfAbsent(key, k -> h);
+          if (h.conflict || !vote.to.equals(h.to)) vote.conflict = true;
+          vote.sources.add(source);
+        });
+      }
     }
   }
 
@@ -207,7 +314,7 @@ final class Learning {
       if (r.lessons.isEmpty() || r.dir.equals(target.dir)) continue;
       String source = source(r);
       if (own.equals(source)) continue;
-      for (Learning sample : r.lessons.values()) if (sample.confirmed == null) sample.contribute(matches, source);
+      contribute(r.lessons, matches, source);
     }
     List<Hint> result = new ArrayList<>();
     if (matches.isEmpty()) return result;

@@ -15,7 +15,8 @@ final class Backup {
   static final int VERSION = 1;
   static final long REMIND_INTERVAL_MS = 14L * 86400000L;
   static final long SNOOZE_MS = 7L * 86400000L;
-  private static final int BUF = 8192, MAX_JSON = 4 * 1024 * 1024, MAX_RECIPES = 10000, MAX_ENTRIES = 200000;
+  static final int MAX_JSON = 4 * 1024 * 1024;
+  private static final int BUF = 8192, MAX_RECIPES = 10000, MAX_ENTRIES = 200000;
   private static final Pattern SAFE = Pattern.compile("[A-Za-z0-9._-]+");
   private static final Pattern BAD_FILE = Pattern.compile("[\\\\/:*?\"<>|\\p{Cntrl}]+");
 

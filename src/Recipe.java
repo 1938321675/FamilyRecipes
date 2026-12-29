@@ -20,13 +20,13 @@ final class Recipe {
   // 单菜用空键，合集复用篇内收藏键，不跟随目录顺序变化。
   final Map<String, int[]> servings = new HashMap<>();
   final Map<String, String> notes = new HashMap<>();
-  Map<String, Learning> lessons = new LinkedHashMap<>();
+  List<Learning> lessons = new ArrayList<>();
   Map<String, Boolean> decisions = new HashMap<>();
 
   void saveEdits(Map<String, List<String[]>> newFoods, Map<String, List<String[]>> newSteps,
-      Map<String, Learning> samples, Map<String, Boolean> usage) throws Exception {
+      List<Learning> samples, Map<String, Boolean> usage) throws Exception {
     Map<String, List<String[]>> oldFoods = foods, oldSteps = steps;
-    Map<String, Learning> oldLessons = lessons;
+    List<Learning> oldLessons = lessons;
     Map<String, Boolean> oldDecisions = decisions;
     foods = newFoods;
     steps = newSteps;
@@ -253,13 +253,20 @@ final class Recipe {
     loadRows(o.optJSONObject("manualFoods"), foods, 3);
     loadRows(o.optJSONObject("manualSteps"), steps, 2);
     lessons.clear();
+    JSONArray history = o.optJSONArray("lessons");
+    if (history != null) for (int i = 0; i < history.length(); i++) {
+      try { lessons.add(Learning.read(history.getJSONObject(i))); }
+      catch (JSONException ignored) { } // 单条样本损坏不影响菜谱读取
+    }
     JSONObject samples = o.optJSONObject("lessons");
     if (samples != null) for (Iterator<String> keys = samples.keys(); keys.hasNext();) {
       String key = keys.next();
       try {
-        if (key.startsWith("correct:")) lessons.put(key, Learning.readConfirmation(samples.getJSONObject(key)));
-        else if (key.startsWith("food:") || key.startsWith("step:"))
-          lessons.put(key, Learning.read(key.startsWith("food:"), samples.getJSONObject(key)));
+        if (!key.startsWith("correct:") && !key.startsWith("food:") && !key.startsWith("step:")) continue;
+        JSONObject data = samples.getJSONObject(key);
+        Learning sample = key.startsWith("correct:") ? Learning.readConfirmation(data) : Learning.read(key.startsWith("food:"), data);
+        sample.dish = key.substring(key.indexOf(':') + 1);
+        lessons.add(sample);
       } catch (JSONException ignored) { } // 单条样本损坏不影响菜谱读取
     }
     decisions.clear();
@@ -305,6 +312,10 @@ final class Recipe {
     }
   }
 
+  static final class TooLarge extends IOException {
+    TooLarge() { super("单篇菜谱数据超过备份上限 4 MB，请精简内容或撤销不需要的学习样本"); }
+  }
+
   void save() throws Exception {
     dir.mkdirs();
     JSONObject o =
@@ -322,8 +333,8 @@ final class Recipe {
     if (!foods.isEmpty()) o.put("manualFoods", saveRows(foods));
     if (!steps.isEmpty()) o.put("manualSteps", saveRows(steps));
     if (!lessons.isEmpty()) {
-      JSONObject samples = new JSONObject();
-      for (Map.Entry<String, Learning> e : lessons.entrySet()) samples.put(e.getKey(), e.getValue().json());
+      JSONArray samples = new JSONArray();
+      for (Learning sample : lessons) samples.put(sample.json().put("dish", sample.dish));
       o.put("lessons", samples);
     }
     if (!decisions.isEmpty()) o.put("decisions", new JSONObject(decisions));
@@ -350,10 +361,12 @@ final class Recipe {
       for (String image : images) pages.put(image, readings.get(image));
       o.put("readings", pages);
     }
+    byte[] bytes = o.toString().getBytes("UTF-8");
+    if (bytes.length > Backup.MAX_JSON) throw new TooLarge();
     AtomicFile file = data();
     FileOutputStream out = file.startWrite();
     try {
-      out.write(o.toString().getBytes("UTF-8"));
+      out.write(bytes);
       file.finishWrite(out);
     } catch (Exception e) {
       file.failWrite(out);

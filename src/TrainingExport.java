@@ -30,10 +30,11 @@ final class TrainingExport {
         pack.recipe(r, groups.get(source));
       }
       if (pack.samples == 0) throw new IOException("还没有可导出的学习样本");
-      pack.json("manifest.json", new JSONObject().put("format", "recipe-training-v1")
+      pack.json("manifest.json", new JSONObject().put("format", "recipe-training-v2")
           .put("samples", pack.samples).put("dishes", pack.dishes).put("includeImages", images)
           .put("missingImages", pack.missing).put("unmatchedDishes", pack.unmatched)
-          .put("source", "current_at_export").put("foods", "[分组,名称,用量]").put("steps", "[小标题,内容]")
+          .put("source", "samples 按提交顺序排列；input 为识别时正文和图片文字，legacy 表示旧样本无快照；currentSource 和可选原图为导出时内容")
+          .put("foods", "[分组,名称,用量]").put("steps", "[小标题,内容]")
           .put("positions", "按纠错前行序给出纠错后下标，从0开始；-1为删除，未关联的新行为新增"));
       return "共 " + pack.samples + " 份学习样本" + (images ? "，附图 " + pack.copied + " 张" : "")
           + (pack.missing == 0 ? "" : "\n已跳过 " + pack.missing + " 张缺失或无效的图片")
@@ -43,11 +44,8 @@ final class TrainingExport {
 
   private void recipe(Recipe r, int group) throws Exception {
     Map<String, JSONArray> byDish = new LinkedHashMap<>();
-    for (Map.Entry<String, Learning> entry : r.lessons.entrySet()) {
-      String id = entry.getKey(), key = id.substring(id.indexOf(':') + 1);
-      Learning sample = entry.getValue();
-      String type = sample.confirmed != null ? "correct" : sample.food ? "food_correction" : "step_correction";
-      byDish.computeIfAbsent(key, k -> new JSONArray()).put(sample.json().put("type", type));
+    for (Learning sample : r.lessons) {
+      byDish.computeIfAbsent(sample.dish, k -> new JSONArray()).put(sample.json());
       samples++;
     }
     List<String[]> children = r.children();
