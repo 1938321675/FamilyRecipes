@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 51,
-    "versionName": "0.9.21",
+    "versionCode": 52,
+    "versionName": "0.9.22",
     "date": "2026-12-29",
-    "notes": "优化学习中心界面布局，每张卡片仅突出核心操作，启停模型改用右上角开关，换绑、离线训练、导入导出与移除收进「管理」菜单；修复删除后重导同一链接时不触发云端纠错建议的问题。",
-    "size": 10452112,
-    "sha256": "083b43015c0a996c449b4781fa03f95304da7d7541416205a25ef094f6f6e009",
+    "notes": "新增「自动识别剪贴板菜谱」，可在设置中开启。复制小红书或抖音链接后，打开或切回家常菜谱首页或设置页即可自动解析，预览确认后保存。优化合集菜品封面和买菜清单的「添加食材」按钮。",
+    "size": 10452113,
+    "sha256": "8acddf495db306bcb4450e9c0e372e5be8ebb2edf3da0180f8aa3fa267b2f77b",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.21/FamilyRecipes-0.9.21.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.22/FamilyRecipes-0.9.22.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 51,
+      "versionName": "0.9.21",
+      "date": "2026-12-29",
+      "notes": "优化学习中心界面布局，每张卡片仅突出核心操作，启停模型改用右上角开关，换绑、离线训练、导入导出与移除收进「管理」菜单；修复删除后重导同一链接时不触发云端纠错建议的问题。",
+      "size": 10452112,
+      "sha256": "083b43015c0a996c449b4781fa03f95304da7d7541416205a25ef094f6f6e009",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.21/FamilyRecipes-0.9.21.apk"
+      ]
+    },
     {
       "versionCode": 50,
       "versionName": "0.9.20",
