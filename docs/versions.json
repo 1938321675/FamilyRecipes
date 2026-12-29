@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 48,
-    "versionName": "0.9.18",
+    "versionCode": 49,
+    "versionName": "0.9.19",
     "date": "2026-12-29",
-    "notes": "学习开关移至保存旁。菜谱和技巧编辑页支持分区切换，保留各区滚动位置，添加入口固定在列表上方。技巧要点可按图号快速定位。",
-    "size": 10419346,
-    "sha256": "29ec960c64496a64120a92dd7286e612939d7c0af84b2d909d94ea737b675bd3",
+    "notes": "编辑配图点缩略图看大图，点复选框勾选。技巧要点支持点图号放大、对照原图修改。学习中心新增私有仓库同步、纠错规则导入、模型在线更新与回退。",
+    "size": 10435731,
+    "sha256": "abb860bec1b624ac712ad5a05f057dc57f95aa8b106aa35cd83a473f3b2df2f2",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.18/FamilyRecipes-0.9.18.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.19/FamilyRecipes-0.9.19.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 48,
+      "versionName": "0.9.18",
+      "date": "2026-12-29",
+      "notes": "学习开关移至保存旁。菜谱和技巧编辑页支持分区切换，保留各区滚动位置，添加入口固定在列表上方。技巧要点可按图号快速定位。",
+      "size": 10419346,
+      "sha256": "29ec960c64496a64120a92dd7286e612939d7c0af84b2d909d94ea737b675bd3",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.18/FamilyRecipes-0.9.18.apk"
+      ]
+    },
     {
       "versionCode": 47,
       "versionName": "0.9.17",
