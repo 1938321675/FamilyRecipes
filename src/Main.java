@@ -65,6 +65,7 @@ public class Main extends Activity {
       KEY_BACKUP_SNOOZE = "backup_remind_snooze_until";
   EditText name, body, tag;
   LinearLayout pics, pictureBar;
+  Runnable openEditorPhotos, syncEditorPhotos;
   final ArrayDeque<ArrayList<String>> imageHistory = new ArrayDeque<>();
   final Set<String> selectedImages = new HashSet<>();
 
@@ -166,6 +167,8 @@ public class Main extends Activity {
     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     backupListBox = null;
     refreshBackupUi = null;
+    openEditorPhotos = null;
+    syncEditorPhotos = null;
     back = prev;
     theme.applyBackground(content);
     content.setOnApplyWindowInsetsListener(
@@ -2706,7 +2709,8 @@ public class Main extends Activity {
     editor(r, "");
   }
 
-  private void editRow(boolean food, List<String[]> rows, int index, Runnable changed, Learning.Draft sample) {
+  private void editRow(boolean food, List<String[]> rows, int index,
+      java.util.function.Consumer<Boolean> changed, Learning.Draft sample) {
     boolean add = index == rows.size();
     String[] old = add ? new String[] {"", "", ""} : rows.get(index);
     LinearLayout form = box(null, false);
@@ -2728,14 +2732,38 @@ public class Main extends Activity {
         sample.origin.put(row, sample.origin.remove(old));
         rows.set(index, row);
       }
-      changed.run();
+      changed.accept(add);
       dialog.dismiss();
     });
   }
 
-  private void correctionRows(LinearLayout section, String key, boolean food,
-      Map<String, List<String[]>> edits, String[] child, Learning.Draft sample) {
-    section.removeAllViews();
+  private static void afterLayout(ScrollView scroll, Runnable action) {
+    scroll.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+      @Override public void onGlobalLayout() {
+        if (!scroll.isAttachedToWindow()) {
+          scroll.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+          return;
+        }
+        if (!scroll.isShown()) return;
+        scroll.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+        action.run();
+      }
+    });
+  }
+
+  private static int mapTipImage(String rawIndex, List<String> baseImages, List<String> currentImages) {
+    int idx = -1;
+    try { idx = rawIndex == null || rawIndex.isEmpty() ? -1 : Integer.parseInt(rawIndex); }
+    catch (NumberFormatException ignored) {}
+    if (idx < 0 || idx >= baseImages.size()) return -1;
+    return currentImages.indexOf(baseImages.get(idx));
+  }
+
+  private void correctionRows(LinearLayout controls, LinearLayout list, ScrollView listScroll,
+      String key, boolean food, Map<String, List<String[]>> edits, String[] child,
+      Learning.Draft sample, Runnable onEdit) {
+    controls.removeAllViews();
+    list.removeAllViews();
     String title = food ? "食材" : "步骤";
     boolean manual = edits.containsKey(key);
     if (!manual || sample.before == null) {
@@ -2746,40 +2774,69 @@ public class Main extends Activity {
     Import.Detail d = manual ? null : Import.detail(sourceTitle, sample.body, sample.pages);
     List<String[]> rows = new ArrayList<>(manual ? edits.get(key) : food ? d.foods : d.steps);
     if (!manual || sample.before == null) sample.start(rows, manual);
-    Runnable redraw = () -> correctionRows(section, key, food, edits, child, sample);
-    Runnable changed = () -> { edits.put(key, rows); redraw.run(); };
-    LinearLayout head = box(section, true);
+    Runnable redraw = () -> correctionRows(controls, list, listScroll, key, food, edits, child, sample, onEdit);
+    Runnable changed = () -> {
+      int y = listScroll.getScrollY();
+      edits.put(key, rows);
+      redraw.run();
+      afterLayout(listScroll, () -> listScroll.scrollTo(0, y));
+    };
+    java.util.function.Consumer<Boolean> edited = isAdd -> {
+      int y = listScroll.getScrollY();
+      edits.put(key, rows);
+      redraw.run();
+      if (isAdd) afterLayout(listScroll, () -> listScroll.scrollTo(0, Math.max(0, list.getHeight() - listScroll.getHeight())));
+      else afterLayout(listScroll, () -> listScroll.scrollTo(0, y));
+      if (onEdit != null) onEdit.run();
+    };
+    if (child != null) label(controls, "仅修改：" + child[0], 14, theme.accent);
+    LinearLayout head = box(controls, true);
     head.setGravity(Gravity.CENTER_VERTICAL);
     grow(label(head, title + (manual ? " · 手动" : " · 自动"), 16, theme.accent));
-    imageTool(head, "清空", () -> { rows.clear(); changed.run(); });
-    imageTool(head, manual ? "恢复自动" : "重新识别", () -> { edits.remove(key); redraw.run(); });
+    imageTool(head, "清空", () -> { if (rows.isEmpty()) return; rows.clear(); edited.accept(false); });
+    imageTool(head, manual ? "恢复自动" : "重新识别", () -> {
+      int y = listScroll.getScrollY();
+      edits.remove(key);
+      redraw.run();
+      afterLayout(listScroll, () -> listScroll.scrollTo(0, y));
+    });
+    TextView addBtn = action(controls, "＋ 添加" + title, false,
+        () -> editRow(food, rows, rows.size(), edited, sample));
+    addBtn.setMinHeight(dp(40));
+    pad(addBtn, 12, 6);
+    gap(controls, 4);
+    label(controls, "点文字修改，箭头调序；用量按原人数填写", 12, theme.muted);
+    if (rows.isEmpty()) {
+      gap(list, 8);
+      label(list, "暂无" + title + "，可点击上方添加。", 14, theme.muted);
+    }
     for (int i = 0; i < rows.size(); i++) {
       int n = i;
       String[] row = rows.get(i);
-      LinearLayout line = box(section, true);
+      LinearLayout line = box(list, true);
       line.setGravity(Gravity.CENTER_VERTICAL);
       String text = food ? row[1] + "  " + row[2] : (row[0] + " " + row[1]).trim();
       TextView item = label(line, (i + 1) + ". " + text, 15, theme.ink);
       grow(item);
       pad(item, 4, 10);
-      item.setOnClickListener(v -> editRow(food, rows, n, changed, sample));
+      item.setOnClickListener(v -> editRow(food, rows, n, edited, sample));
       TextView up = icon(line, "↑", "上移");
       TextView down = icon(line, "↓", "下移");
       if (n == 0) up.setVisibility(View.INVISIBLE);
       if (n + 1 == rows.size()) down.setVisibility(View.INVISIBLE);
       up.setOnClickListener(v -> { Collections.swap(rows, n, n - 1); changed.run(); });
       down.setOnClickListener(v -> { Collections.swap(rows, n, n + 1); changed.run(); });
-      icon(line, "×", "删除").setOnClickListener(v -> { rows.remove(n); changed.run(); });
+      icon(line, "×", "删除").setOnClickListener(v -> { rows.remove(n); edited.accept(false); });
     }
-    action(section, "＋ 添加" + title, false, () -> editRow(food, rows, rows.size(), changed, sample));
-    gap(section, 10);
+    gap(list, 12);
   }
 
   void editor(Recipe r, String summary) {
     editor(r, summary, null);
   }
 
-  private void editTipPoint(List<String[]> rows, int index, Runnable changed, Learning.Draft sample) {
+  private void editTipPoint(List<String[]> rows, int index,
+      java.util.function.Consumer<Boolean> changed, Learning.Draft sample) {
     boolean add = index == rows.size();
     String[] old = add ? new String[] {"", "", "-1"} : rows.get(index);
     LinearLayout form = box(null, false);
@@ -2802,13 +2859,15 @@ public class Main extends Activity {
         sample.origin.put(row, sample.origin.remove(old));
         rows.set(index, row);
       }
-      changed.run();
+      changed.accept(add);
       dialog.dismiss();
     });
   }
 
-  private void tipPointRows(LinearLayout section, List<String[]>[] manualRef, Learning.Draft sample) {
-    section.removeAllViews();
+  private void tipPointRows(LinearLayout controls, LinearLayout list, ScrollView listScroll,
+      List<String[]>[] manualRef, List<String> baseImages, Learning.Draft sample, Runnable onEdit) {
+    controls.removeAllViews();
+    list.removeAllViews();
     boolean manual = manualRef[0] != null;
     if (!manual || sample.before == null) {
       sample.body = body.getText().toString();
@@ -2818,41 +2877,99 @@ public class Main extends Activity {
     String curTitle = draft.url.isEmpty() ? name.getText().toString() : draft.title;
     List<String[]> rows = new ArrayList<>(manual ? manualRef[0] : Import.tipPoints(curTitle, sample.body, draft.images, draft.readings));
     if (!manual || sample.before == null) sample.start(rows, manual);
-    Runnable redraw = () -> tipPointRows(section, manualRef, sample);
-    Runnable changed = () -> { manualRef[0] = rows; redraw.run(); };
-    LinearLayout head = box(section, true);
+    Runnable redraw = () -> tipPointRows(controls, list, listScroll, manualRef, baseImages, sample, onEdit);
+    Runnable changed = () -> {
+      int y = listScroll.getScrollY();
+      if (!manual) { baseImages.clear(); baseImages.addAll(draft.images); }
+      manualRef[0] = rows;
+      redraw.run();
+      afterLayout(listScroll, () -> listScroll.scrollTo(0, y));
+    };
+    java.util.function.Consumer<Boolean> edited = isAdd -> {
+      int y = listScroll.getScrollY();
+      if (!manual) { baseImages.clear(); baseImages.addAll(draft.images); }
+      manualRef[0] = rows;
+      redraw.run();
+      if (isAdd) afterLayout(listScroll, () -> listScroll.scrollTo(0, Math.max(0, list.getHeight() - listScroll.getHeight())));
+      else afterLayout(listScroll, () -> listScroll.scrollTo(0, y));
+      if (onEdit != null) onEdit.run();
+    };
+    LinearLayout head = box(controls, true);
     head.setGravity(Gravity.CENTER_VERTICAL);
     grow(label(head, "技巧要点" + (manual ? " · 手动" : " · 自动"), 16, theme.accent));
-    imageTool(head, "清空", () -> { rows.clear(); changed.run(); });
-    imageTool(head, manual ? "恢复自动" : "重新提取", () -> { manualRef[0] = null; redraw.run(); });
+    imageTool(head, "清空", () -> { if (rows.isEmpty()) return; rows.clear(); edited.accept(false); });
+    imageTool(head, manual ? "恢复自动" : "重新提取", () -> {
+      int y = listScroll.getScrollY();
+      manualRef[0] = null;
+      redraw.run();
+      afterLayout(listScroll, () -> listScroll.scrollTo(0, y));
+    });
+    TextView addBtn = action(controls, "＋ 添加要点", false,
+        () -> editTipPoint(rows, rows.size(), edited, sample));
+    addBtn.setMinHeight(dp(40));
+    pad(addBtn, 12, 6);
+    Map<Integer, Integer> firstByImg = new TreeMap<>();
+    View[] rowViews = new View[rows.size()];
     for (int i = 0; i < rows.size(); i++) {
       int n = i;
       String[] row = rows.get(i);
-      LinearLayout line = box(section, true);
+      LinearLayout line = box(list, true);
       line.setGravity(Gravity.CENTER_VERTICAL);
+      rowViews[i] = line;
       String text = (row[0].isEmpty() ? "" : row[0] + "：") + row[1];
-      int imgIdx = -1;
-      try { imgIdx = Integer.parseInt(row[2]); } catch (NumberFormatException ignored) {}
-      if (imgIdx >= 0 && imgIdx < draft.images.size()) text += "  [图" + (imgIdx + 1) + "]";
+      int imgIdx = mapTipImage(row.length > 2 ? row[2] : "-1", manual ? baseImages : draft.images, draft.images);
+      if (imgIdx >= 0 && imgIdx < draft.images.size()) {
+        text += "  [图" + (imgIdx + 1) + "]";
+        if (!firstByImg.containsKey(imgIdx)) firstByImg.put(imgIdx, i);
+      }
       TextView item = label(line, (i + 1) + ". " + text, 15, theme.ink);
       grow(item);
       pad(item, 4, 10);
-      item.setOnClickListener(v -> editTipPoint(rows, n, changed, sample));
+      item.setOnClickListener(v -> editTipPoint(rows, n, edited, sample));
       TextView up = icon(line, "↑", "上移");
       TextView down = icon(line, "↓", "下移");
       if (n == 0) up.setVisibility(View.INVISIBLE);
       if (n + 1 == rows.size()) down.setVisibility(View.INVISIBLE);
       up.setOnClickListener(v -> { Collections.swap(rows, n, n - 1); changed.run(); });
       down.setOnClickListener(v -> { Collections.swap(rows, n, n + 1); changed.run(); });
-      icon(line, "×", "删除").setOnClickListener(v -> { rows.remove(n); changed.run(); });
+      icon(line, "×", "删除").setOnClickListener(v -> { rows.remove(n); edited.accept(false); });
     }
-    action(section, "＋ 添加要点", false, () -> editTipPoint(rows, rows.size(), changed, sample));
-    gap(section, 10);
+    if (rows.isEmpty()) {
+      gap(list, 8);
+      label(list, "暂无要点，可点击上方添加。", 14, theme.muted);
+    }
+    if (!firstByImg.isEmpty()) {
+      gap(controls, 6);
+      HorizontalScrollView jumpScroll = new HorizontalScrollView(this);
+      jumpScroll.setHorizontalScrollBarEnabled(false);
+      LinearLayout jumpRow = box(null, true);
+      jumpScroll.addView(jumpRow);
+      TextView jumpTip = label(jumpRow, "按图定位：", 12, theme.muted);
+      jumpTip.setSingleLine();
+      for (Map.Entry<Integer, Integer> entry : firstByImg.entrySet()) {
+        int targetIdx = entry.getValue();
+        TextView chip = label(jumpRow, "图" + (entry.getKey() + 1), 13, theme.accent);
+        chip.setSingleLine();
+        chip.setGravity(Gravity.CENTER);
+        chip.setMinHeight(dp(32));
+        pad(chip, 10, 4);
+        chip.setBackground(theme.ripple(theme.accentSoft, dp(12), 0, 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.rightMargin = dp(6);
+        chip.setLayoutParams(lp);
+        chip.setOnClickListener(v -> listScroll.post(() -> listScroll.smoothScrollTo(0, rowViews[targetIdx].getTop())));
+      }
+      controls.addView(jumpScroll, -1, -2);
+    }
+    gap(controls, 4);
+    label(controls, "点文字修改，箭头调序；可随时恢复自动提取", 12, theme.muted);
+    gap(list, 12);
   }
 
   void editor(Recipe r, String summary, String[] child) {
     draft = r;
     boolean tip = child == null && r.isTip();
+    boolean canLearn = tip || child != null || r.children().isEmpty();
     imageHistory.clear();
     Runnable quit =
         () ->
@@ -2864,6 +2981,8 @@ public class Main extends Activity {
                     (d, w) -> {
                       draft = null;
                       imageHistory.clear();
+                      openEditorPhotos = null;
+                      syncEditorPhotos = null;
                       if (videoPreview == r) {
                         videoPreview = null;
                         r.clean(true);
@@ -2882,16 +3001,153 @@ public class Main extends Activity {
                     })
                 .show();
     LinearLayout layout = box(null, false);
+    layout.setFocusableInTouchMode(true);
     LinearLayout head = box(layout, true);
-    pad(head, 12, 6);
-    action(head, "取消", false, quit);
-    grow(label(head, tip ? "  编辑技巧" : "  编辑菜谱", 19, theme.ink));
-    ScrollView scroll = new ScrollView(this);
-    layout.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    pad(head, 10, 6);
+    TextView cancelBtn = action(head, "取消", false, quit);
+    cancelBtn.setSingleLine();
+    pad(cancelBtn, 10, 8);
+    head.addView(new Space(this), dp(6), 1);
+    TextView headTitle = label(head, tip ? "编辑技巧" : "编辑菜谱", 19, theme.ink);
+    headTitle.setSingleLine();
+    headTitle.setEllipsize(TextUtils.TruncateAt.END);
+    grow(headTitle);
+    boolean[] learnOn = {false}, learnHinted = {false};
+    TextView learnBtn;
+    if (canLearn) {
+      head.addView(new Space(this), dp(6), 1);
+      learnBtn = label(head, "学习", 14, theme.body);
+      learnBtn.setSingleLine();
+      learnBtn.setGravity(Gravity.CENTER);
+      learnBtn.setMinHeight(dp(46));
+      pad(learnBtn, 10, 8);
+      learnBtn.setTypeface(Typeface.DEFAULT_BOLD);
+    } else learnBtn = null;
+    Runnable refreshLearn = () -> {
+      if (learnBtn == null) return;
+      boolean on = learnOn[0];
+      learnBtn.setText(on ? "✓ 学习" : "学习");
+      learnBtn.setTextColor(on ? Color.WHITE : theme.body);
+      learnBtn.setSelected(on);
+      learnBtn.setContentDescription(on ? "学习已开启，点击关闭" : "学习已关闭，点击开启");
+      int green = theme.dark ? 0xff2E7D52 : 0xff286047;
+      learnBtn.setBackground(on
+          ? theme.ripple(green, dp(15), 0, 0)
+          : theme.ripple(theme.surface, dp(15), theme.border, dp(1)));
+    };
+    java.util.function.Consumer<Boolean> setLearn = on -> {
+      learnOn[0] = on;
+      refreshLearn.run();
+    };
+    if (learnBtn != null) {
+      refreshLearn.run();
+      learnBtn.setOnClickListener(v -> {
+        setLearn.accept(!learnOn[0]);
+        if (learnOn[0]) say("仅用于识别纠错，个人调整请关闭；会保留原文和图片文字");
+      });
+    }
+    Runnable onManualEdit = () -> {
+      if (canLearn && !learnOn[0] && !learnHinted[0]) {
+        learnHinted[0] = true;
+        Toast.makeText(this, "可点顶部「学习」记录本次纠错", Toast.LENGTH_SHORT).show();
+      }
+    };
+    LinearLayout tabBar = box(layout, true);
+    pad(tabBar, 12, 4);
+    View tabLine = new View(this);
+    tabLine.setBackgroundColor(theme.divider);
+    layout.addView(tabLine, -1, dp(1));
+    FrameLayout contentHost = new FrameLayout(this);
+    layout.addView(contentHost, new LinearLayout.LayoutParams(-1, 0, 1));
+    ScrollView basicScroll = new ScrollView(this);
     page = box(null, false);
-    scroll.addView(page);
-    pad(page, 17, 8);
+    basicScroll.addView(page);
+    pad(page, 17, 10);
     page.setFocusableInTouchMode(true);
+    contentHost.addView(basicScroll, -1, -1);
+    String[] tabNames = tip ? new String[] {"基本信息", "要点", "配图"}
+        : !canLearn ? new String[] {"基本信息", "配图"}
+        : new String[] {"基本信息", "食材", "步骤", "配图"};
+    int photoIdx = tabNames.length - 1;
+    View[] panels = new View[tabNames.length];
+    panels[0] = basicScroll;
+    LinearLayout tipControls = null, tipList = null;
+    ScrollView tipScroll = null;
+    LinearLayout foodControls = null, foodList = null, stepControls = null, stepList = null;
+    ScrollView foodScroll = null, stepScroll = null;
+    if (tip) {
+      LinearLayout tipPanel = box(null, false);
+      tipControls = box(tipPanel, false);
+      pad(tipControls, 17, 8);
+      View d = new View(this); d.setBackgroundColor(theme.divider); tipPanel.addView(d, -1, dp(1));
+      tipScroll = new ScrollView(this);
+      tipList = box(null, false);
+      tipScroll.addView(tipList);
+      pad(tipList, 17, 4);
+      tipPanel.addView(tipScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+      contentHost.addView(tipPanel, -1, -1);
+      panels[1] = tipPanel;
+    } else if (canLearn) {
+      LinearLayout foodPanel = box(null, false);
+      foodControls = box(foodPanel, false);
+      pad(foodControls, 17, 8);
+      View fd = new View(this); fd.setBackgroundColor(theme.divider); foodPanel.addView(fd, -1, dp(1));
+      foodScroll = new ScrollView(this);
+      foodList = box(null, false);
+      foodScroll.addView(foodList);
+      pad(foodList, 17, 4);
+      foodPanel.addView(foodScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+      contentHost.addView(foodPanel, -1, -1);
+      panels[1] = foodPanel;
+      LinearLayout stepPanel = box(null, false);
+      stepControls = box(stepPanel, false);
+      pad(stepControls, 17, 8);
+      View sd = new View(this); sd.setBackgroundColor(theme.divider); stepPanel.addView(sd, -1, dp(1));
+      stepScroll = new ScrollView(this);
+      stepList = box(null, false);
+      stepScroll.addView(stepList);
+      pad(stepList, 17, 4);
+      stepPanel.addView(stepScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+      contentHost.addView(stepPanel, -1, -1);
+      panels[2] = stepPanel;
+    }
+    ScrollView photoScroll = new ScrollView(this);
+    LinearLayout photoPage = box(null, false);
+    photoScroll.addView(photoPage);
+    pad(photoPage, 17, 10);
+    contentHost.addView(photoScroll, -1, -1);
+    panels[photoIdx] = photoScroll;
+    pics = box(photoPage, false);
+    pictureBar = box(layout, true);
+    pad(pictureBar, 12, 6);
+    TextView[] tabs = new TextView[tabNames.length];
+    int[] curTab = {0};
+    java.util.function.IntConsumer selectTab = index -> {
+      if (index < 0 || index >= panels.length) return;
+      if (index != 0 && curTab[0] == 0) layout.requestFocus();
+      curTab[0] = index;
+      for (int i = 0; i < panels.length; i++) {
+        boolean on = i == index;
+        panels[i].setVisibility(on ? View.VISIBLE : View.GONE);
+        tabs[i].setSelected(on);
+        tabs[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        tabs[i].setTextColor(on ? theme.accent : theme.muted);
+        bg(tabs[i], on ? theme.accentSoft : Color.TRANSPARENT, 14);
+      }
+      pictureBar.setVisibility(index == photoIdx || !selectedImages.isEmpty() ? View.VISIBLE : View.GONE);
+    };
+    for (int i = 0; i < tabNames.length; i++) {
+      int idx = i;
+      TextView tab = label(tabBar, tabNames[i], 14, theme.muted);
+      tab.setSingleLine();
+      tab.setEllipsize(TextUtils.TruncateAt.END);
+      tab.setGravity(Gravity.CENTER);
+      tab.setMinHeight(dp(40));
+      pad(tab, 4, 6);
+      grow(tab);
+      tab.setOnClickListener(v -> selectTab.accept(idx));
+      tabs[i] = tab;
+    }
     show(layout, quit);
     page.requestFocus();
     if (!summary.isEmpty()) {
@@ -2967,39 +3223,46 @@ public class Main extends Activity {
     String key = child == null ? "" : child[4];
     Map<String, List<String[]>> foods = new HashMap<>(r.foods), steps = new HashMap<>(r.steps);
     Learning.Draft foodSample = new Learning.Draft(), stepSample = new Learning.Draft(), tipSample = new Learning.Draft();
-    CheckBox learn = new CheckBox(this);
+    List<String> tipBaseImages = new ArrayList<>(r.images);
     if (tip) {
-      label(page, "点文字修改，箭头调序。手动调整后保存生效，可随时恢复自动提取。", 14, theme.muted);
-      learn.setText("用于学习 · 本次是识别纠错");
-      learn.setTextColor(theme.accent);
-      page.addView(learn);
-      label(page, "个人调整请勿勾选。勾选且实际修改并保存后，记录要点前后、原文、图片文字与图片来源，仅调序不记录。", 13, theme.muted);
-      tipPointRows(box(page, false), tipPointsRef, tipSample);
-    } else if (child == null && !r.children().isEmpty()) {
+      tipPointRows(tipControls, tipList, tipScroll, tipPointsRef, tipBaseImages, tipSample, onManualEdit);
+    } else if (!canLearn) {
       label(page, "要调整食材和步骤，请进入合集内对应菜品的详情，点「编辑」。", 14, theme.muted);
     } else {
-      if (child != null) label(page, "仅修改：" + child[0], 17, theme.accent);
-      label(page, "点文字修改，箭头调序。用量按原人数填写，保存后生效。", 14, theme.muted);
-      learn.setText("用于学习 · 本次是识别纠错");
-      learn.setTextColor(theme.accent);
-      page.addView(learn);
-      label(page, "个人配方请勿勾选。勾选后保留本次纠错及识别时的原文和图片文字，供其他菜谱参考。", 13, theme.muted);
-      correctionRows(box(page, false), key, true, foods, child, foodSample);
-      correctionRows(box(page, false), key, false, steps, child, stepSample);
+      correctionRows(foodControls, foodList, foodScroll, key, true, foods, child, foodSample, onManualEdit);
+      correctionRows(stepControls, stepList, stepScroll, key, false, steps, child, stepSample, onManualEdit);
     }
-    pics = box(page, false);
-    pictureBar = box(layout, true);
-    pad(pictureBar, 12, 6);
-    action(head, "保存", true, () -> {
+    final LinearLayout fTipControls = tipControls, fTipList = tipList;
+    final ScrollView fTipScroll = tipScroll;
+    List<String> lastTipImages = new ArrayList<>(r.images);
+    openEditorPhotos = () -> {
+      selectTab.accept(photoIdx);
+      photoScroll.post(() -> photoScroll.smoothScrollTo(0, 0));
+    };
+    syncEditorPhotos = () -> {
+      tabs[photoIdx].setText(draft.images.isEmpty() ? "配图" : "配图 " + draft.images.size());
+      pictureBar.setVisibility(curTab[0] == photoIdx || !selectedImages.isEmpty() ? View.VISIBLE : View.GONE);
+      if (tip && !lastTipImages.equals(draft.images)) {
+        int y = fTipScroll.getScrollY();
+        lastTipImages.clear();
+        lastTipImages.addAll(draft.images);
+        tipPointRows(fTipControls, fTipList, fTipScroll, tipPointsRef, tipBaseImages, tipSample, onManualEdit);
+        afterLayout(fTipScroll, () -> fTipScroll.scrollTo(0, y));
+      }
+    };
+    head.addView(new Space(this), dp(6), 1);
+    TextView saveBtn = action(head, "保存", true, () -> {
       if (!selectedImages.isEmpty()) {
+        selectTab.accept(photoIdx);
         say("请先移除选中图片或取消勾选");
         return;
       }
       String t = name.getText().toString().trim();
       if (t.isEmpty()) {
+        selectTab.accept(0);
         name.requestFocus();
         name.setError(tip ? "请填写技巧标题" : "请填写菜名");
-        scroll.smoothScrollTo(0, 0);
+        basicScroll.post(() -> basicScroll.smoothScrollTo(0, 0));
         return;
       }
       if (r.url.isEmpty()) r.title = t;
@@ -3008,20 +3271,31 @@ public class Main extends Activity {
       r.tag = tag.getText().toString();
       if (tip) {
         List<Learning> samples = new ArrayList<>(r.lessons);
-        if (learn.isChecked()) tipSample.appendTip(samples, t, tipPointsRef[0]);
+        if (learnOn[0]) tipSample.appendTip(samples, t, tipPointsRef[0]);
+        int added = samples.size() - r.lessons.size();
+        List<String[]> savePoints = null;
+        if (tipPointsRef[0] != null) {
+          savePoints = new ArrayList<>(tipPointsRef[0].size());
+          for (String[] row : tipPointsRef[0]) {
+            String[] copy = row.clone();
+            if (copy.length >= 3) copy[2] = String.valueOf(mapTipImage(copy[2], tipBaseImages, r.images));
+            savePoints.add(copy);
+          }
+        }
         try {
-          r.saveTipEdits(tipPointsRef[0], samples, r.decisions);
+          r.saveTipEdits(savePoints, samples, r.decisions);
           markBookDirty();
         } catch (Recipe.TooLarge e) {
-          if (samples.size() == r.lessons.size()) say(e.getMessage());
+          if (added == 0) say(e.getMessage());
           else theme.dialog(this).setTitle("加入学习后超过 4 MB")
-              .setMessage("本次尚未保存。可取消勾选「用于学习」后再次保存，已有学习历史不变。")
-              .setNegativeButton("继续编辑", null).setPositiveButton("取消勾选", (d, w) -> learn.setChecked(false)).show();
+              .setMessage("本次尚未保存。可关闭顶部「学习」后再次保存，已有学习历史不变。")
+              .setNegativeButton("继续编辑", null).setPositiveButton("关闭学习", (d, w) -> setLearn.accept(false)).show();
           return;
         } catch (Exception e) {
           say("保存失败，请检查存储空间后重试");
           return;
         }
+        if (added > 0) say("已加入学习中心");
         videoPreview = null;
         draft = null;
         imageHistory.clear();
@@ -3039,30 +3313,35 @@ public class Main extends Activity {
         return;
       }
       List<Learning> samples = new ArrayList<>(r.lessons);
-      if (learn.isChecked()) {
+      if (learnOn[0]) {
         String title = child == null ? r.name() : child[0];
         foodSample.append(samples, key, true, title, foods.get(key));
         stepSample.append(samples, key, false, title, steps.get(key));
       }
+      int added = samples.size() - r.lessons.size();
       try {
         r.saveEdits(foods, steps, samples, r.decisions);
         markBookDirty();
       } catch (Recipe.TooLarge e) {
-        if (samples.size() == r.lessons.size()) say(e.getMessage());
+        if (added == 0) say(e.getMessage());
         else theme.dialog(this).setTitle("加入学习后超过 4 MB")
-            .setMessage("本次尚未保存。可取消勾选「用于学习」后再次保存，已有学习历史不变。")
-            .setNegativeButton("继续编辑", null).setPositiveButton("取消勾选", (d, w) -> learn.setChecked(false)).show();
+            .setMessage("本次尚未保存。可关闭顶部「学习」后再次保存，已有学习历史不变。")
+            .setNegativeButton("继续编辑", null).setPositiveButton("关闭学习", (d, w) -> setLearn.accept(false)).show();
         return;
       } catch (Exception e) {
         say("保存失败，请检查存储空间后重试");
         return;
       }
+      if (added > 0) say("已加入学习中心");
       videoPreview = null;
       draft = null;
       imageHistory.clear();
       if (selected == null) detail(r);
       else detail(r, selected, () -> detail(r), false, "");
     });
+    saveBtn.setSingleLine();
+    pad(saveBtn, 10, 8);
+    selectTab.accept(0);
     refresh();
   }
 
@@ -3074,21 +3353,30 @@ public class Main extends Activity {
         draft.images.removeAll(selectedImages);
         refresh();
       });
-      return;
-    }
-    grow(action(pictureBar, "配图 · " + draft.images.size(), false, () -> {
-      page.requestFocus();
-      ((ScrollView) page.getParent()).smoothScrollTo(0, pics.getTop());
-    }));
-    if (!imageHistory.isEmpty()) {
+    } else {
+      TextView countBtn = action(pictureBar, "配图 · " + draft.images.size(), false, () -> {
+        if (openEditorPhotos != null) openEditorPhotos.run();
+      });
+      countBtn.setSingleLine();
+      pad(countBtn, 8, 8);
+      grow(countBtn);
+      if (!imageHistory.isEmpty()) {
+        pictureBar.addView(new Space(this), dp(6), 1);
+        TextView undoBtn = action(pictureBar, "撤销上步", false, () -> {
+          draft.images = imageHistory.pop();
+          refresh();
+        });
+        undoBtn.setSingleLine();
+        pad(undoBtn, 8, 8);
+        grow(undoBtn);
+      }
       pictureBar.addView(new Space(this), dp(6), 1);
-      grow(action(pictureBar, "撤销上步", false, () -> {
-        draft.images = imageHistory.pop();
-        refresh();
-      }));
+      TextView addBtn = action(pictureBar, "添加图片", true, this::pick);
+      addBtn.setSingleLine();
+      pad(addBtn, 8, 8);
+      grow(addBtn);
     }
-    pictureBar.addView(new Space(this), dp(6), 1);
-    grow(action(pictureBar, "添加图片", true, this::pick));
+    if (syncEditorPhotos != null) syncEditorPhotos.run();
   }
 
   void refresh() {
@@ -3611,7 +3899,7 @@ public class Main extends Activity {
     label(page, samples + " 份样本" + (tipSamples == 0 ? "" : "（菜谱 " + (samples - tipSamples) + " · 技巧 " + tipSamples + "）")
         + " · " + sources.size() + " 个来源", 19, theme.ink);
     label(page, "建议已采纳 " + used + " 条 · 已忽略 " + ignored + " 条", 16, theme.accent);
-    label(page, "详情可确认识别正确，编辑菜谱或技巧时可勾选「用于学习」提交纠错（技巧仅调序不记录）。每篇按新到旧排列。相同来源只计一票，有冲突的改写不建议套用；技巧纠错不会混入菜谱建议或食材模型。", 14, theme.muted);
+    label(page, "详情可确认识别正确，编辑菜谱或技巧时可开启顶部「学习」提交纠错（技巧仅调序不记录）。每篇按新到旧排列。相同来源只计一票，有冲突的改写不建议套用；技巧纠错不会混入菜谱建议或食材模型。", 14, theme.muted);
     action(page, "导出训练数据", false, this::pickTraining);
     gap(page, 12);
     for (Recipe r : book) for (int i = r.lessons.size() - 1; i >= 0; i--) {
