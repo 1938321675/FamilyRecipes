@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 45,
-    "versionName": "0.9.15",
+    "versionCode": 46,
+    "versionName": "0.9.16",
     "date": "2026-12-29",
-    "notes": "新增做饭技巧功能：支持首页菜谱/技巧分段、链接与文字自动识别、手绘图 OCR 增强、要点编辑与互转，以及菜谱详情和做菜步骤自动关联提醒",
-    "size": 10419344,
-    "sha256": "72feaaa4c0bbe70bf90673812eeb90db723ab65088e29c9929bc3fbb67e26473",
+    "notes": "大幅优化小红书手绘图文卡片的本地文字识别：自动剔除插画、边框与下划线干扰，补全漏识条目，并过滤乱码续行与单字碎片",
+    "size": 10419347,
+    "sha256": "1d736bf33606ee2570ecf35ff34357b7f523910161ca5023ef3e223fc723185a",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.15/FamilyRecipes-0.9.15.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.16/FamilyRecipes-0.9.16.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 45,
+      "versionName": "0.9.15",
+      "date": "2026-12-29",
+      "notes": "新增做饭技巧功能：支持首页菜谱/技巧分段、链接与文字自动识别、手绘图 OCR 增强、要点编辑与互转，以及菜谱详情和做菜步骤自动关联提醒",
+      "size": 10419344,
+      "sha256": "72feaaa4c0bbe70bf90673812eeb90db723ab65088e29c9929bc3fbb67e26473",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.15/FamilyRecipes-0.9.15.apk"
+      ]
+    },
     {
       "versionCode": 44,
       "versionName": "0.9.14",
