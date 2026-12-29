@@ -233,6 +233,8 @@ final class FoodModel {
     }
     JSONArray rules = pkg.optJSONArray("rules");
     parseRules(rules);
+    if (!saved.has("model") && rules.length() == 0)
+      throw new IllegalArgumentException("模型包不包含食材模型或纠错规则");
     saved.put("rules", rules);
     return saved;
   }

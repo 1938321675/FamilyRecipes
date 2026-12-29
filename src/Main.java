@@ -2842,17 +2842,70 @@ public class Main extends Activity {
     editor(r, summary, null);
   }
 
-  private void editTipPoint(List<String[]> rows, int index,
+  private void previewTipImage(int imgIdx) {
+    if (draft == null || imgIdx < 0 || imgIdx >= draft.images.size()) { say("关联图片已不存在"); return; }
+    Bitmap b = draft.bitmap(imgIdx, 2600);
+    if (b == null) { say("图" + (imgIdx + 1) + " 关联图片已缺失或无法读取"); return; }
+    LinearLayout box = box(null, false);
+    pad(box, 6, 4);
+    ZoomImage image = new ZoomImage(b, null, null);
+    int h = Math.max(dp(260), Math.round(getResources().getDisplayMetrics().heightPixels * 0.62f));
+    box.addView(image, new LinearLayout.LayoutParams(-1, h));
+    TextView hint = label(box, "双指缩放或移动，放大后可单指拖动，双击放大或还原", 12, theme.muted);
+    hint.setGravity(Gravity.CENTER);
+    pad(hint, 4, 6);
+    AlertDialog viewer = theme.dialog(this).setTitle("图" + (imgIdx + 1)).setView(box)
+        .setPositiveButton("关闭", null).create();
+    viewer.setOnDismissListener(d -> { image.setImageDrawable(null); if (!b.isRecycled()) b.recycle(); });
+    viewer.show();
+  }
+
+  private void editTipPoint(List<String[]> rows, int index, int imgIdx,
       java.util.function.Consumer<Boolean> changed, Learning.Draft sample) {
     boolean add = index == rows.size();
     String[] old = add ? new String[] {"", "", "-1"} : rows.get(index);
+    ScrollView scroll = new ScrollView(this);
     LinearLayout form = box(null, false);
     pad(form, 16, 8);
+    scroll.addView(form);
+    final Bitmap[] previewBmp = {null};
+    final ImageView[] previewView = {null};
+    if (!add && imgIdx >= 0 && imgIdx < draft.images.size()) {
+      Bitmap b = draft.bitmap(imgIdx, 900);
+      if (b != null) {
+        previewBmp[0] = b;
+        LinearLayout picCard = box(form, false);
+        bg(picCard, theme.accentSoft, 10);
+        pad(picCard, 6, 6);
+        ImageView img = new ImageView(this);
+        previewView[0] = img;
+        img.setAdjustViewBounds(true);
+        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setMaxHeight(dp(180));
+        img.setImageBitmap(b);
+        img.setContentDescription("图" + (imgIdx + 1) + "，点击放大查看");
+        picCard.addView(img, -1, -2);
+        TextView tip = label(picCard, "图" + (imgIdx + 1) + " · 点击放大查看", 12, theme.accent);
+        tip.setGravity(Gravity.CENTER);
+        pad(tip, 2, 4);
+        picCard.setOnClickListener(v -> previewTipImage(imgIdx));
+        gap(form, 8);
+      } else {
+        label(form, "图" + (imgIdx + 1) + " 关联图片已缺失或无法读取，仍可继续编辑。", 13, theme.warm);
+        gap(form, 6);
+      }
+    }
     EditText first = input(form, "主题词（可选），如 蚝油、火候", old[0], false);
     EditText second = input(form, "要点说明", old[1], true);
     second.setMaxLines(6);
     AlertDialog dialog = theme.dialog(this).setTitle(add ? "添加要点" : "修改要点")
-        .setView(form).setNegativeButton("取消", null).setPositiveButton("确定", null).show();
+        .setView(scroll).setNegativeButton("取消", null).setPositiveButton("确定", null).create();
+    dialog.setOnDismissListener(d -> {
+      if (previewView[0] != null) previewView[0].setImageDrawable(null);
+      if (previewBmp[0] != null && !previewBmp[0].isRecycled()) previewBmp[0].recycle();
+    });
+    if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    dialog.show();
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
       String a = first.getText().toString().trim(), b = second.getText().toString().trim();
       if (a.isEmpty() && b.isEmpty()) {
@@ -2912,7 +2965,7 @@ public class Main extends Activity {
       afterLayout(listScroll, () -> listScroll.scrollTo(0, y));
     });
     TextView addBtn = action(controls, "＋ 添加要点", false,
-        () -> editTipPoint(rows, rows.size(), edited, sample));
+        () -> editTipPoint(rows, rows.size(), -1, edited, sample));
     addBtn.setMinHeight(dp(40));
     pad(addBtn, 12, 6);
     Map<Integer, Integer> firstByImg = new TreeMap<>();
@@ -2925,14 +2978,27 @@ public class Main extends Activity {
       rowViews[i] = line;
       String text = (row[0].isEmpty() ? "" : row[0] + "：") + row[1];
       int imgIdx = mapTipImage(row.length > 2 ? row[2] : "-1", manual ? baseImages : draft.images, draft.images);
-      if (imgIdx >= 0 && imgIdx < draft.images.size()) {
-        text += "  [图" + (imgIdx + 1) + "]";
-        if (!firstByImg.containsKey(imgIdx)) firstByImg.put(imgIdx, i);
-      }
+      if (imgIdx >= 0 && imgIdx < draft.images.size() && !firstByImg.containsKey(imgIdx))
+        firstByImg.put(imgIdx, i);
       TextView item = label(line, (i + 1) + ". " + text, 15, theme.ink);
       grow(item);
       pad(item, 4, 10);
-      item.setOnClickListener(v -> editTipPoint(rows, n, edited, sample));
+      item.setOnClickListener(v -> editTipPoint(rows, n, imgIdx, edited, sample));
+      if (imgIdx >= 0 && imgIdx < draft.images.size()) {
+        TextView imgChip = label(line, "图" + (imgIdx + 1), 12, theme.accent);
+        imgChip.setSingleLine();
+        imgChip.setGravity(Gravity.CENTER);
+        imgChip.setMinWidth(dp(34));
+        imgChip.setMinHeight(dp(32));
+        pad(imgChip, 7, 4);
+        imgChip.setBackground(theme.ripple(theme.accentSoft, dp(10), 0, 0));
+        imgChip.setContentDescription("查看图" + (imgIdx + 1) + "原图");
+        imgChip.setOnClickListener(v -> previewTipImage(imgIdx));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.leftMargin = dp(4);
+        lp.rightMargin = dp(2);
+        imgChip.setLayoutParams(lp);
+      }
       TextView up = icon(line, "↑", "上移");
       TextView down = icon(line, "↓", "下移");
       if (n == 0) up.setVisibility(View.INVISIBLE);
@@ -3395,7 +3461,7 @@ public class Main extends Activity {
       label(pics, "暂无配图，可直接保存或添加图片。", 15, theme.muted);
       return;
     }
-    label(pics, "首张为封面 · 点图勾选，移除后保存生效", 14, theme.muted);
+    label(pics, "首张为封面 · 点图看大图，勾选可移除（保存后生效）", 14, theme.muted);
     for (int i = 0; i < r.images.size(); i++) {
       int n = i;
       String file = r.images.get(i);
@@ -3404,6 +3470,9 @@ public class Main extends Activity {
       pad(row, 6, 6);
       theme.applyCard(row, dp(14), dp(1), 0);
       thumb(row, r, i);
+      View pic = row.getChildAt(row.getChildCount() - 1);
+      pic.setContentDescription("查看图" + (n + 1) + "原图");
+      pic.setOnClickListener(v -> previewTipImage(n));
       CheckBox check = new CheckBox(this);
       check.setText(i == 0 ? "封面" : String.valueOf(i + 1));
       check.setTextColor(theme.ink);
@@ -3777,6 +3846,7 @@ public class Main extends Activity {
   private JSONObject savedFoodModel;
   private volatile List<Learning.Rule> activeRules = Collections.emptyList();
   private File foodModelFile() { return new File(getFilesDir(), "food-model.json"); }
+  private File foodModelBackupFile() { return new File(getFilesDir(), "food-model.prev.json"); }
 
   private void syncActiveRules(JSONObject saved) {
     if (saved == null || !saved.optBoolean("enabled") || !saved.has("rules")) { activeRules = Collections.emptyList(); return; }
@@ -3784,38 +3854,69 @@ public class Main extends Activity {
     catch (Exception e) { activeRules = Collections.emptyList(); }
   }
 
+  private void atomicWriteJson(File file, JSONObject data) throws IOException {
+    File temp = new File(getFilesDir(), file.getName() + ".tmp");
+    try {
+      Files.write(temp.toPath(), data.toString().getBytes("UTF-8"));
+      Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } finally { temp.delete(); }
+  }
+
+  private JSONObject readModelFile(File file) throws Exception {
+    if (!file.exists()) return null;
+    JSONObject saved = new JSONObject(new String(Files.readAllBytes(file.toPath()), "UTF-8"));
+    if (saved.has("rules") || FoodModel.PKG_FORMAT.equals(saved.opt("format"))) {
+      JSONObject normalized = new JSONObject().put("format", FoodModel.PKG_FORMAT)
+          .put("version", saved.get("version")).put("rules", saved.getJSONArray("rules"));
+      if (saved.has("model") && !saved.isNull("model")) normalized.put("food", saved.getJSONObject("model"));
+      FoodModel.validatePackage(normalized);
+    } else FoodModel.validate(saved.getJSONObject("model"));
+    return saved;
+  }
+
   private JSONObject loadFoodModel() throws Exception {
     if (savedFoodModel == null && foodModelFile().exists()) {
-      JSONObject saved = new JSONObject(new String(Files.readAllBytes(foodModelFile().toPath()), "UTF-8"));
-      if (saved.has("rules") || FoodModel.PKG_FORMAT.equals(saved.opt("format"))) {
-        JSONObject normalized = new JSONObject().put("format", FoodModel.PKG_FORMAT)
-            .put("version", saved.get("version")).put("rules", saved.getJSONArray("rules"));
-        if (saved.has("model") && !saved.isNull("model")) normalized.put("food", saved.getJSONObject("model"));
-        FoodModel.validatePackage(normalized);
-      } else FoodModel.validate(saved.getJSONObject("model"));
-      savedFoodModel = saved;
-      syncActiveRules(saved);
+      savedFoodModel = readModelFile(foodModelFile());
+      syncActiveRules(savedFoodModel);
     }
     return savedFoodModel;
   }
 
-  private void saveFoodModel(JSONObject entry, boolean enabled) {
+  private void saveFoodModel(JSONObject entry, boolean enabled) { saveFoodModel(entry, enabled, false); }
+
+  private void saveFoodModel(JSONObject entry, boolean enabled, boolean backupPrev) {
     runBusy("正在更新模型…", "更新失败，原模型未变", true, p -> {
-      File file = foodModelFile();
+      File file = foodModelFile(), prevFile = foodModelBackupFile();
       if (entry == null) {
-        Files.deleteIfExists(file.toPath());
-        savedFoodModel = null;
-        activeRules = Collections.emptyList();
+        Files.deleteIfExists(file.toPath()); Files.deleteIfExists(prevFile.toPath());
+        savedFoodModel = null; activeRules = Collections.emptyList();
       } else {
+        if (backupPrev) {
+          JSONObject current = null;
+          try { current = readModelFile(file); } catch (Exception ignored) {}
+          if (current != null) atomicWriteJson(prevFile, current);
+        }
         JSONObject saved = new JSONObject(entry.toString()).put("enabled", enabled);
-        File temp = new File(getFilesDir(), "food-model.tmp");
-        try {
-          Files.write(temp.toPath(), saved.toString().getBytes("UTF-8"));
-          Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally { temp.delete(); }
+        atomicWriteJson(file, saved);
         savedFoodModel = saved;
         syncActiveRules(saved);
       }
+      return this::learningCenter;
+    });
+  }
+
+  private void rollbackFoodModel() {
+    runBusy("正在回退上一版…", "回退失败，原模型未变", true, p -> {
+      JSONObject prev = readModelFile(foodModelBackupFile());
+      if (prev == null) throw new IOException("没有可回退的上一版模型");
+      JSONObject current = null;
+      try { current = readModelFile(foodModelFile()); } catch (Exception ignored) {}
+      boolean keepEnabled = current != null ? current.optBoolean("enabled", true) : true;
+      JSONObject restored = new JSONObject(prev.toString()).put("enabled", keepEnabled);
+      if (current != null) atomicWriteJson(foodModelBackupFile(), current);
+      else Files.deleteIfExists(foodModelBackupFile().toPath());
+      atomicWriteJson(foodModelFile(), restored);
+      savedFoodModel = restored; syncActiveRules(restored);
       return this::learningCenter;
     });
   }
@@ -3852,22 +3953,37 @@ public class Main extends Activity {
     return total == 0 ? "无数据" : String.format(Locale.CHINA, "%.1f%%", 100.0 * hits / total);
   }
 
-  private JSONObject importFoodModel(Uri uri) throws Exception {
-    if (!"content".equals(uri.getScheme())) throw new IOException("请用文件选择器选择本机 JSON 文件");
-    byte[] bytes;
+  private JSONObject parseModelBytes(byte[] bytes, boolean requirePkg) throws Exception {
     JSONObject raw;
     try {
-      bytes = Import.read(getContentResolver().openInputStream(uri), FoodModel.MAX_PKG);
       JSONTokener json = new JSONTokener(new String(bytes, "UTF-8"));
       raw = new JSONObject(json);
       if (json.nextClean() != 0) throw new IOException();
     } catch (Exception | StackOverflowError e) {
-      throw new IOException("无法读取模型，请选择不超过 4 MB 的有效 JSON 文件");
+      throw new IOException("模型 JSON 损坏或格式无效");
     }
     if (FoodModel.PKG_FORMAT.equals(raw.opt("format"))) return FoodModel.validatePackage(raw);
+    if (requirePkg) throw new IOException("云端模型包格式不是 recipe-model-v1");
     if (bytes.length > FoodModel.MAX_FOOD) throw new IOException("旧版食材模型超过 2 MB 上限");
     FoodModel.validate(raw);
     return new JSONObject().put("model", raw);
+  }
+
+  private JSONObject importFoodModel(Uri uri) throws Exception {
+    if (!"content".equals(uri.getScheme())) throw new IOException("请用文件选择器选择本机 JSON 文件");
+    byte[] bytes;
+    try { bytes = Import.read(getContentResolver().openInputStream(uri), FoodModel.MAX_PKG); }
+    catch (Exception e) { throw new IOException("无法读取模型，请选择不超过 4 MB 的有效 JSON 文件"); }
+    return parseModelBytes(bytes, false);
+  }
+
+  private void showModelPreview(String title, JSONObject entry, JSONObject current, String btnText) {
+    boolean dropFood = current != null && current.optJSONObject("model") != null && entry.optJSONObject("model") == null;
+    String note = dropFood
+        ? "\n\n注意：新包不含食材模型，替换后将移除当前旧食材模型（可回退上一版）。规则仅作详情建议，需手动采纳。"
+        : "\n\n保存后将启用并整包替换当前模型（自动备份上一有效版本供回退）。规则仅作详情建议，需手动采纳。";
+    theme.dialog(this).setTitle(title).setMessage(modelEntrySummary(entry) + note)
+        .setNegativeButton("取消", null).setPositiveButton(btnText, (d, w) -> saveFoodModel(entry, true, true)).show();
   }
 
   private void previewFoodModel(Uri uri) {
@@ -3880,12 +3996,77 @@ public class Main extends Activity {
         FoodModel.validate(model);
         entry = new JSONObject().put("model", model);
       } else entry = importFoodModel(uri);
-      String note = entry.has("rules")
-          ? "\n\n保存后将启用并替换已有内容；食材模型仅提示疑似误提，步骤/技巧规则仅在详情建议且需手动采纳。"
-          : "\n\n保存后将启用新模型并替换已有内容，仅提示疑似误提的食材。";
-      return () -> theme.dialog(this).setTitle(task + (entry.has("rules") ? " · 统一模型包" : " · 食材模型"))
-          .setMessage(modelEntrySummary(entry) + note)
-          .setNegativeButton("取消", null).setPositiveButton("保存并启用", (d, w) -> saveFoodModel(entry, true)).show();
+      JSONObject current = null;
+      try { current = loadFoodModel(); } catch (Exception ignored) {}
+      JSONObject cur = current;
+      return () -> showModelPreview(task + (entry.has("rules") ? " · 统一模型包" : " · 食材模型"), entry, cur, "保存并启用");
+    });
+  }
+
+  private void openModelUpdate() {
+    if (busy) { say("正在处理，请稍候"); return; }
+    LinearLayout panel = box(null, false); pad(panel, 20, 10);
+    EditText tokenInput = new EditText(this);
+    tokenInput.setSingleLine(true); tokenInput.setTextColor(theme.ink); tokenInput.setHintTextColor(theme.muted);
+    tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    tokenInput.setHint(cloudToken == null ? "输入仓库只读令牌" : "留空沿用当前内存令牌");
+    panel.addView(tokenInput, -1, -2);
+    label(panel, "检查目标：" + LearningCloud.REPO + "（" + LearningCloud.BRANCH + "/" + LearningCloud.MODEL_PATH
+        + "，核实私有）。\n需 Contents 只读权限（或复用上传令牌），仅存进程内存不落盘不记录。", 13, theme.muted);
+    AlertDialog d = theme.dialog(this).setTitle("检查模型更新").setView(panel)
+        .setNegativeButton("取消", null).setPositiveButton("检查更新", null).show();
+    d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+      String raw = tokenInput.getText().toString();
+      final String token;
+      try { token = raw.trim().isEmpty() && cloudToken != null ? cloudToken : LearningCloud.cleanToken(raw); }
+      catch (Exception e) { say(e.getMessage()); return; }
+      cloudToken = token; tokenInput.setText(""); d.dismiss();
+      startModelUpdate(token);
+    });
+  }
+
+  private void startModelUpdate(String token) {
+    busy = true;
+    java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+    java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection> connRef = new java.util.concurrent.atomic.AtomicReference<>();
+    cloudCancel = cancelled;
+    AlertDialog p = theme.dialog(this).setMessage("正在核实私有仓库并检查模型更新…").setCancelable(false)
+        .setNegativeButton("取消", (dg, w) -> {
+          cancelled.set(true);
+          java.net.HttpURLConnection c = connRef.get();
+          if (c != null) new Thread(() -> { try { c.disconnect(); } catch (Throwable ignored) {} }, "cloud-abort").start();
+        }).show();
+    worker.execute(() -> {
+      JSONObject entry = null, current = null; String statusMsg = null, err = null;
+      try {
+        String raw = LearningCloud.fetchLatestModel(token, cancelled, connRef::set);
+        if (cancelled.get() || Thread.currentThread().isInterrupted()) throw new IOException("已取消检查");
+        if (raw == null) statusMsg = "云端尚未发布模型。";
+        else {
+          try { entry = parseModelBytes(raw.getBytes("UTF-8"), true); }
+          catch (Exception e) { throw new IOException("云端模型包损坏或无效：" + e.getMessage()); }
+          try { current = loadFoodModel(); } catch (Exception ignored) {}
+          long remoteVer = entry.getLong("version"), localVer = current != null ? current.optLong("version", 0L) : 0L;
+          if (current != null && remoteVer <= localVer) {
+            statusMsg = "当前已是最新版本。\n\n" + modelEntrySummary(entry); entry = null;
+          }
+        }
+      } catch (Exception e) {
+        String msg = e.getMessage();
+        err = cancelled.get() ? "已取消检查" : (msg == null || msg.trim().isEmpty() ? "检查更新失败" : msg);
+      }
+      final JSONObject next = entry, cur = current; final String info = statusMsg, fail = err;
+      runOnUiThread(() -> {
+        if (cloudCancel == cancelled) cloudCancel = null;
+        busy = false;
+        if (isDestroyed()) return;
+        try { p.dismiss(); } catch (Exception ignored) {}
+        learningCenter();
+        if (cancelled.get()) { say("已取消检查，当前模型未变"); return; }
+        if (fail != null) { theme.dialog(this).setTitle("检查更新失败").setMessage(fail + "\n当前模型未变。").setPositiveButton("知道了", null).show(); return; }
+        if (next == null) { theme.dialog(this).setTitle("检查模型更新").setMessage(info).setPositiveButton("知道了", null).show(); return; }
+        showModelPreview("发现云端新模型", next, cur, "确认更新");
+      });
     });
   }
 
@@ -3894,7 +4075,8 @@ public class Main extends Activity {
     label(panel, "食材模型与纠错规则", 18, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
     label(panel, "离线使用。食材模型仅提示疑似误提；步骤/技巧规则仅作建议，需手动采纳。", 14, theme.muted);
     TextView status = label(panel, "正在读取模型…", 15, theme.accent);
-    action(panel, "在本机训练", true, () -> previewFoodModel(null));
+    action(panel, "检查模型更新", true, this::openModelUpdate);
+    action(panel, "在本机训练", false, () -> previewFoodModel(null));
     action(panel, "导入模型 JSON", false, () -> {
       Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
           .putExtra(Intent.EXTRA_LOCAL_ONLY, true).setType("*/*");
@@ -3904,15 +4086,21 @@ public class Main extends Activity {
     worker.execute(() -> {
       try {
         JSONObject saved = loadFoodModel();
+        JSONObject prev = null;
+        try { prev = readModelFile(foodModelBackupFile()); } catch (Exception ignored) {}
         boolean enabled = saved != null && saved.optBoolean("enabled");
         String summary = saved == null ? "尚未保存模型" : (enabled ? "已启用" : "已停用") + "\n" + modelEntrySummary(saved);
+        final JSONObject backup = prev;
         runOnUiThread(() -> {
           if (isDestroyed() || !panel.isAttachedToWindow()) return;
           status.setText(summary);
+          if (backup != null) action(panel, "回退上一版", false, () -> theme.dialog(this).setTitle("回退上一版")
+              .setMessage("回退到上一版并保留当前启停状态？\n\n" + modelEntrySummary(backup))
+              .setNegativeButton("取消", null).setPositiveButton("确认回退", (d, w) -> rollbackFoodModel()).show());
           if (saved == null) return;
-          action(panel, enabled ? "停用模型" : "启用模型", false, () -> saveFoodModel(saved, !enabled));
-          action(panel, "移除模型", false, () -> theme.dialog(this).setMessage("移除已保存的模型和规则？菜谱和学习样本将保留。")
-              .setNegativeButton("取消", null).setPositiveButton("移除", (d, w) -> saveFoodModel(null, false)).show());
+          action(panel, enabled ? "停用模型" : "启用模型", false, () -> saveFoodModel(saved, !enabled, false));
+          action(panel, "移除模型", false, () -> theme.dialog(this).setMessage("移除已保存的模型、规则及上一版备份？菜谱和学习样本将保留。")
+              .setNegativeButton("取消", null).setPositiveButton("移除", (d, w) -> saveFoodModel(null, false, false)).show());
         });
       } catch (Exception e) { runOnUiThread(() -> status.setText("模型无法读取，请重新训练或导入")); }
     });
@@ -4221,9 +4409,9 @@ public class Main extends Activity {
         busy = false;
         if (isDestroyed()) return;
         try { p.dismiss(); } catch (Exception ignored) {}
+        learningCenter();
         if (cancelled.get()) { say("已取消上传，同步状态未更新"); return; }
         if (failMsg != null) { theme.dialog(this).setTitle("云端上传失败").setMessage(failMsg + "\n同步状态未更新。").setPositiveButton("知道了", null).show(); return; }
-        learningCenter();
         theme.dialog(this).setTitle("已上传到私有仓库").setMessage(okMsg + "\n目标：" + LearningCloud.REPO).setPositiveButton("知道了", null).show();
       });
     });

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Recipe trainer",
-    "description": "Select Recipe trainer below the conversation composer to train on a phone export ZIP, review errors, test ingredients and save JSON for your phone. Processing stays in the browser and skips images. Insufficient samples prevent export."
+    "description": "Train and validate ingredient mistake models and step/tip rules from local ZIPs or the private repo snapshot, compare versions, download JSON, and publish cloud-trained bundles. Tokens stay in memory and clear on close."
   }
 }

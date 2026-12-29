@@ -12,6 +12,7 @@ import org.json.*;
 // 固定目标 GitHub 私有仓库请求与同步元数据工具；不持久化或记录令牌，不跟随重定向。
 final class LearningCloud {
   static final String REPO = "1938321675/FamilyRecipes-Learning", BRANCH = "main";
+  static final String MODEL_PATH = "models/latest.json";
   static final String API_ROOT = "https://api.github.com/repos/" + REPO;
   static final int MAX_ZIP = 12 * 1024 * 1024, MAX_JSON = 4 * 1024 * 1024;
   static final int MAX_JSON_TOTAL = 32 * 1024 * 1024;
@@ -85,15 +86,21 @@ final class LearningCloud {
     return body;
   }
 
-  static String errorMessage(int code) {
+  static String errorMessage(int code) { return errorMessage(code, "读写"); }
+  static String errorMessage(int code, String perm) {
     return code == 401 ? "令牌无效或已过期，请重新输入"
-        : code == 403 ? "权限不足（需该仓库 Contents 读写权限）或触发限流"
+        : code == 403 ? "权限不足（需该仓库 Contents " + perm + "权限）或触发限流"
         : code == 404 ? "未找到目标私有仓库或分支"
         : code == 409 || code == 422 ? "云端文件已变化或提交冲突，请重试"
         : "GitHub 请求失败（HTTP " + code + "）";
   }
 
   static Response request(String method, String subPath, byte[] body, String token,
+      int maxResp, Consumer<HttpURLConnection> connSink) throws IOException {
+    return request(method, subPath, body, "application/vnd.github+json", token, maxResp, connSink);
+  }
+
+  static Response request(String method, String subPath, byte[] body, String accept, String token,
       int maxResp, Consumer<HttpURLConnection> connSink) throws IOException {
     if (!"GET".equals(method) && !"PUT".equals(method)) throw new IOException("不支持的请求方法");
     String clean = cleanToken(token);
@@ -109,7 +116,7 @@ final class LearningCloud {
     try {
       c.setRequestMethod(method); c.setInstanceFollowRedirects(false); c.setUseCaches(false);
       c.setConnectTimeout(10000); c.setReadTimeout(30000);
-      c.setRequestProperty("Accept", "application/vnd.github+json");
+      c.setRequestProperty("Accept", accept);
       c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
       c.setRequestProperty("User-Agent", "FamilyRecipes/1.0 (Android)");
       c.setRequestProperty("Authorization", "Bearer " + clean);
@@ -121,8 +128,22 @@ final class LearningCloud {
       int code = c.getResponseCode();
       if (code >= 300 && code < 400) throw new IOException("服务器返回重定向，已拒绝发送令牌");
       if (code < 200 || code >= 300) return new Response(code, "");
-      return new Response(code, new String(Import.read(c.getInputStream(), maxResp), StandardCharsets.UTF_8));
+      try { return new Response(code, new String(Import.read(c.getInputStream(), maxResp), StandardCharsets.UTF_8)); }
+      catch (IOException e) { throw new IOException("响应超过大小上限或读取中断"); }
     } finally { if (connSink != null) connSink.accept(null); c.disconnect(); }
+  }
+
+  static String fetchLatestModel(String token, AtomicBoolean cancelled, Consumer<HttpURLConnection> connSink) throws IOException {
+    checkCancel(cancelled);
+    Response repo = request("GET", "", null, "application/vnd.github+json", token, MAX_META, connSink);
+    if (repo.code != 200) throw new IOException(errorMessage(repo.code, "只读"));
+    verifyRepo(repo.body);
+    checkCancel(cancelled);
+    Response raw = request("GET", "/contents/" + MODEL_PATH + "?ref=" + BRANCH, null,
+        "application/vnd.github.raw", token, MAX_META, connSink);
+    if (raw.code == 404) return null;
+    if (raw.code != 200) throw new IOException(errorMessage(raw.code, "只读"));
+    return raw.body;
   }
 
   static void uploadDataset(String deviceId, byte[] zip, String token,

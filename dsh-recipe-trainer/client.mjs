@@ -396,7 +396,7 @@ function mergePacks(packs, {cloud = false, devices = 0} = {}) {
 
 const MiB = 1024 * 1024, MAX_PACK = 12 * MiB, MAX_CLOUD = 64 * MiB, MAX_JSON = 32 * MiB, MAX_PACKS = 32
 const GH_REPO = '1938321675/FamilyRecipes-Learning', GH_API = `https://api.github.com/repos/${GH_REPO}`
-const KNOWN_ISSUES = new Set(['limit', 'oversize', 'invalid', 'token', 'auth', 'forbidden', 'repo', 'redirect', 'path', 'network'])
+const KNOWN_ISSUES = new Set(['limit', 'oversize', 'invalid', 'token', 'auth', 'forbidden', 'repo', 'redirect', 'path', 'network', 'oldInvalid', 'verRollback', 'conflictPub', 'pubFail'])
 
 // 只读中央目录和指定 JSON；原图不进入解压流。兼容手机写出的数据描述符。
 async function readZip(file, signal, {cloud = false, budget = {json: 0, entries: 0}} = {}) {
@@ -517,22 +517,54 @@ async function readPack(file, signal) {
   return finish([await readZip(file, signal)], {cloud: false, devices: 0})
 }
 
-async function pullGithub(token, signal, fetchFn = fetch) {
+async function ghReq(token, path, accept, signal, fetchFn, opts = {}) {
   const tok = typeof token === 'string' ? token.trim() : ''
   if (!tok || /[\s\r\n]/.test(tok)) throw Error('token')
-  const req = async (path, accept) => {
-    if (!/^(|\/contents\/datasets(\/[0-9a-f]{32}\.zip)?\?ref=main)$/.test(path)) throw Error('path')
-    const res = await fetchFn(GH_API + path, {method: 'GET', redirect: 'error', cache: 'no-store', credentials: 'omit', signal,
-      headers: {Accept: accept, Authorization: `Bearer ${tok}`, 'X-GitHub-Api-Version': '2022-11-28'}})
-    if (res.redirected || (res.status >= 300 && res.status < 400)) throw Error('redirect')
-    if (res.status === 401 || res.status === 403) throw Error(res.status === 401 ? 'auth' : 'forbidden')
-    return res
-  }
-  const repoRes = await req('', 'application/vnd.github+json')
+  const method = opts.method || 'GET'
+  const okPath = method === 'PUT' ? path === '/contents/models/latest.json'
+    : /^(|\/contents\/(datasets(\/[0-9a-f]{32}\.zip)?|models(\/latest\.json)?)\?ref=main)$/.test(path)
+  if (!okPath) throw Error('path')
+  const headers = {Accept: accept, Authorization: `Bearer ${tok}`, 'X-GitHub-Api-Version': '2022-11-28'}
+  if (method === 'PUT') headers['Content-Type'] = 'application/json'
+  const res = await fetchFn(GH_API + path, {method, redirect: 'error', cache: 'no-store', credentials: 'omit', signal, headers,
+    ...(opts.body ? {body: opts.body} : {})})
+  if (res.redirected || (res.status >= 300 && res.status < 400)) throw Error('redirect')
+  if (res.status === 401 || res.status === 403) throw Error(res.status === 401 ? 'auth' : 'forbidden')
+  return res
+}
+
+async function ghRepoCheck(token, signal, fetchFn) {
+  const repoRes = await ghReq(token, '', 'application/vnd.github+json', signal, fetchFn)
   if (!repoRes.ok) throw Error('repo')
   const repo = await repoRes.json()
   if (!repo || repo.private !== true || repo.full_name !== GH_REPO) throw Error('repo')
-  const listRes = await req('/contents/datasets?ref=main', 'application/vnd.github+json')
+}
+
+async function readBody(res, signal, maxOne, state, maxTotal) {
+  const len = Number(res.headers?.get?.('content-length'))
+  if (Number.isFinite(len) && (len > maxOne || state.total + len > maxTotal)) throw Error('limit')
+  const chunks = []
+  let used = 0
+  if (res.body?.getReader) {
+    const reader = res.body.getReader()
+    try {
+      for (let r; !(r = await reader.read()).done;) {
+        signal.throwIfAborted()
+        if ((used += r.value.byteLength) > maxOne || (state.total += r.value.byteLength) > maxTotal) throw Error('limit')
+        chunks.push(r.value)
+      }
+    } finally { await reader.cancel().catch(() => {}) }
+  } else {
+    const buf = new Uint8Array(await res.arrayBuffer())
+    if ((used = buf.byteLength) > maxOne || (state.total += used) > maxTotal) throw Error('limit')
+    chunks.push(buf)
+  }
+  return {chunks, used}
+}
+
+async function pullGithub(token, signal, fetchFn = fetch) {
+  await ghRepoCheck(token, signal, fetchFn)
+  const listRes = await ghReq(token, '/contents/datasets?ref=main', 'application/vnd.github+json', signal, fetchFn)
   if (listRes.status === 404) return finish([], {cloud: true, devices: 0})
   if (!listRes.ok) throw Error('network')
   const list = await listRes.json()
@@ -547,35 +579,63 @@ async function pullGithub(token, signal, fetchFn = fetch) {
       (planned += item.size) > MAX_CLOUD || names.length >= MAX_PACKS) throw Error('limit')
     names.push(item.name)
   }
-  const budget = {json: 0, entries: 0}, packs = []
-  let downloaded = 0
+  const budget = {json: 0, entries: 0}, dl = {total: 0}, packs = []
   for (const name of names.sort()) {
     signal.throwIfAborted()
-    const res = await req(`/contents/datasets/${name}?ref=main`, 'application/vnd.github.raw')
+    const res = await ghReq(token, `/contents/datasets/${name}?ref=main`, 'application/vnd.github.raw', signal, fetchFn)
     if (!res.ok) throw Error('network')
-    const len = Number(res.headers?.get?.('content-length'))
-    if (Number.isFinite(len) && (len > MAX_PACK || downloaded + len > MAX_CLOUD)) throw Error('limit')
-    const chunks = []
-    let used = 0
-    if (res.body?.getReader) {
-      const reader = res.body.getReader()
-      try {
-        for (let r; !(r = await reader.read()).done;) {
-          signal.throwIfAborted()
-          if ((used += r.value.byteLength) > MAX_PACK || (downloaded += r.value.byteLength) > MAX_CLOUD) throw Error('limit')
-          chunks.push(r.value)
-        }
-      } finally { await reader.cancel().catch(() => {}) }
-    } else {
-      const buf = new Uint8Array(await res.arrayBuffer())
-      if ((used = buf.byteLength) > MAX_PACK || (downloaded += used) > MAX_CLOUD) throw Error('limit')
-      chunks.push(buf)
-    }
+    const {chunks, used} = await readBody(res, signal, MAX_PACK, dl, MAX_CLOUD)
     if (!used) throw Error('invalid')
     packs.push(await readZip(new Blob(chunks), signal, {cloud: true, budget}))
   }
   signal.throwIfAborted()
   return finish(packs, {cloud: true, devices: names.length})
+}
+
+async function publishGithub(bundle, token, signal, fetchFn = fetch) {
+  if (!bundle || typeof bundle !== 'object') throw Error('invalid')
+  const clean = {format: bundle.format, version: bundle.version, ...(bundle.food ? {food: bundle.food} : {}), rules: bundle.rules}
+  try { validateBundle(clean) } catch { throw Error('invalid') }
+  const bytes = new TextEncoder().encode(JSON.stringify(clean))
+  if (!bytes.byteLength || bytes.byteLength > 4 * MiB) throw Error('oversize')
+  await ghRepoCheck(token, signal, fetchFn)
+  let oldSha = null
+  const dirRes = await ghReq(token, '/contents/models?ref=main', 'application/vnd.github+json', signal, fetchFn)
+  if (dirRes.status !== 404) {
+    if (!dirRes.ok) throw Error('network')
+    const list = await dirRes.json()
+    if (!Array.isArray(list)) throw Error('invalid')
+    let entry = null
+    for (const item of list) {
+      if (!item || typeof item.name !== 'string' || typeof item.path !== 'string' ||
+        /[/\\]|\.\./.test(item.name) || item.path !== 'models/' + item.name) throw Error('path')
+      if (item.name === 'latest.json') entry = item
+    }
+    if (entry) {
+      if (entry.type !== 'file' || !isHex(entry.sha, 40) || !Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > 4 * MiB)
+        throw Error('oldInvalid')
+      oldSha = entry.sha
+      const rawRes = await ghReq(token, '/contents/models/latest.json?ref=main', 'application/vnd.github.raw', signal, fetchFn)
+      if (!rawRes.ok) throw Error('network')
+      const {chunks, used} = await readBody(rawRes, signal, 4 * MiB, {total: 0}, 4 * MiB)
+      if (!used) throw Error('oldInvalid')
+      let oldVer
+      try { oldVer = JSON.parse(await new Blob(chunks).text())?.version } catch { throw Error('oldInvalid') }
+      if (!Number.isSafeInteger(oldVer) || oldVer < 1) throw Error('oldInvalid')
+      if (clean.version <= oldVer) throw Error('verRollback')
+    }
+  }
+  signal.throwIfAborted()
+  let bin = ''
+  for (let i = 0; i < bytes.byteLength; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  const putRes = await ghReq(token, '/contents/models/latest.json', 'application/vnd.github+json', signal, fetchFn, {
+    method: 'PUT', body: JSON.stringify({message: `更新菜谱模型 v${clean.version}`, branch: 'main', content: btoa(bin), ...(oldSha ? {sha: oldSha} : {})})
+  })
+  if (putRes.status === 409 || putRes.status === 422) throw Error('conflictPub')
+  if (!putRes.ok) throw Error('pubFail')
+  const out = await putRes.json()
+  if (out?.content?.path !== 'models/latest.json' || !isHex(out?.content?.sha, 40)) throw Error('pubFail')
+  return {version: clean.version, sha: out.content.sha, replaced: Boolean(oldSha)}
 }
 
 window.__ModuleLoader__.load({
@@ -613,7 +673,14 @@ window.__ModuleLoader__.load({
       cmpRule: '规则对比', cmpAdd: '新增', cmpDel: '移除', cmpChg: '变更', cmpSame: '不变',
       cmpHit: '同批规则命中', cmpFood: '同批食材', cmpNone: '无食材模型',
       test: '输入食材名试判', risk: '误提分数', bad: '疑似误提', good: '未达误提阈值',
-      save: '下载食材模型 JSON', saveAll: '下载统一模型包 JSON'
+      save: '下载食材模型 JSON', saveAll: '下载统一模型包 JSON',
+      pub: '发布到 GitHub', pubConfirm: '确认发布', pubCancel: '取消', publishing: '正在发布 models/latest.json…',
+      pubHint: `发布令牌须仅对该私库授予细粒度 Contents 读写权限；仅存内存，取消或关闭即清空，不保存不记录。`,
+      pubToken: 'GitHub 细粒度读写发布令牌', pubFood: '含食材模型', pubYes: '是', pubNo: '否',
+      pubSummary: `目标：${GH_REPO}（main）models/latest.json。将整包覆盖线上文件，旧版本由 Git 提交历史保留。`,
+      pubOk: '已发布统一模型包，版本', pubFirst: '首次发布', pubReplaced: '已覆盖旧版本', pubAbort: '已取消等待；如请求已发出，请以仓库历史为准。',
+      oldInvalid: '线上已有模型无法解析或格式异常，已拒绝覆盖。', verRollback: '版本号低于或等于线上已有版本，已拒绝覆盖。',
+      conflictPub: '线上文件发生并发变更或校验冲突，请重新核对后再试。', pubFail: '发布失败，未更新成功，请检查权限与网络。'
     }
     const en = {
       title: 'Recipe trainer', close: 'Close', pick: 'Select training ZIP', pull: 'Pull from GitHub',
@@ -645,18 +712,27 @@ window.__ModuleLoader__.load({
       cmpRule: 'Rule diff', cmpAdd: 'Added', cmpDel: 'Removed', cmpChg: 'Changed', cmpSame: 'Same',
       cmpHit: 'Same-batch rule hits', cmpFood: 'Same-batch food', cmpNone: 'No food model',
       test: 'Test ingredient name', risk: 'Mistake score', bad: 'Possible mistake', good: 'Below threshold',
-      save: 'Download food model JSON', saveAll: 'Download unified bundle JSON'
+      save: 'Download food model JSON', saveAll: 'Download unified bundle JSON',
+      pub: 'Publish to GitHub', pubConfirm: 'Confirm publish', pubCancel: 'Cancel', publishing: 'Publishing models/latest.json…',
+      pubHint: 'Use a separate fine-grained token with Contents read/write access to this private repo only; kept in memory, cleared on cancel/close.',
+      pubToken: 'Fine-grained read/write publish token', pubFood: 'Includes food model', pubYes: 'Yes', pubNo: 'No',
+      pubSummary: `Target: ${GH_REPO} (main) models/latest.json. Full-file overwrite; prior versions remain in Git history.`,
+      pubOk: 'Published unified bundle, version', pubFirst: 'initial release', pubReplaced: 'replaced previous', pubAbort: 'Cancelled waiting; check repo history if already sent.',
+      oldInvalid: 'Existing remote model cannot be parsed; overwrite refused.', verRollback: 'Version is older than or equal to remote; overwrite refused.',
+      conflictPub: 'Remote file changed concurrently or conflict occurred. Review and retry.', pubFail: 'Publish failed. Nothing marked as published.'
     }
     function Trainer({t}) {
-      const dialog = useRef(null), picker = useRef(null), prevPicker = useRef(null), task = useRef(null)
+      const dialog = useRef(null), picker = useRef(null), prevPicker = useRef(null), task = useRef(null), pubTask = useRef(null)
       const [result, set] = useState({}), [name, rename] = useState(''), [token, setToken] = useState(''), [prev, setPrev] = useState(null)
-      useEffect(() => () => task.current?.abort(), [])
+      const [pubOpen, setPubOpen] = useState(false), [pubToken, setPubToken] = useState(''), [pubState, setPubState] = useState(null)
+      useEffect(() => () => { task.current?.abort(); pubTask.current?.abort() }, [])
+      function clearPub(keepMsg) {
+        pubTask.current?.abort(); pubTask.current = null
+        setPubOpen(false); setPubToken(''); setPubState(keepMsg || null)
+      }
       function reset(clearToken = false) {
-        task.current?.abort()
-        task.current = null
-        set({})
-        rename('')
-        setPrev(null)
+        task.current?.abort(); task.current = null
+        clearPub(); set({}); rename(''); setPrev(null)
         if (picker.current) picker.current.value = ''
         if (prevPicker.current) prevPicker.current.value = ''
         if (clearToken) setToken('')
@@ -665,10 +741,8 @@ window.__ModuleLoader__.load({
         const file = event.target.files[0]
         if (!file) return reset()
         const ac = new AbortController()
-        task.current?.abort()
-        task.current = ac
-        rename('')
-        setPrev(null)
+        task.current?.abort(); task.current = ac
+        clearPub(); rename(''); setPrev(null)
         if (prevPicker.current) prevPicker.current.value = ''
         set({busy: 'busy'})
         try {
@@ -702,6 +776,19 @@ window.__ModuleLoader__.load({
           if (!ac.signal.aborted) set({issue: KNOWN_ISSUES.has(e.message) ? e.message : 'network'})
         }
       }
+      async function publish() {
+        if (!result.cloud || !result.canPublish || !result.bundle) return
+        if (!pubToken.trim()) return setPubState({issue: 'token'})
+        const ac = new AbortController()
+        pubTask.current?.abort(); pubTask.current = ac
+        setPubState({busy: true})
+        try {
+          const ok = await publishGithub(result.bundle, pubToken, ac.signal)
+          if (!ac.signal.aborted) { setPubToken(''); setPubOpen(false); setPubState({ok}) }
+        } catch (e) {
+          if (!ac.signal.aborted) setPubState({issue: KNOWN_ISSUES.has(e.message) ? e.message : 'pubFail'})
+        }
+      }
       function download(blob, filename) {
         const link = document.createElement('a')
         link.href = URL.createObjectURL(blob)
@@ -710,6 +797,7 @@ window.__ModuleLoader__.load({
         setTimeout(() => URL.revokeObjectURL(link.href), 1000)
       }
       const {stats, model, busy, issue, blob, bundleBlob, rulesInfo: ri} = result, v = model?.validation
+      const pubBusy = Boolean(pubState?.busy), locked = Boolean(busy) || pubBusy
       const risk = blob && name.trim() ? score(model, name) : null
       const line = (key, value) => `${t(key)} ${value}`
       const inputStyle = {width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 8,
@@ -734,13 +822,13 @@ window.__ModuleLoader__.load({
           h('p', null, t('hint')),
           h('p', {style: {fontSize: 12, opacity: 0.8}}, t('ghHint')),
           h('input', {type: 'password', value: token, autoComplete: 'off', spellCheck: false, maxLength: 512,
-            placeholder: t('token'), 'aria-label': t('token'), disabled: Boolean(busy), style: inputStyle,
+            placeholder: t('token'), 'aria-label': t('token'), disabled: locked, style: inputStyle,
             onChange: e => setToken(e.target.value)}),
           h('input', {ref: picker, type: 'file', hidden: true, accept: '.zip', onChange: select}),
           h('input', {ref: prevPicker, type: 'file', hidden: true, accept: '.json', onChange: selectPrev}),
           h('div', {style: {display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap'}},
-            button('pick', () => { reset(); picker.current.click() }, Boolean(busy)),
-            button('pull', pull, Boolean(busy))),
+            button('pick', () => { reset(); picker.current.click() }, locked),
+            button('pull', pull, locked)),
           h('div', {role: 'status'}, busy && h('p', null, t(busy), h('progress', {'aria-label': t(busy)})),
             stats && h('p', null, result.file, h('br'), counts,
               model && h('br'), model && [line('positive', model.positive), line('negative', model.negative), line('groups', model.groups)].join(' · ')),
@@ -757,8 +845,21 @@ window.__ModuleLoader__.load({
           bundleBlob && h('div', {style: {display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8}},
             blob && button('save', () => download(blob, 'recipe-food-v1.json')),
             button('saveAll', () => download(bundleBlob, 'recipe-model-v1.json')),
-            button('cmpPick', () => { if (prevPicker.current) prevPicker.current.value = ''; prevPicker.current?.click() })),
+            button('cmpPick', () => { if (prevPicker.current) prevPicker.current.value = ''; prevPicker.current?.click() }),
+            result.canPublish && button('pub', () => { setPubOpen(true); setPubState(null) }, locked)),
           bundleBlob && !result.cloud && h('p', {style: {fontSize: 12, opacity: 0.8}}, t('localOnly')),
+          pubOpen && result.canPublish && result.bundle && h('div', {style: {marginTop: 10, padding: 10, borderRadius: 10, border: '1px solid var(--dsw-alias-border-l1)', fontSize: 13}},
+            h('p', {style: {margin: 0}}, t('pubSummary'), h('br'),
+              `${t('pubFood')}：${t(result.bundle.food ? 'pubYes' : 'pubNo')} · ${line('rules', result.bundle.rules.length)}（${line('ruleStep', ri?.stepCount || 0)} · ${line('ruleTip', ri?.tipCount || 0)}）· v${result.bundle.version}`),
+            h('p', {style: {fontSize: 12, opacity: 0.8, margin: '6px 0'}}, t('pubHint')),
+            h('input', {type: 'password', value: pubToken, autoComplete: 'off', spellCheck: false, maxLength: 512,
+              placeholder: t('pubToken'), 'aria-label': t('pubToken'), disabled: pubBusy, style: inputStyle,
+              onChange: e => setPubToken(e.target.value)}),
+            h('div', {style: {display: 'flex', gap: 8, marginTop: 8}},
+              button('pubConfirm', publish, pubBusy),
+              button('pubCancel', () => clearPub(pubBusy ? {issue: 'pubAbort'} : null)))),
+          pubState && h('p', {role: 'status', style: {fontSize: 13}}, pubState.busy ? t('publishing')
+            : pubState.ok ? `${t('pubOk')} ${pubState.ok.version}（${t(pubState.ok.replaced ? 'pubReplaced' : 'pubFirst')}）` : t(pubState.issue)),
           prev && h('p', {role: 'status', style: {fontSize: 13}}, prev.issue ? t(prev.issue) : [
             prev.file, h('br'),
             `${t('cmpRule')} · ${line('cmpAdd', d.added)} · ${line('cmpDel', d.removed)} · ${line('cmpChg', d.changed)} · ${line('cmpSame', d.same)}`,
