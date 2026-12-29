@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 53,
-    "versionName": "0.9.23",
+    "versionCode": 54,
+    "versionName": "0.9.24",
     "date": "2026-12-29",
-    "notes": "打开或切回应用时，距上次检查满 2 小时自动检查更新，切到后台后停止定时检查。发现新版时在首页或设置页提示，选择「稍后再说」后 24 小时内不再提醒同一版本。",
-    "size": 10452113,
-    "sha256": "eb10c2605cefdad9087b876f9e4f47d2a6203fd5359466cf047e3fcf658f8c8e",
+    "notes": "新增六步新手指引，用番茄炒蛋演示从收录菜谱到买菜、做菜的流程。首次打开时可体验或跳过，随时可在「设置 → 帮助与指引」重播，或查阅 14 条离线帮助。",
+    "size": 10468497,
+    "sha256": "0c0f4bfd63143315d1920cb6f6543566472f59c18ea10e246bc9aa0055cb7018",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.23/FamilyRecipes-0.9.23.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.24/FamilyRecipes-0.9.24.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 53,
+      "versionName": "0.9.23",
+      "date": "2026-12-29",
+      "notes": "打开或切回应用时，距上次检查满 2 小时自动检查更新，切到后台后停止定时检查。发现新版时在首页或设置页提示，选择「稍后再说」后 24 小时内不再提醒同一版本。",
+      "size": 10452113,
+      "sha256": "eb10c2605cefdad9087b876f9e4f47d2a6203fd5359466cf047e3fcf658f8c8e",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.23/FamilyRecipes-0.9.23.apk"
+      ]
+    },
     {
       "versionCode": 52,
       "versionName": "0.9.22",
