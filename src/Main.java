@@ -2852,7 +2852,10 @@ public class Main extends Activity {
     FrameLayout host = new FrameLayout(this);
     ZoomImage image = new ZoomImage(null, i > 0 ? () -> view(r, i - 1, exit) : null, i + 1 < r.images.size() ? () -> view(r, i + 1, exit) : null);
     host.addView(image, -1, -1);
-    TextView loading = label(null, "正在加载原图…", 15, theme.muted);
+    TextView loading = new TextView(this);
+    loading.setText("正在加载原图…");
+    loading.setTextSize(15);
+    loading.setTextColor(theme.muted);
     host.addView(loading, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     page.addView(host, new LinearLayout.LayoutParams(-1, 0, 1));
     if (!photoPool.isShutdown()) try {
