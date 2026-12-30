@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 57,
-    "versionName": "0.9.27",
+    "versionCode": 58,
+    "versionName": "0.9.28",
     "date": "2026-12-30",
-    "notes": "修复菜谱做法和原文页右侧文字、卡片被截断的问题，保留原有字号。",
-    "size": 10681650,
-    "sha256": "de33b898fe647607fa5dff1229947058492fa00f96e3144bdd67ec83192ecc3b",
+    "notes": "做菜助手支持精准闹钟引导、计时暂停/继续、点通知直达步骤与顶栏速览食材；买菜清单加减菜不丢已买状态并提示需补买、跨零点保留清单确认、支持「斤」单位换算；今日菜单支持直接编辑与快捷调人数；修复视频抽帧不同数字步骤误合并及更新缓存校验问题。",
+    "size": 10698112,
+    "sha256": "9c2d545ee01c0570e34761db5924c0fba9f0b19c422e28f50b1393aee8704c5b",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.27/FamilyRecipes-0.9.27.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.28/FamilyRecipes-0.9.28.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 57,
+      "versionName": "0.9.27",
+      "date": "2026-12-30",
+      "notes": "修复菜谱做法和原文页右侧文字、卡片被截断的问题，保留原有字号。",
+      "size": 10681650,
+      "sha256": "de33b898fe647607fa5dff1229947058492fa00f96e3144bdd67ec83192ecc3b",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.27/FamilyRecipes-0.9.27.apk"
+      ]
+    },
     {
       "versionCode": 56,
       "versionName": "0.9.26",
