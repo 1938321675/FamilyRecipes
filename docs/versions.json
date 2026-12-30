@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 59,
-    "versionName": "0.9.29",
+    "versionCode": 60,
+    "versionName": "0.9.30",
     "date": "2026-12-30",
-    "notes": "视频抽帧帧差跳帧提速，字幕识别支持黄白双通道与超长图防闪退；打通云端食材改名规则并优化学习模型与旧设备数据包管理；首页改用异步缓存与列表复用并修复照片方向；新增做菜语音朗读与音量键翻步、冰箱常备库找菜及今日菜单口令分享。",
-    "size": 10714495,
-    "sha256": "24edff9bb049000dfd5925f0bc2476247f7af0ca9b299e3361d8b06a6aaf86e5",
+    "notes": "菜谱解析兼容先贴士后做法、步骤跳号与中段料汁并放宽多图容错；增强小红书/抖音防串数据与细分错误提示；新增编辑草稿自动防丢、Android 15 系统栏与返回手势适配；修复微信等外部备份文件二次读取失效问题并过滤训练导出包。",
+    "size": 10730879,
+    "sha256": "213456e87a541c630794e8a5c7655165a2a5421a390cb892e3eda6c21fe07386",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.29/FamilyRecipes-0.9.29.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.30/FamilyRecipes-0.9.30.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 59,
+      "versionName": "0.9.29",
+      "date": "2026-12-30",
+      "notes": "视频抽帧帧差跳帧提速，字幕识别支持黄白双通道与超长图防闪退；打通云端食材改名规则并优化学习模型与旧设备数据包管理；首页改用异步缓存与列表复用并修复照片方向；新增做菜语音朗读与音量键翻步、冰箱常备库找菜及今日菜单口令分享。",
+      "size": 10714495,
+      "sha256": "24edff9bb049000dfd5925f0bc2476247f7af0ca9b299e3361d8b06a6aaf86e5",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.29/FamilyRecipes-0.9.29.apk"
+      ]
+    },
     {
       "versionCode": 58,
       "versionName": "0.9.28",
