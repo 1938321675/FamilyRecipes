@@ -305,11 +305,14 @@ final class Learning {
   static boolean hasParam(String text) { return text != null && PARAM.matcher(text).find(); }
 
   static final class Rule {
-    final boolean tip;
+    final boolean food, tip;
     final String heading, from, toHeading, to;
     final List<String> sources;
     Rule(boolean tip, String heading, String from, String toHeading, String to, List<String> sources) {
-      this.tip = tip; this.heading = heading; this.from = from; this.toHeading = toHeading;
+      this(false, tip, heading, from, toHeading, to, sources);
+    }
+    Rule(boolean food, boolean tip, String heading, String from, String toHeading, String to, List<String> sources) {
+      this.food = food; this.tip = tip; this.heading = heading; this.from = from; this.toHeading = toHeading;
       this.to = to; this.sources = sources;
     }
   }
@@ -332,9 +335,9 @@ final class Learning {
       String h = tipsOnly ? rule.heading.trim() : rule.heading, f = tipsOnly ? rule.from.trim() : rule.from;
       String th = tipsOnly ? rule.toHeading.trim() : rule.toHeading, t = tipsOnly ? rule.to.trim() : rule.to;
       if (tipsOnly ? (h.isEmpty() && f.isEmpty()) || (th.isEmpty() && t.isEmpty()) || (h.equals(th) && f.equals(t))
-          : f.isEmpty() || t.isEmpty() || f.equals(t) || !h.equals(th) || hasParam(f) || hasParam(t)) continue;
-      List<String> key = tipsOnly ? tipKey(new String[] {h, f}) : matchKey(false, new String[] {h, f});
-      Hint incoming = tipsOnly ? new Hint(new String[] {h, f}, th, t, "模型规则") : new Hint(false, new String[] {h, f}, t, "模型规则");
+          : f.isEmpty() || t.isEmpty() || f.equals(t) || (rule.food ? !h.isEmpty() || !th.isEmpty() : !h.equals(th)) || hasParam(f) || hasParam(t)) continue;
+      List<String> key = tipsOnly ? tipKey(new String[] {h, f}) : matchKey(rule.food, new String[] {h, f});
+      Hint incoming = tipsOnly ? new Hint(new String[] {h, f}, th, t, "模型规则") : new Hint(rule.food, new String[] {h, f}, t, "模型规则");
       Hint vote = matches.get(key);
       if (vote == null) { vote = incoming; matches.put(key, vote); }
       else if (vote.conflict || !sameEdit(vote, incoming)) { vote.conflict = true; continue; }

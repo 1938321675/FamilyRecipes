@@ -1,8 +1,10 @@
 package cn.family.cookbook;
 
+import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import org.json.*;
 
 /** 离线回归验收：基于脱敏的 27 份真实菜谱校验 7 类核心能力。 */
 public class RegressionCheck {
@@ -286,6 +288,11 @@ public class RegressionCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    if (args.length == 2 && "--validate-pkg".equals(args[0])) {
+      FoodModel.validatePackage(new JSONObject(new String(Files.readAllBytes(Paths.get(args[1])), StandardCharsets.UTF_8)));
+      System.out.println("PKG VALIDATE OK");
+      return;
+    }
     List<Rec> recs = load(Paths.get(args[0]));
     check(recs.size() == 27, "样本数量=27", "actual=" + recs.size());
     Map<Integer, Rec> byId = new TreeMap<>();
@@ -301,6 +308,9 @@ public class RegressionCheck {
     checkTagsAndQuickDish(byId);
     checkBackupRemind();
     checkTips(recs);
+    checkCookingOcrFix();
+    checkFoodModelAndLearning(args.length > 1 ? Paths.get(args[1]) : null);
+    checkCloudAndAuth();
     System.out.printf("REGRESSION RESULT: PASS=%d FAIL=%d%n", passed, failed);
     if (failed > 0) System.exit(1);
   }
@@ -586,5 +596,177 @@ public class RegressionCheck {
     eq(ocrPts.get(9)[0], "", "汉字>=4无编号提示保留且短碎片已过滤");
     eq(ocrPts.get(9)[1], "出锅前放盐更健康", "汉字>=4无编号提示内容");
     eq(ocrPts.get(10)[1], "鸡精", "有编号短条目[2. 鸡精]保留");
+  }
+
+  interface ThrowingRun { void run() throws Exception; }
+  static void expectThrows(Class<? extends Throwable> type, ThrowingRun fn, String label) {
+    try { fn.run(); check(false, label, "expected " + type.getSimpleName()); }
+    catch (Throwable t) { check(type.isInstance(t), label, t.getClass().getSimpleName() + ": " + t.getMessage()); }
+  }
+  static String[] frow(String qty, String name) { return new String[] {qty, name, ""}; }
+  static Learning confirm(String... foods) {
+    Import.Detail d = new Import.Detail();
+    for (String f : foods) d.foods.add(frow("", f));
+    return Learning.confirmation("菜", d).input("", "正文", Collections.emptyList());
+  }
+
+  static void checkCookingOcrFix() {
+    eq(LocalOcr.fixCookingText("生抽、是油、白糖"), "生抽、蚝油、白糖", "fixCookingText 蚝油(是油)");
+    eq(LocalOcr.fixCookingText("一勺用油"), "一勺蚝油", "fixCookingText 蚝油(一勺用油)");
+    eq(LocalOcr.fixCookingText("两勺昨油 "), "两勺蚝油 ", "fixCookingText 蚝油(两勺昨油)");
+    eq(LocalOcr.fixCookingText("息水捞出，炉水后过凉"), "焯水捞出，焯水后过凉", "fixCookingText 焯水");
+    eq(LocalOcr.fixCookingText("撇去浮流，洗净浮沪"), "撇去浮沫，洗净浮沫", "fixCookingText 浮沫");
+    eq(LocalOcr.fixCookingText("小火类煮20分钟，中火类章1小时"), "小火炖煮20分钟，中火炖煮1小时", "fixCookingText 炖煮");
+    eq(LocalOcr.fixCookingText("大火收汗至软轩入味"), "大火收汁至软糯入味", "fixCookingText 收汁与软糯");
+    eq(LocalOcr.fixCookingText("胡概粉和胡板粉"), "胡椒粉和胡椒粉", "fixCookingText 胡椒粉");
+    eq(LocalOcr.fixCookingText("一勺食用油、生抽、香油、麻油"), "一勺食用油、生抽、香油、麻油", "fixCookingText 不误伤食用油/香油");
+    eq(LocalOcr.fixCookingText("休息水杯、大火出汗、白胡椒粉"), "休息水杯、大火出汗、白胡椒粉", "fixCookingText 不误伤正常词");
+  }
+
+  static void checkFoodModelAndLearning(Path parityOut) throws Exception {
+    Recipe r1 = new Recipe(new File("p-s1")); r1.id = "src1";
+    r1.lessons.add(confirm("青菜", "白菜", "菠菜", "鸡肉", "猪肉", "牛肉"));
+    r1.lessons.add(new Learning(true, "菜1", false,
+        Arrays.asList(frow("", "血水"), frow("", "小火"), frow("", "鸡肉"), frow("", "胡概粉"), frow("", "嫩肉"), frow("", "一勺油")),
+        Arrays.asList(frow("", "鸡肉"), frow("", "生姜"), frow("", "胡椒粉"), frow("", "里脊"), frow("", "两勺油")),
+        new int[] {-1, -1, 0, 2, 3, 4}).input("", "正文", Collections.emptyList()));
+    r1.lessons.add(new Learning(true, "菜1", false,
+        Arrays.asList(frow("", "浮沫"), frow("", "排骨")), Collections.emptyList(), new int[] {-1, -1})
+        .input("", "正文", Collections.emptyList()));
+    r1.lessons.add(new Learning(true, "菜1", true,
+        Arrays.asList(frow("", "手动删"), frow("", "鸡肉")), Collections.singletonList(frow("", "鸡肉")), new int[] {-1, 0})
+        .input("", "正文", Collections.emptyList()));
+
+    Recipe r2 = new Recipe(new File("p-s2")); r2.id = "src2";
+    r2.lessons.add(confirm("芹菜", "生菜", "土豆", "豆腐", "鸭肉", "羊肉"));
+    r2.lessons.add(new Learning(true, "菜2", false,
+        Arrays.asList(frow("", "中小火"), frow("", "小火焖"), frow("", "土豆"), frow("", "胡概粉"), frow("", "嫩肉")),
+        Arrays.asList(frow("", "土豆"), frow("", "胡椒粉"), frow("", "梅花肉")),
+        new int[] {-1, -1, 0, 1, 2}).input("", "正文", Collections.emptyList()));
+    r2.lessons.add(new Learning(false, "菜2", false,
+        Arrays.asList(new String[] {"调味", "倒入生抽翻炒"}, new String[] {"调味", "大火炒两分钟"}),
+        Arrays.asList(new String[] {"调味", "淋入生抽翻炒"}, new String[] {"调味", "中火炒三分钟"}),
+        new int[] {0, 1}).input("", "正文", Collections.emptyList()));
+
+    Recipe r3 = new Recipe(new File("p-s3")); r3.id = "src3";
+    r3.lessons.add(confirm("黄瓜", "冬瓜", "南瓜"));
+    r3.lessons.add(new Learning(true, "菜3", false,
+        Arrays.asList(frow("", "小火炖"), frow("", "黄瓜")), Collections.singletonList(frow("", "黄瓜")),
+        new int[] {-1, 0}).input("", "正文", Collections.emptyList()));
+
+    Recipe tip1 = new Recipe(new File("p-t1")); tip1.id = "tip1"; tip1.kind = "tip";
+    tip1.lessons.add(Learning.read(new JSONObject(
+        "{\"type\":\"tip_correction\",\"dish\":\"\",\"title\":\"技巧\",\"manual\":false,\"legacy\":true,"
+        + "\"before\":[[\"油\",\"热锅凉油\",\"0\"]],\"after\":[[\"油\",\"滑锅润油\",\"0\"]],\"positions\":[0]}")));
+
+    List<Recipe> book = Arrays.asList(r1, r2, r3);
+    JSONObject model = FoodModel.train(book);
+    check(!model.has("error"), "FoodModel.train 成功", model.optString("error"));
+    check(model.getInt("positive") == 15 && model.getInt("negative") == 5 && model.getInt("groups") == 3,
+        "FoodModel 放宽负例采集与整表清空/手动表过滤", model.toString());
+    JSONObject w = model.getJSONObject("weights");
+    String bgXiaoHuo = "b" + (int) '小' + "_" + (int) '火';
+    String bgQinCai = "b" + (int) '芹' + "_" + (int) '菜';
+    check(w.optInt(bgXiaoHuo, 0) > 0, "FoodModel 2-gram 特征入表且负例权重>0", bgXiaoHuo + "=" + w.optInt(bgXiaoHuo));
+    check(!w.has("c" + (int) '芹') && !w.has(bgQinCai), "FoodModel 频次<2 字符与2-gram剪枝", "");
+    check(w.optInt("c" + (int) '菜', 0) < 0 && w.optInt("c" + (int) '火', 0) > 0, "FoodModel 不平衡样本无权重倒挂", "");
+    double sGood = FoodModel.score(model, "青菜"), sBad = FoodModel.score(model, "小火");
+    check(sGood < 0.5 && sBad > 0.5 && sBad > sGood, "FoodModel 打分区分正负例", "good=" + sGood + " bad=" + sBad);
+
+    String hex64 = Learning.sourceId(r1);
+    JSONArray goodRules = new JSONArray().put(new JSONObject().put("kind", "food").put("heading", "")
+        .put("from", "胡概粉").put("toHeading", "").put("to", "胡椒粉").put("sources", new JSONArray().put(hex64)));
+    List<Learning.Rule> parsed = FoodModel.parseRules(goodRules);
+    check(parsed.size() == 1 && parsed.get(0).food && !parsed.get(0).tip && "胡椒粉".equals(parsed.get(0).to),
+        "FoodModel.parseRules 合法 food 规则", "");
+    expectThrows(IllegalArgumentException.class, () -> FoodModel.parseRules(new JSONArray().put(
+        new JSONObject().put("kind", "food").put("heading", "调味").put("from", "蒜未").put("toHeading", "").put("to", "蒜末"))),
+        "parseRules 拒绝非空 heading 的 food 规则");
+    expectThrows(IllegalArgumentException.class, () -> FoodModel.parseRules(new JSONArray().put(
+        new JSONObject().put("kind", "food").put("heading", "").put("from", "一勺油").put("toHeading", "").put("to", "油"))),
+        "parseRules 拒绝含参数的 food 规则");
+    expectThrows(IllegalArgumentException.class, () -> FoodModel.parseRules(new JSONArray().put(
+        new JSONObject().put("kind", "food").put("heading", "").put("from", "蒜未").put("toHeading", "").put("to", "蒜末")
+            .put("sources", new JSONArray().put("bad-hex")))), "parseRules 拒绝非法 sources");
+
+    JSONObject validPkg = new JSONObject().put("format", FoodModel.PKG_FORMAT).put("version", 1700000000L)
+        .put("food", model).put("rules", goodRules);
+    JSONObject savedPkg = FoodModel.validatePackage(validPkg);
+    check(savedPkg.has("model") && savedPkg.getJSONArray("rules").length() == 1, "validatePackage 接受合法模型包", "");
+    expectThrows(IllegalArgumentException.class, () -> FoodModel.validatePackage(
+        new JSONObject().put("format", "wrong").put("version", 1).put("rules", goodRules)), "validatePackage 拒绝错误 format");
+    expectThrows(IllegalArgumentException.class, () -> FoodModel.validatePackage(
+        new JSONObject().put("format", FoodModel.PKG_FORMAT).put("version", 1).put("rules", new JSONArray())), "validatePackage 拒绝空包");
+    JSONObject badModel = new JSONObject(model.toString());
+    badModel.getJSONObject("weights").put("x999", 100);
+    expectThrows(IllegalArgumentException.class, () -> FoodModel.validatePackage(
+        new JSONObject().put("format", FoodModel.PKG_FORMAT).put("version", 1).put("food", badModel).put("rules", new JSONArray())),
+        "validatePackage 拒绝非法特征键");
+
+    Recipe target = new Recipe(new File("p-target")); target.id = "other-src";
+    Import.Detail det = new Import.Detail();
+    det.foods = Arrays.asList(frow("1勺", "胡概粉"), frow("200g", "鸡肉"));
+    List<Learning.Hint> hints = Learning.suggest(Collections.emptyList(), target, "", det, parsed);
+    check(hints.size() == 1 && hints.get(0).food && "胡椒粉".equals(hints.get(0).to) && hints.get(0).indices.contains(0),
+        "Learning.suggest 结合云端 food 规则生成改名建议", "");
+    Recipe selfSrc = new Recipe(new File("p-self")); selfSrc.id = "src1"; selfSrc.lessons.add(r1.lessons.get(0));
+    check(Learning.suggest(Collections.emptyList(), selfSrc, "", det, parsed).isEmpty(),
+        "Learning.suggest 云端规则排除唯一自源", "");
+
+    if (parityOut != null) {
+      JSONArray dishesArr = new JSONArray();
+      int gid = 0;
+      for (Recipe r : book) {
+        JSONArray sArr = new JSONArray();
+        for (Learning l : r.lessons) sArr.put(l.json());
+        dishesArr.put(new JSONObject().put("group", ++gid).put("sourceId", Learning.sourceId(r)).put("samples", sArr));
+      }
+      JSONArray tipsArr = new JSONArray().put(new JSONObject().put("group", 1)
+          .put("sourceId", Learning.sourceId(tip1)).put("samples", new JSONArray().put(tip1.lessons.get(0).json())));
+      Import.Detail probeDet = new Import.Detail();
+      probeDet.foods = Arrays.asList(frow("1勺", "胡概粉"), frow("1勺", "嫩肉"), frow("1勺", "一勺油"));
+      probeDet.steps = Arrays.asList(new String[] {"调味", "倒入生抽翻炒"}, new String[] {"调味", "大火炒两分钟"});
+      List<Learning.Hint> jHints = Learning.suggest(book, target, "", probeDet);
+      List<Learning.Hint> jTipHints = Learning.suggestTips(Collections.singletonList(tip1), target,
+          Collections.singletonList(new String[] {"油", "热锅凉油", "0"}));
+      JSONArray javaRules = new JSONArray();
+      for (Learning.Hint h : jHints) if (!h.to.isEmpty())
+        javaRules.put(new JSONObject().put("kind", h.food ? "food" : "step").put("heading", h.heading)
+            .put("from", h.from).put("toHeading", h.food ? "" : h.heading).put("to", h.to));
+      for (Learning.Hint h : jTipHints)
+        javaRules.put(new JSONObject().put("kind", "tip").put("heading", h.heading)
+            .put("from", h.from).put("toHeading", h.toHeading).put("to", h.to));
+      JSONObject scores = new JSONObject();
+      for (String word : new String[] {"青菜", "小火", "中小火", "土豆", "血水", "未知词"}) scores.put(word, FoodModel.score(model, word));
+      JSONObject dump = new JSONObject().put("dishes", dishesArr).put("tips", tipsArr)
+          .put("javaModel", model).put("javaRules", javaRules).put("javaScores", scores);
+      Files.write(parityOut, dump.toString().getBytes(StandardCharsets.UTF_8));
+    }
+  }
+
+  static void checkCloudAndAuth() throws Exception {
+    eq(GitHubAuth.cleanClientId("Iv1.0123456789abcdef"), "Iv1.0123456789abcdef", "cleanClientId 接受 Iv1");
+    eq(GitHubAuth.cleanClientId("  Iv23liAbCdEf01234567  "), "Iv23liAbCdEf01234567", "cleanClientId 接受 Iv2 并 trim");
+    for (String bad : new String[] {null, "", "123456", "ghp_1234567890abcdef", "Iv1.1234", "Iv23_bad!"})
+      expectThrows(IOException.class, () -> GitHubAuth.cleanClientId(bad), "cleanClientId 拒绝非法值[" + bad + "]");
+
+    LearningCloud.Response rlHeader = new LearningCloud.Response(403, "{\"message\":\"Forbidden\"}", "0");
+    LearningCloud.Response rlBody = new LearningCloud.Response(403, "{\"message\":\"API rate limit exceeded\"}", "12");
+    LearningCloud.Response noPerm = new LearningCloud.Response(403, "{\"message\":\"Resource not accessible\"}", "4999");
+    check(LearningCloud.isRateLimited(rlHeader) && LearningCloud.errorMessage(rlHeader, "读写").contains("限流"),
+        "LearningCloud 403 剩余0判限流", LearningCloud.errorMessage(rlHeader, "读写"));
+    check(LearningCloud.isRateLimited(rlBody) && LearningCloud.errorMessage(rlBody, "只读").contains("限流"),
+        "LearningCloud 403 文案判限流", LearningCloud.errorMessage(rlBody, "只读"));
+    String permMsg = LearningCloud.errorMessage(noPerm, "只读");
+    check(!LearningCloud.isRateLimited(noPerm) && permMsg.contains("权限不足") && permMsg.contains("只读") && !permMsg.contains("限流"),
+        "LearningCloud 403 非限流判权限不足", permMsg);
+
+    String devId = "0123456789abcdef0123456789abcdef";
+    eq(LearningCloud.datasetPath(devId), "datasets/" + devId + ".zip", "datasetPath 合法 32 位 hex");
+    expectThrows(IOException.class, () -> LearningCloud.datasetPath("../evil"), "datasetPath 拒绝目录穿越");
+    expectThrows(IOException.class, () -> LearningCloud.datasetPath("ABCDEF0123456789abcdef0123456789"), "datasetPath 拒绝大写");
+    expectThrows(IOException.class, () -> LearningCloud.request("DELETE", "/contents/a", null, "tok", 1024, null), "request 拒绝非法方法");
+    for (String p : new String[] {"../other", "://evil.com", "/contents/@x", "contents/no-slash", "/contents/a\\b"})
+      expectThrows(IOException.class, () -> LearningCloud.request("GET", p, null, "tok", 1024, null), "request 拒绝非法路径[" + p + "]");
   }
 }

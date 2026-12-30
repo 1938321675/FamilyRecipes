@@ -1,15 +1,16 @@
 import { randomUUID as nodeRandomUUID } from 'node:crypto'
 
-const MiB = 1024 * 1024, MAX_PACK = 12 * MiB, MAX_CLOUD = 64 * MiB, MAX_PACKS = 32, MAX_BUNDLE = 4 * MiB, MAX_REQ = 5 * MiB
+const MiB = 1024 * 1024, MAX_PACK = 12 * MiB, MAX_CLOUD = 64 * MiB, MAX_PACKS = 32, MAX_FOOD = 2 * MiB, MAX_BUNDLE = 4 * MiB, MAX_REQ = 5 * MiB
 const GH_REPO = '1938321675/FamilyRecipes-Learning', GH_API = `https://api.github.com/repos/${GH_REPO}`
 const GH_USER_API = 'https://api.github.com/user', GH_DEVICE_URL = 'https://github.com/login/device/code'
 const GH_TOKEN_URL = 'https://github.com/login/oauth/access_token', GH_VERIFY_URL = 'https://github.com/login/device'
 const API_PATH = '/api/recipe-trainer', CRED_KEY = 'dsh-recipe-trainer/github-app', GH_VERSION = '2022-11-28'
-const CLIENT_ID_RE = /^Iv[1-9][0-9]*(?:\.[0-9a-fA-F]{16}|[A-Za-z0-9]{10,48})$/
-const HEX_40_RE = /^[0-9a-f]{40}$/, PACK_NAME_RE = /^[0-9a-f]{32}\.zip$/
-const VALID_ACTIONS = new Set(['status', 'device-start', 'device-poll', 'device-cancel', 'unbind', 'pull', 'publish'])
+const CLIENT_ID_RE = /^(?:Iv1\.[0-9A-Fa-f]{16}|Iv[2-9][0-9A-Za-z]{10,48})$/
+const HEX_40_RE = /^[0-9a-f]{40}$/, HEX_64_RE = /^[0-9a-f]{64}$/, PACK_NAME_RE = /^[0-9a-f]{32}\.zip$/
+const PARAM_RE = /[0-9０-９零〇一二两三四五六七八九十百千万半几℃℉°度秒分时克斤勺升杯碗火]|适量|少许|过夜|片刻|高温|低温/
+const VALID_ACTIONS = new Set(['status', 'device-start', 'device-poll', 'device-cancel', 'unbind', 'pull', 'publish', 'datasets-list', 'datasets-delete'])
 const KNOWN_ERR = new Set(['notBound', 'bindingInvalid', 'auth', 'forbidden', 'repo', 'redirect', 'path', 'limit',
-  'oversize', 'invalid', 'network', 'oldInvalid', 'verRollback', 'conflictPub', 'pubFail', 'deviceFail'])
+  'oversize', 'invalid', 'network', 'oldInvalid', 'verRollback', 'conflictPub', 'pubFail', 'delFail', 'deviceFail'])
 const isValidClientId = v => typeof v === 'string' && v.length <= 64 && CLIENT_ID_RE.test(v)
 const isValidToken = v => typeof v === 'string' && v.length > 0 && v.length <= 512 && !/[\s\r\n]/.test(v)
 const safeJson = (data, status = 200) => Response.json(data, { status, headers: { 'cache-control': 'no-store' } })
@@ -41,14 +42,58 @@ function toBindingView(rec) {
     invalidReason: typeof p.invalidReason === 'string' ? p.invalidReason : '' }
 }
 
+const isPlainObj = v => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+const validCodeStr = (s, min, max) => /^(?:0|[1-9]\d*)$/.test(s) && +s >= min && +s <= max
+function validFeatureKey(k) {
+  if (typeof k !== 'string' || k.length < 2 || k.length > 16) return false
+  if (k[0] === 'b') {
+    const i = k.indexOf('_', 1)
+    return i > 1 && i < k.length - 1 && validCodeStr(k.slice(1, i), 0, 0x10ffff) && validCodeStr(k.slice(i + 1), 0, 0x10ffff)
+  }
+  return k.length <= 8 && 'lcps'.includes(k[0]) && validCodeStr(k.slice(1), k[0] === 'l' ? 1 : 0, k[0] === 'l' ? 12 : 0x10ffff)
+}
+
 function cleanBundle(b) {
-  if (!b || typeof b !== 'object' || b.format !== 'recipe-model-v1' || !Number.isSafeInteger(b.version) || b.version < 1) throw Error('invalid')
+  if (!isPlainObj(b) || b.format !== 'recipe-model-v1' || !Number.isSafeInteger(b.version) || b.version < 1) throw Error('invalid')
   if (!Array.isArray(b.rules) || b.rules.length > 2000) throw Error('oversize')
-  for (const r of b.rules) if (!r || typeof r !== 'object' || !['step', 'tip'].includes(r.kind) || typeof r.from !== 'string' || typeof r.to !== 'string' ||
-    r.from.length > 1024 || r.to.length > 1024 || (r.heading !== undefined && (typeof r.heading !== 'string' || r.heading.length > 1024)) ||
-    (r.toHeading !== undefined && (typeof r.toHeading !== 'string' || r.toHeading.length > 1024))) throw Error('invalid')
-  if (b.food !== undefined && (!b.food || typeof b.food !== 'object' || Array.isArray(b.food) || !b.food.weights || typeof b.food.weights !== 'object')) throw Error('invalid')
-  const clean = { format: b.format, version: b.version, ...(b.food ? { food: b.food } : {}), rules: b.rules }, bytes = Buffer.from(JSON.stringify(clean), 'utf8')
+  const rules = []
+  for (const r of b.rules) {
+    if (!isPlainObj(r) || !['food', 'step', 'tip'].includes(r.kind)) throw Error('invalid')
+    const heading = r.heading ?? '', toHeading = r.toHeading ?? ''
+    if (![heading, r.from, toHeading, r.to].every(v => typeof v === 'string' && v.length <= 1024)) throw Error('invalid')
+    if (r.kind === 'tip') {
+      const h = heading.trim(), f = r.from.trim(), th = toHeading.trim(), t = r.to.trim()
+      if ((!h && !f) || (!th && !t) || (h === th && f === t)) throw Error('invalid')
+    } else if (r.kind === 'food') {
+      if (!r.from || !r.to || r.from === r.to || heading || toHeading || PARAM_RE.test(r.from) || PARAM_RE.test(r.to)) throw Error('invalid')
+    } else if (!r.from || !r.to || r.from === r.to || heading !== toHeading || PARAM_RE.test(r.from) || PARAM_RE.test(r.to)) {
+      throw Error('invalid')
+    }
+    const sources = r.sources === undefined ? [] : r.sources
+    if (!Array.isArray(sources) || new Set(sources).size !== sources.length || !sources.every(s => typeof s === 'string' && HEX_64_RE.test(s)))
+      throw Error('invalid')
+    rules.push({ kind: r.kind, heading, from: r.from, toHeading, to: r.to, sources })
+  }
+  let food
+  if (b.food !== undefined && b.food !== null) {
+    const f = b.food
+    if (!isPlainObj(f) || f.format !== 'recipe-food-v1' || !isPlainObj(f.weights) || !('validation' in f)) throw Error('invalid')
+    const p = f.positive, n = f.negative, g = f.groups
+    if (!Number.isSafeInteger(p) || p < 3 || p > 10000000 || !Number.isSafeInteger(n) || n < 3 || n > 10000000
+      || !Number.isSafeInteger(g) || g < 2 || g > p + n) throw Error('invalid')
+    const keys = Object.keys(f.weights)
+    if (!keys.length) throw Error('invalid')
+    if (keys.length > 30000) throw Error('oversize')
+    const limit = Math.round(10000 * Math.log(2 + Math.max(p, n)))
+    for (const k of keys) {
+      const w = f.weights[k]
+      if (!validFeatureKey(k) || !Number.isSafeInteger(w) || w === 0 || w < -limit || w > limit) throw Error('invalid')
+    }
+    if (Buffer.byteLength(JSON.stringify(f), 'utf8') > MAX_FOOD) throw Error('oversize')
+    food = { format: f.format, positive: p, negative: n, groups: g, validation: f.validation, weights: f.weights }
+  }
+  if (!food && !rules.length) throw Error('invalid')
+  const clean = { format: b.format, version: b.version, ...(food ? { food } : {}), rules }, bytes = Buffer.from(JSON.stringify(clean), 'utf8')
   if (!bytes.byteLength || bytes.byteLength > MAX_BUNDLE) throw Error('oversize')
   return { clean, bytes }
 }
@@ -68,10 +113,11 @@ export function createRecipeTrainerHost({ credentials, fetchFn = fetch, now = ()
     if (!isValidToken(token)) throw Error('auth')
     const method = opts.method || 'GET', isUser = path === '@user'
     const okPath = method === 'PUT' ? path === '/contents/models/latest.json'
+      : method === 'DELETE' ? /^\/contents\/datasets\/[0-9a-f]{32}\.zip$/.test(path)
       : isUser || /^(|\/contents\/(datasets(\/[0-9a-f]{32}\.zip)?|models(\/latest\.json)?)\?ref=main)$/.test(path)
     if (!okPath) throw Error('path')
     const headers = { Accept: accept, Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': GH_VERSION, 'User-Agent': 'dsh-recipe-trainer',
-      ...(method === 'PUT' ? { 'Content-Type': 'application/json' } : {}) }
+      ...(method === 'PUT' || method === 'DELETE' ? { 'Content-Type': 'application/json' } : {}) }
     const res = await safeFetch(isUser ? GH_USER_API : GH_API + path, { method, signal, headers, ...(opts.body ? { body: opts.body } : {}) })
     if (res.status === 401) throw Error('auth')
     if (res.status === 403) throw Error('forbidden')
@@ -253,6 +299,37 @@ export function createRecipeTrainerHost({ credentials, fetchFn = fetch, now = ()
     return safeJson({ ok: true, result: { version: clean.version, sha: out.content.sha, replaced: Boolean(oldSha) } })
   })
 
+  const handleDatasetsList = signal => withAuth(async token => {
+    await checkRepo(token, signal)
+    const listRes = await ghApi(token, '/contents/datasets?ref=main', 'application/vnd.github+json', signal)
+    if (listRes.status === 404) return safeJson({ ok: true, datasets: [], totalBytes: 0 })
+    if (!listRes.ok) throw Error('network')
+    const list = await listRes.json()
+    if (!Array.isArray(list)) throw Error('invalid')
+    const datasets = []; let totalBytes = 0
+    for (const item of list) {
+      if (hasBadName(item) || item.path !== 'datasets/' + item.name) throw Error('path')
+      if (item.type !== 'file' || !PACK_NAME_RE.test(item.name)) continue
+      if (!Number.isSafeInteger(item.size) || item.size < 0 || !HEX_40_RE.test(item.sha || '')) throw Error('invalid')
+      totalBytes += item.size
+      datasets.push({ name: item.name, size: item.size, sha: item.sha })
+    }
+    datasets.sort((a, b) => a.name.localeCompare(b.name))
+    return safeJson({ ok: true, datasets, totalBytes })
+  })
+
+  const handleDatasetsDelete = (body, signal) => withAuth(async token => {
+    const name = body?.name, sha = body?.sha
+    if (typeof name !== 'string' || !PACK_NAME_RE.test(name) || typeof sha !== 'string' || !HEX_40_RE.test(sha)) throw Error('invalid')
+    await checkRepo(token, signal)
+    const delRes = await ghApi(token, `/contents/datasets/${name}`, 'application/vnd.github+json', signal, {
+      method: 'DELETE', body: JSON.stringify({ message: `清理旧设备包 ${name}`, sha, branch: 'main' }),
+    })
+    if (delRes.status === 409 || delRes.status === 422) throw Error('conflictPub')
+    if (!delRes.ok) throw Error('delFail')
+    return safeJson({ ok: true, deleted: name })
+  })
+
   async function handleRequest(request) {
     if (!isLocalTrustedRequest(request)) return fail('loopbackOnly', 403)
     if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') return fail('invalid', 415)
@@ -272,10 +349,12 @@ export function createRecipeTrainerHost({ credentials, fetchFn = fetch, now = ()
       if (action === 'device-poll') return await handleDevicePoll(body, signal)
       if (action === 'device-cancel') { if (pendingFlow && body?.flowId === pendingFlow.flowId) abortPending(); return safeJson({ ok: true }) }
       if (action === 'unbind') { abortPending(); await credentials.deleteRecord(CRED_KEY); return safeJson({ ok: true, binding: { bound: false } }) }
+      if (action === 'datasets-list') return await handleDatasetsList(signal)
+      if (action === 'datasets-delete') return await handleDatasetsDelete(body, signal)
       return action === 'pull' ? await handlePull(signal) : await handlePublish(body, signal)
     } catch (e) {
       if (request.signal.aborted || lifetime.signal.aborted) return fail('cancelled', 499)
-      const issue = KNOWN_ERR.has(e?.message) ? e.message : (action === 'publish' ? 'pubFail' : 'network')
+      const issue = KNOWN_ERR.has(e?.message) ? e.message : (action === 'publish' ? 'pubFail' : action === 'datasets-delete' ? 'delFail' : 'network')
       return fail(issue, ['auth', 'notBound', 'bindingInvalid'].includes(issue) ? 401 : ['forbidden', 'repo'].includes(issue) ? 403 : 502)
     }
   }

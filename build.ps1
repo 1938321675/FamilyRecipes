@@ -16,38 +16,58 @@ function fetch($name,$url,$sha){
     if((Get-FileHash -Algorithm SHA256 $file).Hash -ne $sha){throw "SHA256 mismatch: $file (remove it and rebuild)"}
 }
 $aar='tesseract4android-4.9.0.aar'
-fetch $aar "https://jitpack.io/cz/adaptech/tesseract4android/tesseract4android/4.9.0/$aar" 'BCE5D6413A1A5AE3D7240033FBBC851BA3217D0A08D9769400E17A077F42CB2A'
+$aarSha='BCE5D6413A1A5AE3D7240033FBBC851BA3217D0A08D9769400E17A077F42CB2A'
+$srcSha='4569F9093D641D13188BA2DD36A74396661EAA3F9E44637FF1CAC9A36076A20E'
+fetch $aar "https://jitpack.io/cz/adaptech/tesseract4android/tesseract4android/4.9.0/$aar" $aarSha
 fetch chi_sim.traineddata 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/chi_sim.traineddata' 'A5FCB6F0DB1E1D6D8522F39DB4E848F05984669172E584E8D76B6B3141E1F730'
-fetch source.tgz 'https://codeload.github.com/adaptech-cz/Tesseract4Android/tar.gz/refs/tags/4.9.0' '4569F9093D641D13188BA2DD36A74396661EAA3F9E44637FF1CAC9A36076A20E'
+fetch source.tgz 'https://codeload.github.com/adaptech-cz/Tesseract4Android/tar.gz/refs/tags/4.9.0' $srcSha
+$ocrCache="$cache\cache-4.9.0"
+$stamp="$aarSha|$srcSha|min26"
+$cacheOk=(Test-Path "$ocrCache\.stamp") -and (Test-Path "$ocrCache\classes.jar") -and (Test-Path "$ocrCache\ocr-dex.zip") -and (Test-Path "$ocrCache\lib") -and (Test-Path "$ocrCache\licenses") -and ((Get-Content -Raw "$ocrCache\.stamp").Trim() -eq $stamp)
+if(!$cacheOk){
+    $stage="$out\ocr-stage"
+    New-Item -ItemType Directory -Force "$stage\licenses" | Out-Null
+    Push-Location $stage
+    try {
+        run "$java\jar.exe" xf "$cache\$aar" classes.jar jni
+        Rename-Item jni lib
+        $root='Tesseract4Android-4.9.0'
+        $cpp="$root/tesseract4android/src/main/cpp"
+        run tar.exe xf "$cache\source.tgz" "$root/LICENSE" "$cpp/tesseract/src/LICENSE" "$cpp/libjpeg/src/README" "$cpp/libpng/src/LICENSE" "$cpp/leptonica/src/leptonica-license.txt"
+        Copy-Item "$root/LICENSE" licenses/Tesseract4Android.txt
+        Copy-Item "$cpp/tesseract/src/LICENSE" licenses/Tesseract-and-tessdata_fast.txt
+        Copy-Item "$cpp/libjpeg/src/README" licenses/libjpeg.txt
+        Copy-Item "$cpp/libpng/src/LICENSE" licenses/libpng.txt
+        Copy-Item "$cpp/leptonica/src/leptonica-license.txt" licenses
+        'This software is based in part on the work of the Independent JPEG Group.' | Set-Content licenses/NOTICE.txt -Encoding ASCII
+        Remove-Item -LiteralPath $root -Recurse -Force
+    } finally {Pop-Location}
+    run "$java\java.exe" -cp "$bt\lib\d8.jar" com.android.tools.r8.D8 --lib $android --min-api 26 --intermediate --output "$stage\ocr-dex.zip" "$stage\classes.jar"
+    Set-Content "$stage\.stamp" $stamp -Encoding ASCII -NoNewline
+    if(Test-Path -LiteralPath $ocrCache){ Remove-Item -LiteralPath $ocrCache -Recurse -Force }
+    Move-Item -LiteralPath $stage -Destination $ocrCache
+}
 Copy-Item "$cache\chi_sim.traineddata" "$out\assets"
-Push-Location $out
-try {
-    run "$java\jar.exe" xf "$cache\$aar" classes.jar jni
-    Rename-Item jni lib
-    if($Abi -ne 'all'){
-        $want=@($Abi.Split(',') | ForEach-Object {$_.Trim()} | Where-Object {$_})
-        Get-ChildItem "$out\lib" -Directory | Where-Object {$want -notcontains $_.Name} | Remove-Item -Recurse -Force
-        $kept=@(Get-ChildItem "$out\lib" -Directory | Where-Object {@(Get-ChildItem $_.FullName -File).Count -gt 0})
-        if($kept.Count -lt 1){throw "No matching non-empty ABI directory under lib/ for -Abi '$Abi'"}
+Copy-Item "$ocrCache\licenses\*" "$out\assets\licenses"
+New-Item -ItemType Directory -Force "$out\lib" | Out-Null
+if($Abi -eq 'all'){
+    Copy-Item "$ocrCache\lib\*" "$out\lib" -Recurse
+} else {
+    $want=@($Abi.Split(',') | ForEach-Object {$_.Trim()} | Where-Object {$_})
+    foreach($d in Get-ChildItem "$ocrCache\lib" -Directory){
+        if($want -contains $d.Name){ Copy-Item $d.FullName "$out\lib\$($d.Name)" -Recurse }
     }
-    $root='Tesseract4Android-4.9.0'
-    $cpp="$root/tesseract4android/src/main/cpp"
-    run tar.exe xf "$cache\source.tgz" "$root/LICENSE" "$cpp/tesseract/src/LICENSE" "$cpp/libjpeg/src/README" "$cpp/libpng/src/LICENSE" "$cpp/leptonica/src/leptonica-license.txt"
-    Copy-Item "$root/LICENSE" assets/licenses/Tesseract4Android.txt
-    Copy-Item "$cpp/tesseract/src/LICENSE" assets/licenses/Tesseract-and-tessdata_fast.txt
-    Copy-Item "$cpp/libjpeg/src/README" assets/licenses/libjpeg.txt
-    Copy-Item "$cpp/libpng/src/LICENSE" assets/licenses/libpng.txt
-    Copy-Item "$cpp/leptonica/src/leptonica-license.txt" assets/licenses
-    'This software is based in part on the work of the Independent JPEG Group.' | Set-Content assets/licenses/NOTICE.txt -Encoding ASCII
-} finally {Pop-Location}
+}
+$kept=@(Get-ChildItem "$out\lib" -Directory | Where-Object {@(Get-ChildItem $_.FullName -File).Count -gt 0})
+if($kept.Count -lt 1){throw "No matching non-empty ABI directory under lib/ for -Abi '$Abi'"}
 Copy-Item "$PSScriptRoot\res" "$out\res" -Recurse
 Copy-Item "$PSScriptRoot\AndroidManifest.xml" $out
 run "$bt\aapt2.exe" compile --dir "$out\res" -o "$out\res.zip"
 run "$bt\aapt2.exe" link -I $android -A "$out\assets" --manifest "$out\AndroidManifest.xml" -o "$out\base.apk" "$out\res.zip"
 $sources=(Get-ChildItem "$PSScriptRoot\src\*.java").FullName
-run "$java\javac.exe" -encoding UTF-8 --release 8 -cp "$android;$out\classes.jar" -d "$out\classes" @sources
+run "$java\javac.exe" -encoding UTF-8 --release 8 -cp "$android;$ocrCache\classes.jar" -d "$out\classes" @sources
 run "$java\jar.exe" cf "$out\app.jar" -C "$out\classes" .
-run "$java\java.exe" -cp "$bt\lib\d8.jar" com.android.tools.r8.D8 --lib $android --min-api 26 --output $out "$out\app.jar" "$out\classes.jar"
+run "$java\java.exe" -cp "$bt\lib\d8.jar" com.android.tools.r8.D8 --lib $android --min-api 26 --output $out "$out\app.jar" "$ocrCache\ocr-dex.zip"
 run "$java\jar.exe" uf "$out\base.apk" -C $out classes.dex
 run "$java\jar.exe" uf0 "$out\base.apk" -C $out lib
 run "$bt\zipalign.exe" -f -P 16 4 "$out\base.apk" "$out\aligned.apk"

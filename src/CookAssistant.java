@@ -12,6 +12,7 @@ import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.speech.tts.TextToSpeech;
 import android.text.*;
 import android.text.style.*;
 import java.util.regex.*;
@@ -33,7 +34,12 @@ final class CookAssistant {
   private final List<Integer> images;
   private final SharedPreferences prefs;
   private final String key;
-  static final String PREFS = "cook_assistant", KEY_ACTIVE = "_active_timers";
+  static final String PREFS = "cook_assistant", KEY_ACTIVE = "_active_timers",
+      KEY_VOICE = "_voice_on", KEY_VOL_NAV = "_vol_nav";
+  private boolean voiceOn, ttsReady, ttsFailed;
+  private TextToSpeech tts;
+  private String pendingSpeech;
+  private Step lastSpoken;
   private final Map<Step, Integer> owner = new IdentityHashMap<>();
   private final Set<Step> done = new HashSet<>();
   private final Map<Step, Long> timers = new LinkedHashMap<>();
@@ -103,6 +109,7 @@ final class CookAssistant {
     this.images = images;
     key = planKey;
     prefs = m.getSharedPreferences(PREFS, 0);
+    voiceOn = prefs.getBoolean(KEY_VOICE, false);
     String saved = prefs.getString(key, null);
     if (saved != null) try {
       restore(new JSONArray(saved));
@@ -119,8 +126,45 @@ final class CookAssistant {
     Recipe r = recorded.contains(i) || dishes.get(i).isEmpty() || !done.containsAll(dishes.get(i)) ? null : ownerRecipe(i);
     if (r == null) return;
     recorded.add(i);
-    try { r.recordCooked(itemKey(i)); m.markBookDirty(); }
+    try { r.recordCooked(itemKey(i)); m.onRecipeChanged(r); }
     catch (Exception e) { recorded.remove(i); m.say("记录做菜次数失败"); }
+  }
+
+  private void speak(String text) {
+    if (text == null || text.trim().isEmpty() || ttsFailed) return;
+    pendingSpeech = text.trim();
+    if (tts == null) {
+      try {
+        tts = new TextToSpeech(m.getApplicationContext(), st -> m.runOnUiThread(() -> {
+          if (tts == null) return;
+          int r = st == TextToSpeech.SUCCESS ? tts.setLanguage(Locale.SIMPLIFIED_CHINESE) : TextToSpeech.LANG_NOT_SUPPORTED;
+          if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) r = st == TextToSpeech.SUCCESS ? tts.setLanguage(Locale.CHINESE) : r;
+          if (st != TextToSpeech.SUCCESS || r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) { ttsFailed = true; release(); return; }
+          ttsReady = true;
+          if (voiceOn && pendingSpeech != null) { String s = pendingSpeech; pendingSpeech = null; try { tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "cook"); } catch (Exception ignored) {} }
+        }));
+      } catch (Exception ignored) { ttsFailed = true; }
+      return;
+    }
+    if (ttsReady) { String s = pendingSpeech; pendingSpeech = null; try { tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "cook"); } catch (Exception ignored) {} }
+  }
+
+  private void stopSpeech() { pendingSpeech = null; if (tts != null && ttsReady) try { tts.stop(); } catch (Exception ignored) {} }
+
+  void release() {
+    stopSpeech(); lastSpoken = null;
+    if (tts != null) { try { tts.shutdown(); } catch (Exception ignored) {} tts = null; ttsReady = false; }
+  }
+
+  boolean handleVolumeKey(KeyEvent e) {
+    if (finished != 0 || overview || current == null || !prefs.getBoolean(KEY_VOL_NAV, true)) return false;
+    int c = e.getKeyCode();
+    if (c != KeyEvent.KEYCODE_VOLUME_DOWN && c != KeyEvent.KEYCODE_VOLUME_UP) return false;
+    if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+      int pos = plan.indexOf(current) + (c == KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1);
+      if (pos >= 0 && pos < plan.size()) jump(plan.get(pos)); else m.say(pos < 0 ? "已是第一步" : "已是最后一步");
+    }
+    return true;
   }
 
   private int timerTotal(Step s) { return timerTotals.getOrDefault(s, s.seconds); }
@@ -421,6 +465,7 @@ final class CookAssistant {
           // 负值保留截止时刻，标记已经提醒，但仍须手动确认完成。
           if (end > 0 && left <= 0) {
             timers.put(s, -end); cancelAlarm(s); alertTimer();
+            if (voiceOn) speak(s.dish + "时间到");
             m.say(title(s) + " 时间到，请检查火候和熟度");
             if (label == countdown) {
               if (activeTimerState != null) activeTimerState.setText("时间到");
@@ -566,7 +611,7 @@ final class CookAssistant {
     activeTimerAction = null;
     activePermRefresh = null;
     Runnable backAction = exitAction();
-    LinearLayout head = m.kitchen(3, "做菜助手", backAction);
+    LinearLayout head = m.enterCook(this, () -> m.kitchen(3, "做菜助手", backAction));
     LinearLayout page = m.page;
     page.setKeepScreenOn(true);
     boolean guiding = finished == 0 && current != null && !overview;
@@ -579,6 +624,20 @@ final class CookAssistant {
     topTitle.setSingleLine();
     topTitle.setEllipsize(TextUtils.TruncateAt.END);
     m.grow(topTitle);
+    if (finished == 0) {
+      TextView vb = m.label(head, voiceOn ? "语音开" : "语音", 13, voiceOn ? m.theme.accent : m.theme.ink);
+      vb.setTypeface(Typeface.DEFAULT_BOLD); vb.setSingleLine(); vb.setGravity(Gravity.CENTER);
+      vb.setMinHeight(m.dp(36)); m.pad(vb, 9, 4);
+      vb.setBackground(m.theme.ripple(voiceOn ? m.theme.accentSoft : m.theme.surfaceAlt, m.dp(18),
+          voiceOn ? m.theme.accent : m.theme.border, m.dp(1)));
+      vb.setContentDescription(voiceOn ? "关闭语音播报" : "开启语音播报");
+      vb.setOnClickListener(v -> {
+        voiceOn = !voiceOn; prefs.edit().putBoolean(KEY_VOICE, voiceOn).apply();
+        if (voiceOn) { lastSpoken = null; if (ttsFailed) m.say("设备暂不支持中文语音"); } else stopSpeech();
+        show();
+      });
+      head.addView(new Space(m), m.dp(6), 1);
+    }
     if (finished == 0 && !names.isEmpty()) {
       TextView foodBtn = m.label(head, "食材", 13, m.theme.ink);
       foodBtn.setTypeface(Typeface.DEFAULT_BOLD); foodBtn.setSingleLine(); foodBtn.setGravity(Gravity.CENTER);
@@ -639,9 +698,17 @@ final class CookAssistant {
     page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     LinearLayout body = m.box(null, false);
     scroll.addView(body);
-    if (finished != 0) summary(body);
+    if (finished != 0) { stopSpeech(); summary(body); }
     else if (overview) timeline(body, page);
-    else guide(body, page, current, countdown);
+    else {
+      guide(body, page, current, countdown);
+      if (voiceOn && current != lastSpoken) {
+        lastSpoken = current;
+        String headText = heading(current);
+        String bodyText = splitStepText(current, headText)[1].replace('\n', ' ');
+        speak(headText + "。" + bodyText);
+      }
+    }
     m.gap(page, 8);
   }
 

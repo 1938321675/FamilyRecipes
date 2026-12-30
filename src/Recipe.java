@@ -1,6 +1,7 @@
 package cn.family.cookbook;
 
 import android.graphics.*;
+import android.media.ExifInterface;
 import android.util.AtomicFile;
 import java.io.*;
 import java.util.*;
@@ -215,8 +216,17 @@ final class Recipe {
     return detail;
   }
 
+  long version;
+  private long cVer = -1;
+  private String cTitle, cText, cKind;
+  private int cImgs, cReads;
+  private List<String[]> cCache;
+  private void bumpVersion() { version = Math.max(version + 1, data().getBaseFile().lastModified()); cCache = null; }
+
   // 菜名、独立正文、原图下标、今日选择键、篇内收藏键。旧编号 #1 指向末道。
   List<String[]> children() {
+    if (cCache != null && cVer == version && cImgs == images.size() && cReads == readings.size()
+        && Objects.equals(cTitle, title) && Objects.equals(cText, text) && Objects.equals(cKind, kind)) return cCache;
     if (isTip()) return Collections.emptyList();
     List<String[]> parts = Import.dishes(title, text);
     boolean photo = parts.isEmpty();
@@ -235,7 +245,8 @@ final class Recipe {
         favorite += ":" + UUID.nameUUIDFromBytes(d[1].getBytes(java.nio.charset.StandardCharsets.UTF_8));
       result.add(new String[] {d[0], d[1], String.valueOf(image), dir.getName() + "#" + key, favorite});
     }
-    return result;
+    cVer = version; cTitle = title; cText = text; cKind = kind; cImgs = images.size(); cReads = readings.size();
+    return cCache = Collections.unmodifiableList(result);
   }
 
   boolean starred(String[] dish) {
@@ -392,6 +403,7 @@ final class Recipe {
       images.add(image);
       if (pages != null && pages.has(image)) readings.put(image, pages.getString(image));
     }
+    bumpVersion();
   }
 
   static final class TooLarge extends IOException {
@@ -462,6 +474,7 @@ final class Recipe {
       throw e;
     }
     clean(false);
+    bumpVersion();
   }
 
   void clean(boolean all) {
@@ -499,7 +512,20 @@ final class Recipe {
     while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > max)
       opts.inSampleSize *= 2;
     opts.inJustDecodeBounds = false;
-    return BitmapFactory.decodeFile(path, opts);
+    Bitmap b = BitmapFactory.decodeFile(path, opts);
+    if (b == null) return null;
+    try {
+      int ori = new ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1);
+      Matrix m = new Matrix();
+      if (ori == 6) m.postRotate(90); else if (ori == 3) m.postRotate(180); else if (ori == 8) m.postRotate(270);
+      else if (ori == 2) m.postScale(-1, 1); else if (ori == 4) m.postScale(1, -1);
+      else if (ori == 5) { m.postRotate(90); m.postScale(-1, 1); } else if (ori == 7) { m.postRotate(270); m.postScale(-1, 1); }
+      if (!m.isIdentity()) {
+        Bitmap rot = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+        if (rot != b) { b.recycle(); return rot; }
+      }
+    } catch (Exception ignored) {}
+    return b;
   }
 
   void crop(int pos, Bitmap src, int top, int cols, int rows) throws Exception {

@@ -35,7 +35,7 @@ final class GitHubAuth {
   }
   static String cleanClientId(String raw) throws IOException {
     String id = raw == null ? "" : raw.trim();
-    if (!id.matches("Iv1\\.[0-9A-Fa-f]{16}") && !id.matches("Iv[2-9][0-9A-Za-z]{14,30}"))
+    if (!id.matches("Iv1\\.[0-9A-Fa-f]{16}|Iv[2-9][0-9A-Za-z]{10,48}"))
       throw new IOException("请填写 GitHub App 公开 Client ID（以 Iv1. 或 Iv2 开头，非 App ID 或密钥）");
     return id;
   }
@@ -55,28 +55,34 @@ final class GitHubAuth {
     return kg.generateKey();
   }
   static void saveEncrypted(Context ctx, String clientId, String login, String token) throws IOException {
+    String cleanId = cleanClientId(clientId), cleanTok = LearningCloud.cleanToken(token);
+    if (login == null || !login.matches("[A-Za-z0-9-]+")) throw new IOException("账号格式无效");
+    byte[] iv, ct;
     try {
-      String cleanId = cleanClientId(clientId), cleanTok = LearningCloud.cleanToken(token);
-      if (login == null || !login.matches("[A-Za-z0-9-]+")) throw new IOException("账号格式无效");
       Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, secretKey(true));
-      byte[] ct = cipher.doFinal(cleanTok.getBytes(StandardCharsets.UTF_8));
-      Base64.Encoder enc = Base64.getEncoder();
-      if (!ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(K_CLIENT, cleanId).putString(K_USER, login)
-          .putString(K_IV, enc.encodeToString(cipher.getIV())).putString(K_CT, enc.encodeToString(ct)).commit()) throw new IOException();
+      iv = cipher.getIV(); ct = cipher.doFinal(cleanTok.getBytes(StandardCharsets.UTF_8));
     } catch (Exception e) { throw new IOException("系统安全存储不可用，未保存授权（无明文降级）"); }
+    Base64.Encoder enc = Base64.getEncoder();
+    if (!ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(K_CLIENT, cleanId).putString(K_USER, login)
+        .putString(K_IV, enc.encodeToString(iv)).putString(K_CT, enc.encodeToString(ct)).commit())
+      throw new IOException("写入本地加密授权失败");
   }
   static AuthResult loadEncrypted(Context ctx) {
     SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     String user = sp.getString(K_USER, ""), iv = sp.getString(K_IV, ""), ct = sp.getString(K_CT, "");
     if (user.isEmpty() || iv.isEmpty() || ct.isEmpty()) return null;
+    if (!user.matches("[A-Za-z0-9-]+")) { clearBinding(ctx); return null; }
     try {
       SecretKey key = secretKey(false); if (key == null) { clearBinding(ctx); return null; }
       Base64.Decoder dec = Base64.getDecoder();
       Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, dec.decode(iv)));
       String tok = LearningCloud.cleanToken(new String(cipher.doFinal(dec.decode(ct)), StandardCharsets.UTF_8));
-      if (!user.matches("[A-Za-z0-9-]+")) { clearBinding(ctx); return null; }
       return new AuthResult(tok, user);
-    } catch (Exception e) { clearBinding(ctx); return null; }
+    } catch (BadPaddingException | IllegalBlockSizeException | java.security.UnrecoverableKeyException
+        | KeyPermanentlyInvalidatedException | IllegalArgumentException | IOException e) {
+      // 仅在密文损坏（含 AEADBadTagException）、密钥永久失效或内容损坏时清除绑定；瞬时 Keystore/TEE 异常保留凭据。
+      clearBinding(ctx); return null;
+    } catch (Exception e) { return null; }
   }
 
   static DeviceCode parseDeviceCode(String json, long nowMs) throws IOException {
@@ -189,8 +195,9 @@ final class GitHubAuth {
     } finally { if (sink != null) sink.accept(null); c.disconnect(); }
     String login = parseUserLogin(userBody);
     LearningCloud.Response repo = LearningCloud.request("GET", "", null, "application/vnd.github+json", clean, MAX_REPO, sink);
-    if (repo.code != 200) throw new IOException(repo.code == 403 || repo.code == 404
-        ? "未授权访问目标私有仓库，请确认已安装该 App 并授予 Contents 读写权限" : LearningCloud.errorMessage(repo.code));
+    if (repo.code != 200) throw new IOException(LearningCloud.isRateLimited(repo) ? LearningCloud.errorMessage(repo)
+        : repo.code == 403 || repo.code == 404 ? "未授权访问目标私有仓库，请确认已安装该 App 并授予 Contents 读写权限"
+        : LearningCloud.errorMessage(repo));
     if ("probe".equals(verifyRepoPermissions(repo.body))) {
       LearningCloud.Response probe = LearningCloud.request("GET", "/contents/datasets?ref=" + LearningCloud.BRANCH,
           null, "application/vnd.github+json", clean, MAX_REPO, sink);

@@ -46,13 +46,13 @@ function labels(samples) {
       const before = names(s.before), after = names(s.after), links = s.positions
       if (typeof s.manual !== 'boolean') throw Error('纠错行格式错误')
       const linked = checkLinks(links, before.length, after.length)
-      // 不从手动表、清空或同时增删推断误提。保留行不新增正例，回补撤销旧负例。
+      // 不从手动表、整表清空或全量改写推断误提；保留或改名旧行时，顺手补录漏提仍记录被删旧项为负例。
       const kept = new Set(after)
       for (const name of kept) if (result.get(name) === 1) result.delete(name)
       before.forEach((name, i) => {
         if (!name || kept.has(name)) return
         result.delete(name)
-        if (!s.manual && links[i] === -1 && linked.size && linked.size === after.length) result.set(name, 1)
+        if (!s.manual && links[i] === -1 && linked.size) result.set(name, 1)
       })
     } else if (s.type !== 'step_correction') throw Error('学习类型无效')
   }
@@ -61,11 +61,15 @@ function labels(samples) {
 
 function features(name) {
   const chars = Array.from(name, c => c.codePointAt(0))
-  return new Set(['l' + Math.min(chars.length, 12), 'p' + chars[0], 's' + chars[chars.length - 1],
-    ...chars.map(c => 'c' + c)])
+  const keys = new Set(['l' + Math.min(chars.length, 12), 'p' + chars[0], 's' + chars[chars.length - 1]])
+  for (let i = 0; i < chars.length; i++) {
+    keys.add('c' + chars[i])
+    if (i > 0) keys.add('b' + chars[i - 1] + '_' + chars[i])
+  }
+  return keys
 }
 
-// 等先验朴素贝叶斯：两类按较小类规模折算，平滑后的对数似然比以万分之一为单位。
+// 等先验朴素贝叶斯：拉普拉斯平滑类条件对数似然比（万分之一单位），字符与 2-gram 至少出现 2 次才入表。
 function fit(groups) {
   const counts = new Map(), total = [0, 0]
   for (const group of groups) for (const [name, y] of group) {
@@ -75,9 +79,10 @@ function fit(groups) {
       counts.get(k)[y]++
     }
   }
-  const weights = {}, m = Math.min(...total)
+  const weights = {}
   for (const [k, [p, n]] of counts) {
-    const w = Math.round(10000 * Math.log((1 + n * m / total[1]) / (1 + p * m / total[0])))
+    if ((k[0] === 'c' || k[0] === 'b') && p + n < 2) continue
+    const w = Math.round(10000 * Math.log(((n + 1) / (total[1] + 2)) / ((p + 1) / (total[0] + 2))))
     if (w) weights[k] = w
   }
   return weights
@@ -144,22 +149,22 @@ function train(dishes) {
   return model
 }
 
-function rowChanges(s, end, tip) {
-  const out = new Map()
+function rowChanges(s, end, kind) {
+  const out = new Map(), tip = kind === 'tip', food = kind === 'food'
   for (let i = 0; i < s.positions.length; i++) {
     const old = s.before[i], idx = s.positions[i]
-    const fh = tip ? old[0].trim() : old[0], fb = tip ? old[1].trim() : old[1]
+    const fh = tip ? old[0].trim() : food ? '' : old[0], fb = tip ? old[1].trim() : old[1]
     if (tip ? !fh && !fb : !fb) continue
     if (idx >= 0 && (tip ? fh === s.after[idx][0].trim() && fb === s.after[idx][1].trim() : fb === s.after[idx][1])) continue
     const next = idx < 0 ? null : end[idx]
-    const th = next ? (tip ? next[0].trim() : next[0]) : '', tb = next ? (tip ? next[1].trim() : next[1]) : ''
+    const th = next ? (tip ? next[0].trim() : food ? '' : next[0]) : '', tb = next ? (tip ? next[1].trim() : next[1]) : ''
     const changed = tip ? fh !== th || fb !== tb : fb !== tb
     const inLen = [fh, fb, th, tb].every(x => x.length <= MAX_FIELD)
     const safe = tip ? next !== null && !!(th || tb) && changed && inLen
-      : next !== null && !!tb && fh === th && changed && inLen && !PARAM.test(fb) && !PARAM.test(tb)
-    const key = JSON.stringify([tip ? 'tip' : 'step', fh, fb])
+      : next !== null && !!tb && (food ? old[0] === next[0] : fh === th) && changed && inLen && !PARAM.test(fb) && !PARAM.test(tb)
+    const key = JSON.stringify([kind, fh, fb])
     const prev = out.get(key)
-    if (!prev) out.set(key, {kind: tip ? 'tip' : 'step', heading: fh, from: fb, toHeading: th, to: tb,
+    if (!prev) out.set(key, {kind, heading: fh, from: fb, toHeading: th, to: tb,
       conflict: !changed, unsafe: changed && !safe})
     else {
       if (!changed || prev.toHeading !== th || prev.to !== tb) prev.conflict = true
@@ -169,15 +174,15 @@ function rowChanges(s, end, tip) {
   return out
 }
 
-function effective(recent, tip) {
-  const latest = new Map(), w = tip ? 3 : 2
+function effective(recent, kind) {
+  const latest = new Map(), w = kind === 'step' ? 2 : 3
   let newer = null, resolved = null
   for (const s of recent) {
     checkRows(s.before, w); checkRows(s.after, w)
     checkLinks(s.positions, s.before.length, s.after.length)
     if (typeof s.manual !== 'boolean') throw Error('纠错行格式错误')
     const end = newer && newer.manual && rowsEq(s.after, newer.before) ? resolved : s.after
-    for (const [k, h] of rowChanges(s, end, tip)) if (!latest.has(k)) latest.set(k, h)
+    for (const [k, h] of rowChanges(s, end, kind)) if (!latest.has(k)) latest.set(k, h)
     resolved = s.positions.map(i => i < 0 ? null : end[i])
     newer = s
   }
@@ -205,36 +210,42 @@ const consensus = list => {
 }
 
 function learnRules(dishes, tips, {cloud = false} = {}) {
-  const votes = new Map(), srcSets = {step: new Set(), tip: new Set()}
+  const votes = new Map(), srcSets = {food: new Set(), step: new Set(), tip: new Set()}
   for (const {sourceId, samples} of dishes) {
-    let list = []
+    let fList = [], sList = []
     for (const s of samples) {
-      if (s.type === 'correct') list = []
-      else if (s.type === 'step_correction') list.push(s)
+      if (s.type === 'correct') { fList = []; sList = [] }
+      else if (s.type === 'food_correction') fList.push(s)
+      else if (s.type === 'step_correction') sList.push(s)
     }
-    if (list.length) {
-      const latest = effective(list.reverse(), false)
+    if (fList.length) {
+      const latest = effective(fList.reverse(), 'food')
+      if (latest.size) srcSets.food.add(sourceId)
+      voteGroup(votes, sourceId, latest)
+    }
+    if (sList.length) {
+      const latest = effective(sList.reverse(), 'step')
       if (latest.size) srcSets.step.add(sourceId)
       voteGroup(votes, sourceId, latest)
     }
   }
   for (const {sourceId, samples} of tips) {
     if (samples.length) {
-      const latest = effective([...samples].reverse(), true)
+      const latest = effective([...samples].reverse(), 'tip')
       if (latest.size) srcSets.tip.add(sourceId)
       voteGroup(votes, sourceId, latest)
     }
   }
   const rules = [], evalVotes = []
-  let conflicts = 0, unsafe = 0, stepCount = 0, tipCount = 0
+  let conflicts = 0, unsafe = 0, foodCount = 0, stepCount = 0, tipCount = 0
   const val = {}
-  for (const kind of ['step', 'tip'])
+  for (const kind of ['food', 'step', 'tip'])
     val[kind] = srcSets[kind].size < 2 ? null : {sources: srcSets[kind].size, tested: 0, hits: 0, correct: 0, wrong: 0}
   for (const rec of votes.values()) {
     const entries = [...rec.perSource.entries()], allVals = entries.map(([, v]) => v)
     const ok = consensus(allVals)
     if (ok) {
-      if (rec.kind === 'step') stepCount++; else tipCount++
+      if (rec.kind === 'food') foodCount++; else if (rec.kind === 'step') stepCount++; else tipCount++
       rules.push({kind: rec.kind, heading: rec.heading, from: rec.from, toHeading: ok.toHeading, to: ok.to,
         sources: cloud ? entries.map(([id]) => id).sort() : []})
     } else if (allVals.some(v => v.conflict || v.toHeading !== allVals[0].toHeading || v.to !== allVals[0].to)) conflicts++
@@ -253,7 +264,7 @@ function learnRules(dishes, tips, {cloud = false} = {}) {
   }
   const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0
   rules.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.heading, b.heading) || cmp(a.from, b.from) || cmp(a.toHeading, b.toHeading) || cmp(a.to, b.to))
-  return {rules, stepCount, tipCount, conflicts, unsafe, validation: val, evalVotes}
+  return {rules, foodCount, stepCount, tipCount, conflicts, unsafe, validation: val, evalVotes}
 }
 
 function validateBundle(data) {
@@ -262,9 +273,11 @@ function validateBundle(data) {
     !Number.isSafeInteger(data.version) || data.version < 1 || !Array.isArray(data.rules) || data.rules.length > MAX_RULES)
     throw Error('prevInvalid')
   for (const r of data.rules) {
-    if (!r || !['step', 'tip'].includes(r.kind) || !okStr(r.heading) || !okStr(r.from) || !okStr(r.toHeading) || !okStr(r.to) ||
-      !Array.isArray(r.sources) || !r.sources.every(s => isHex(s, 64)) ||
-      (r.kind === 'step' && (r.heading !== r.toHeading || PARAM.test(r.from) || PARAM.test(r.to)))) throw Error('prevInvalid')
+    if (!r || !['food', 'step', 'tip'].includes(r.kind) || !okStr(r.heading) || !okStr(r.from) || !okStr(r.toHeading) || !okStr(r.to) ||
+      !Array.isArray(r.sources) || new Set(r.sources).size !== r.sources.length || !r.sources.every(s => isHex(s, 64)) ||
+      (r.kind === 'step' && (!r.from || !r.to || r.from === r.to || r.heading !== r.toHeading || PARAM.test(r.from) || PARAM.test(r.to))) ||
+      (r.kind === 'food' && (!r.from || !r.to || r.from === r.to || r.heading || r.toHeading || PARAM.test(r.from) || PARAM.test(r.to))))
+      throw Error('prevInvalid')
   }
   if (data.food !== undefined) {
     const f = data.food
@@ -396,9 +409,9 @@ function mergePacks(packs, {cloud = false, devices = 0} = {}) {
 
 const MiB = 1024 * 1024, MAX_PACK = 12 * MiB, MAX_CLOUD = 64 * MiB, MAX_JSON = 32 * MiB, MAX_PACKS = 32
 const GH_REPO = '1938321675/FamilyRecipes-Learning', GH_API = `https://api.github.com/repos/${GH_REPO}`
-const KNOWN_ISSUES = new Set(['limit', 'oversize', 'invalid', 'token', 'auth', 'forbidden', 'repo', 'redirect', 'path', 'network', 'oldInvalid', 'verRollback', 'conflictPub', 'pubFail',
+const KNOWN_ISSUES = new Set(['limit', 'oversize', 'invalid', 'token', 'auth', 'forbidden', 'repo', 'redirect', 'path', 'network', 'oldInvalid', 'verRollback', 'conflictPub', 'pubFail', 'delFail',
   'clientId', 'deviceFail', 'deviceDenied', 'deviceExpired', 'hostUnavailable', 'loopbackOnly', 'notBound', 'bindingInvalid'])
-const CLIENT_ID_RE = /^Iv[1-9][0-9]*(?:\.[0-9a-fA-F]{16}|[A-Za-z0-9]{10,48})$/, CLIENT_ID_KEY = 'dsh-recipe-trainer.clientId', HOST_API = 'api/recipe-trainer'
+const CLIENT_ID_RE = /^(?:Iv1\.[0-9A-Fa-f]{16}|Iv[2-9][0-9A-Za-z]{10,48})$/, CLIENT_ID_KEY = 'dsh-recipe-trainer.clientId', HOST_API = 'api/recipe-trainer'
 const GH_VERIFY_URL = 'https://github.com/login/device'
 const isValidClientId = v => typeof v === 'string' && v.length <= 64 && CLIENT_ID_RE.test(v)
 const readSavedClientId = () => { try { const v = localStorage.getItem(CLIENT_ID_KEY); return isValidClientId(v) ? v : '' } catch { return '' } }
@@ -555,15 +568,43 @@ async function ghReq(token, path, accept, signal, fetchFn, opts = {}) {
   if (!tok || /[\s\r\n]/.test(tok)) throw Error('token')
   const method = opts.method || 'GET'
   const okPath = method === 'PUT' ? path === '/contents/models/latest.json'
+    : method === 'DELETE' ? /^\/contents\/datasets\/[0-9a-f]{32}\.zip$/.test(path)
     : /^(|\/contents\/(datasets(\/[0-9a-f]{32}\.zip)?|models(\/latest\.json)?)\?ref=main)$/.test(path)
   if (!okPath) throw Error('path')
   const headers = {Accept: accept, Authorization: `Bearer ${tok}`, 'X-GitHub-Api-Version': '2022-11-28'}
-  if (method === 'PUT') headers['Content-Type'] = 'application/json'
+  if (method === 'PUT' || method === 'DELETE') headers['Content-Type'] = 'application/json'
   const res = await fetchFn(GH_API + path, {method, redirect: 'error', cache: 'no-store', credentials: 'omit', signal, headers,
     ...(opts.body ? {body: opts.body} : {})})
   if (res.redirected || (res.status >= 300 && res.status < 400)) throw Error('redirect')
   if (res.status === 401 || res.status === 403) throw Error(res.status === 401 ? 'auth' : 'forbidden')
   return res
+}
+
+async function listDatasetsGithub(token, signal, fetchFn = fetch) {
+  await ghRepoCheck(token, signal, fetchFn)
+  const res = await ghReq(token, '/contents/datasets?ref=main', 'application/vnd.github+json', signal, fetchFn)
+  if (res.status === 404) return {datasets: [], totalBytes: 0}
+  if (!res.ok) throw Error('network')
+  const list = await res.json()
+  if (!Array.isArray(list)) throw Error('invalid')
+  const datasets = []; let totalBytes = 0
+  for (const item of list) {
+    if (!item || typeof item.name !== 'string' || typeof item.path !== 'string' || /[/\\]|\.\./.test(item.name) || item.path !== 'datasets/' + item.name) throw Error('path')
+    if (item.type !== 'file' || !/^[0-9a-f]{32}\.zip$/.test(item.name)) continue
+    if (!Number.isSafeInteger(item.size) || item.size < 0 || !isHex(item.sha, 40)) throw Error('invalid')
+    totalBytes += item.size; datasets.push({name: item.name, size: item.size, sha: item.sha})
+  }
+  return {datasets: datasets.sort((a, b) => a.name.localeCompare(b.name)), totalBytes}
+}
+
+async function deleteDatasetGithub(name, sha, token, signal, fetchFn = fetch) {
+  if (!/^[0-9a-f]{32}\.zip$/.test(name) || !isHex(sha, 40)) throw Error('invalid')
+  await ghRepoCheck(token, signal, fetchFn)
+  const res = await ghReq(token, `/contents/datasets/${name}`, 'application/vnd.github+json', signal, fetchFn, {
+    method: 'DELETE', body: JSON.stringify({message: `清理旧设备包 ${name}`, sha, branch: 'main'})
+  })
+  if (res.status === 409 || res.status === 422) throw Error('conflictPub')
+  if (!res.ok) throw Error('delFail')
 }
 
 async function ghRepoCheck(token, signal, fetchFn) {
@@ -699,7 +740,9 @@ window.__ModuleLoader__.load({
       positive: '确认食材', negative: '误提', groups: '有效来源',
       skip: '未验证：按来源留出两类样本后，训练集无法保留每类至少 3 条和 2 个来源。',
       valid: '按来源留出验证', fp: '误报（食材被标为误提）', fn: '漏报（未检出误提）',
-      rules: '精确规则', conflict: '冲突过滤', unsafe: '不安全跳过', ruleStep: '步骤', ruleTip: '技巧',
+      rules: '精确规则', conflict: '冲突过滤', unsafe: '不安全跳过', ruleFood: '食材', ruleStep: '步骤', ruleTip: '技巧',
+      delFail: '删除设备包失败，请确认令牌具备读写权限或稍后重试。', dsBtn: '管理设备包', dsEmpty: '云端暂无设备包。',
+      dsLoading: '正在加载设备包清单…', dsDel: '删除', dsConfirm: '确认删除', dsRefresh: '刷新',
       rVal: '规则来源验证', rSkip: '无法验证（有效来源不足 2 个）', rNone: '跨源无重复项可核对（命中 0）',
       rHit: '命中', rOk: '正确', rBad: '错误', localOnly: '本地结果不含来源 ID，仅允许本地下载。',
       cmpPick: '选择上一版对比', cmpInvalid: '上一版模型包 JSON 无效或超 4 MiB。',
@@ -749,7 +792,9 @@ window.__ModuleLoader__.load({
       positive: 'Confirmed foods', negative: 'Mistakes', groups: 'Sources',
       skip: 'No validation: holding out both classes by source leaves fewer than 3 of each or fewer than 2 training sources.',
       valid: 'Source holdout', fp: 'False alarms', fn: 'Missed mistakes',
-      rules: 'Exact rules', conflict: 'Conflicts filtered', unsafe: 'Unsafe skipped', ruleStep: 'Step', ruleTip: 'Tip',
+      rules: 'Exact rules', conflict: 'Conflicts filtered', unsafe: 'Unsafe skipped', ruleFood: 'Ingredient', ruleStep: 'Step', ruleTip: 'Tip',
+      delFail: 'Failed to delete dataset pack. Check write permission and retry.', dsBtn: 'Manage packs', dsEmpty: 'No remote dataset packs.',
+      dsLoading: 'Loading remote packs…', dsDel: 'Delete', dsConfirm: 'Confirm delete', dsRefresh: 'Refresh',
       rVal: 'Rule holdout', rSkip: 'Not verifiable (< 2 sources)', rNone: 'No cross-source matches (0 hits)',
       rHit: 'Hits', rOk: 'Correct', rBad: 'Wrong', localOnly: 'Local export has empty sources; local download only.',
       cmpPick: 'Compare previous JSON', cmpInvalid: 'Invalid previous bundle JSON or > 4 MiB.',
@@ -777,17 +822,18 @@ window.__ModuleLoader__.load({
       useManual: 'Use manual token', useBound: 'Use bound account', pubUseBound: 'Publishes with the bound account; no token paste needed.', pubUseManual: 'Use manual publish token'
     }
     function Trainer({t, isLocal = () => true}) {
-      const dialog = useRef(null), picker = useRef(null), prevPicker = useRef(null), task = useRef(null), pubTask = useRef(null)
+      const dialog = useRef(null), picker = useRef(null), prevPicker = useRef(null), task = useRef(null), pubTask = useRef(null), dsTask = useRef(null)
       const devTask = useRef(null), devTimer = useRef(null), devFlowRef = useRef(null)
       const [result, set] = useState({}), [name, rename] = useState(''), [token, setToken] = useState(''), [prev, setPrev] = useState(null)
       const [pubOpen, setPubOpen] = useState(false), [pubToken, setPubToken] = useState(''), [pubState, setPubState] = useState(null)
+      const [dsState, setDsState] = useState(null), [confirmDel, setConfirmDel] = useState(null)
       const [binding, setBinding] = useState({bound: false}), [clientId, setClientId] = useState(() => readSavedClientId())
       const [devFlow, setDevFlow] = useState(null), [devMsg, setDevMsg] = useState(null), [rebind, setRebind] = useState(false)
       const [manualMode, setManualMode] = useState(false), [manualPub, setManualPub] = useState(false), [copied, setCopied] = useState(false)
       const [hostReady, setHostReady] = useState(true)
       const setFlow = f => { devFlowRef.current = f; setDevFlow(f) }
       const stopDev = () => { if (devTimer.current) { clearTimeout(devTimer.current); devTimer.current = null }; devTask.current?.abort(); devTask.current = null }
-      useEffect(() => () => { task.current?.abort(); pubTask.current?.abort(); stopDev(); if (devFlowRef.current) hostReq('device-cancel', {flowId: devFlowRef.current.flowId}).catch(() => {}) }, [])
+      useEffect(() => () => { task.current?.abort(); pubTask.current?.abort(); dsTask.current?.abort(); stopDev(); if (devFlowRef.current) hostReq('device-cancel', {flowId: devFlowRef.current.flowId}).catch(() => {}) }, [])
       function clearPub(keepMsg) {
         pubTask.current?.abort(); pubTask.current = null
         setPubOpen(false); setPubToken(''); setPubState(keepMsg || null)
@@ -800,7 +846,8 @@ window.__ModuleLoader__.load({
       }
       function reset(clearToken = false) {
         task.current?.abort(); task.current = null
-        clearPub(); set({}); rename(''); setPrev(null)
+        dsTask.current?.abort(); dsTask.current = null
+        clearPub(); set({}); rename(''); setPrev(null); setDsState(null); setConfirmDel(null)
         if (picker.current) picker.current.value = ''
         if (prevPicker.current) prevPicker.current.value = ''
         if (clearToken) { setToken(''); cancelDevice(true); setDevMsg(null); setRebind(false) }
@@ -910,6 +957,38 @@ window.__ModuleLoader__.load({
           if (!ac.signal.aborted) setPubState({issue: KNOWN_ISSUES.has(e.message) ? e.message : 'pubFail'})
         }
       }
+      async function loadDatasets() {
+        const useBound = hostReady && isLocal() && binding.bound && !binding.invalidated && !manualMode
+        if (!useBound && !token.trim()) return setDsState({issue: binding.invalidated && !manualMode ? 'bindingInvalid' : 'token'})
+        const ac = new AbortController()
+        dsTask.current?.abort(); dsTask.current = ac
+        setConfirmDel(null); setDsState({busy: true})
+        try {
+          const d = useBound ? await hostReq('datasets-list', {}, ac.signal) : await listDatasetsGithub(token, ac.signal)
+          if (!ac.signal.aborted) setDsState({list: d.datasets || [], totalBytes: d.totalBytes || 0})
+        } catch (e) {
+          if (useBound && (e.message === 'auth' || e.message === 'bindingInvalid')) refreshBinding()
+          if (!ac.signal.aborted) setDsState({issue: KNOWN_ISSUES.has(e.message) ? e.message : 'network'})
+        }
+      }
+      async function deleteDataset(item) {
+        const useBound = hostReady && isLocal() && binding.bound && !binding.invalidated && !manualMode
+        if (!useBound && !token.trim()) return setDsState(s => ({...s, issue: binding.invalidated && !manualMode ? 'bindingInvalid' : 'token'}))
+        const ac = new AbortController()
+        dsTask.current?.abort(); dsTask.current = ac
+        setConfirmDel(null); setDsState(s => ({...s, deleting: item.name, issue: null}))
+        try {
+          if (useBound) await hostReq('datasets-delete', {name: item.name, sha: item.sha}, ac.signal)
+          else await deleteDatasetGithub(item.name, item.sha, token, ac.signal)
+          if (!ac.signal.aborted) setDsState(s => {
+            const list = (s?.list || []).filter(x => x.name !== item.name)
+            return {list, totalBytes: list.reduce((a, x) => a + x.size, 0)}
+          })
+        } catch (e) {
+          if (useBound && (e.message === 'auth' || e.message === 'bindingInvalid')) refreshBinding()
+          if (!ac.signal.aborted) setDsState(s => ({...s, deleting: null, issue: KNOWN_ISSUES.has(e.message) ? e.message : 'delFail'}))
+        }
+      }
       function download(blob, filename) {
         const link = document.createElement('a')
         link.href = URL.createObjectURL(blob)
@@ -930,8 +1009,9 @@ window.__ModuleLoader__.load({
       const button = (label, onClick, disabled) => h('button', {type: 'button', onClick, disabled, style: {
         cursor: disabled ? 'default' : 'pointer', color: 'inherit', background: 'transparent', border: '1px solid var(--dsw-alias-border-l1)',
         borderRadius: 8, padding: '3px 10px', whiteSpace: 'nowrap', fontSize: 13}}, t(label))
-      const fmtRule = r => r.kind === 'step'
-        ? `${t('ruleStep')}：${r.heading ? `[${r.heading}] ` : ''}${r.from} → ${r.to}`
+      const fmtSize = n => n >= MiB ? `${(n / MiB).toFixed(2)} MiB` : `${Math.max(1, Math.round(n / 1024))} KB`
+      const fmtRule = r => r.kind === 'food' ? `${t('ruleFood')}：${r.from} → ${r.to}`
+        : r.kind === 'step' ? `${t('ruleStep')}：${r.heading ? `[${r.heading}] ` : ''}${r.from} → ${r.to}`
         : `${t('ruleTip')}：${r.heading ? `${r.heading} · ` : ''}${r.from} → ${r.toHeading ? `${r.toHeading} · ` : ''}${r.to}`
       const fmtRVal = (kind, rv) => `${t(kind)} ${!rv ? t('rSkip') : !rv.hits ? `${rv.sources} · ${t('rNone')}`
         : `${rv.sources} · ${line('rHit', rv.hits)} · ${line('rOk', rv.correct)} · ${line('rBad', rv.wrong)}`}`
@@ -981,15 +1061,30 @@ window.__ModuleLoader__.load({
           h('input', {ref: prevPicker, type: 'file', hidden: true, accept: '.json', onChange: selectPrev}),
           h('div', {style: {display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap'}},
             button('pick', () => { reset(); picker.current.click() }, locked),
-            button('pull', pull, locked)),
+            button('pull', pull, locked),
+            button('dsBtn', () => dsState ? (dsTask.current?.abort(), setDsState(null), setConfirmDel(null)) : loadDatasets(), locked)),
+          dsState && h('div', {style: boxStyle},
+            h('div', {style: {display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8}},
+              h('strong', null, `${t('dsBtn')}（${dsState.list ? `${dsState.list.length}/${MAX_PACKS} · ${fmtSize(dsState.totalBytes || 0)}/64 MiB` : '…'}）`),
+              button('dsRefresh', loadDatasets, Boolean(dsState.busy || dsState.deleting))),
+            dsState.busy && h('p', {style: {margin: '6px 0 0'}}, t('dsLoading')),
+            dsState.issue && h('p', {style: {margin: '6px 0 0'}}, t(dsState.issue)),
+            dsState.list && !dsState.list.length && h('p', {style: {margin: '6px 0 0', opacity: 0.8}}, t('dsEmpty')),
+            dsState.list && dsState.list.map(item => h('div', {key: item.name, style: {display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 6}},
+              h('span', {style: {fontSize: 12, fontFamily: 'monospace'}}, `${item.name.slice(0, 8)}….zip · ${fmtSize(item.size)} · ${item.sha.slice(0, 7)}`),
+              confirmDel === item.name
+                ? h('span', {style: {display: 'flex', gap: 6}},
+                    button('dsConfirm', () => deleteDataset(item), Boolean(dsState.deleting)),
+                    button('pubCancel', () => setConfirmDel(null), Boolean(dsState.deleting)))
+                : button('dsDel', () => setConfirmDel(item.name), Boolean(dsState.deleting))))),
           h('div', {role: 'status'}, busy && h('p', null, t(busy), h('progress', {'aria-label': t(busy)})),
             stats && h('p', null, result.file, h('br'), counts,
               model && h('br'), model && [line('positive', model.positive), line('negative', model.negative), line('groups', model.groups)].join(' · ')),
             issue && h('p', null, t(issue)),
             blob && h('p', null, v ? `${t('valid')} · ${v.tp + v.tn + v.fp + v.fn} · ${line('fp', v.fp)} · ${line('fn', v.fn)}` : t('skip')),
             ri && h('p', {style: {fontSize: 13}},
-              `${line('rules', ri.rules.length)}（${line('ruleStep', ri.stepCount)} · ${line('ruleTip', ri.tipCount)}）· ${line('conflict', ri.conflicts)} · ${line('unsafe', ri.unsafe)}`,
-              h('br'), `${t('rVal')}：${fmtRVal('ruleStep', ri.validation.step)}；${fmtRVal('ruleTip', ri.validation.tip)}`,
+              `${line('rules', ri.rules.length)}（${line('ruleFood', ri.foodCount || 0)} · ${line('ruleStep', ri.stepCount)} · ${line('ruleTip', ri.tipCount)}）· ${line('conflict', ri.conflicts)} · ${line('unsafe', ri.unsafe)}`,
+              h('br'), `${t('rVal')}：${fmtRVal('ruleFood', ri.validation.food)}；${fmtRVal('ruleStep', ri.validation.step)}；${fmtRVal('ruleTip', ri.validation.tip)}`,
               ri.rules.slice(0, 3).map((r, i) => h('span', {key: i}, h('br'), fmtRule(r))))),
           blob && h('div', null,
             h('input', {value: name, maxLength: 1024, placeholder: t('test'), 'aria-label': t('test'),
@@ -1003,7 +1098,7 @@ window.__ModuleLoader__.load({
           bundleBlob && !result.cloud && h('p', {style: {fontSize: 12, opacity: 0.8}}, t('localOnly')),
           pubOpen && result.canPublish && result.bundle && h('div', {style: boxStyle},
             h('p', {style: {margin: 0}}, t('pubSummary'), h('br'),
-              `${t('pubFood')}：${t(result.bundle.food ? 'pubYes' : 'pubNo')} · ${line('rules', result.bundle.rules.length)}（${line('ruleStep', ri?.stepCount || 0)} · ${line('ruleTip', ri?.tipCount || 0)}）· v${result.bundle.version}`),
+              `${t('pubFood')}：${t(result.bundle.food ? 'pubYes' : 'pubNo')} · ${line('rules', result.bundle.rules.length)}（${line('ruleFood', ri?.foodCount || 0)} · ${line('ruleStep', ri?.stepCount || 0)} · ${line('ruleTip', ri?.tipCount || 0)}）· v${result.bundle.version}`),
             h('div', {style: {display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '6px 0', gap: 8}},
               h('p', {style: {fontSize: 12, opacity: 0.8, margin: 0}}, t(showManualPub ? 'pubHint' : 'pubUseBound')),
               boundOk && button(manualPub ? 'useBound' : 'pubUseManual', () => setManualPub(x => !x), pubBusy)),

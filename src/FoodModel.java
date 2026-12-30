@@ -18,7 +18,7 @@ final class FoodModel {
         if (!name.isEmpty()) labels.put(name, 0);
       }
     } else if (sample.food) {
-      // 不从手动表、清空或同时增删推断误提。保留行不新增正例，回补撤销旧负例。
+      // 不从手动表、整表清空或全量改写推断误提；保留或改名旧行时，顺手补录漏提仍记录被删旧项为负例。
       Set<String> kept = new HashSet<>();
       for (String[] row : sample.after) {
         String name = row[1].trim();
@@ -31,7 +31,7 @@ final class FoodModel {
         String name = sample.before.get(i)[1].trim();
         if (name.isEmpty() || kept.contains(name)) continue;
         labels.remove(name);
-        if (!sample.manual && sample.positions[i] == -1 && linked > 0 && linked == sample.after.size())
+        if (!sample.manual && sample.positions[i] == -1 && linked > 0)
           labels.put(name, 1);
       }
     }
@@ -42,15 +42,18 @@ final class FoodModel {
     keys.add("l" + Math.min(name.codePointCount(0, name.length()), 12));
     keys.add("p" + name.codePointAt(0));
     keys.add("s" + name.codePointBefore(name.length()));
+    int prev = -1;
     for (int i = 0; i < name.length();) {
       int c = name.codePointAt(i);
       keys.add("c" + c);
+      if (prev >= 0) keys.add("b" + prev + "_" + c);
+      prev = c;
       i += Character.charCount(c);
     }
     return keys;
   }
 
-  // 等先验朴素贝叶斯：两类按较小类规模折算，平滑后的对数似然比以万分之一为单位。
+  // 等先验朴素贝叶斯：拉普拉斯平滑类条件对数似然比（万分之一单位），字符与 2-gram 至少出现 2 次才入表。
   private static JSONObject fit(List<Map<String, Integer>> groups) throws Exception {
     Map<String, int[]> counts = new HashMap<>();
     int[] total = new int[2];
@@ -60,11 +63,12 @@ final class FoodModel {
       for (String k : features(e.getKey())) counts.computeIfAbsent(k, key -> new int[2])[y]++;
     }
     JSONObject weights = new JSONObject();
-    double m = Math.min(total[0], total[1]);
     for (Map.Entry<String, int[]> e : counts.entrySet()) {
+      String k = e.getKey();
       int[] c = e.getValue();
-      long w = Math.round(10000 * Math.log((1 + c[1] * m / total[1]) / (1 + c[0] * m / total[0])));
-      if (w != 0) weights.put(e.getKey(), w);
+      if ((k.charAt(0) == 'c' || k.charAt(0) == 'b') && c[0] + c[1] < 2) continue;
+      long w = Math.round(10000 * Math.log(((c[1] + 1.0) / (total[1] + 2.0)) / ((c[0] + 1.0) / (total[0] + 2.0))));
+      if (w != 0) weights.put(k, w);
     }
     return weights;
   }
@@ -143,6 +147,26 @@ final class FoodModel {
     return (int) n;
   }
 
+  private static boolean validCode(String s, int min, int max) {
+    try {
+      int code = Integer.parseInt(s);
+      return s.equals(Integer.toString(code)) && code >= min && code <= max;
+    } catch (NumberFormatException e) { return false; }
+  }
+
+  private static boolean validFeatureKey(String k) {
+    if (k == null || k.length() < 2 || k.length() > 16) return false;
+    char head = k.charAt(0);
+    if (head == 'b') {
+      int sep = k.indexOf('_', 1);
+      return sep > 1 && sep < k.length() - 1
+          && validCode(k.substring(1, sep), 0, Character.MAX_CODE_POINT)
+          && validCode(k.substring(sep + 1), 0, Character.MAX_CODE_POINT);
+    }
+    return k.length() <= 8 && "lcps".indexOf(head) >= 0
+        && validCode(k.substring(1), head == 'l' ? 1 : 0, head == 'l' ? 12 : Character.MAX_CODE_POINT);
+  }
+
   static void validate(JSONObject model) throws Exception {
     check(model != null && model.length() == 6 && FORMAT.equals(model.opt("format")) && model.has("validation"));
     int p = integer(model, "positive", 3, 10000000), n = integer(model, "negative", 3, 10000000);
@@ -155,13 +179,10 @@ final class FoodModel {
     }
     JSONObject weights = model.getJSONObject("weights");
     check(weights.length() > 0 && weights.length() <= 30000);
-    int limit = (int) Math.round(10000 * Math.log(1 + Math.min(p, n)));
+    int limit = (int) Math.round(10000 * Math.log(2.0 + Math.max(p, n)));
     for (Iterator<String> keys = weights.keys(); keys.hasNext();) {
       String k = keys.next();
-      check(k.length() >= 2 && k.length() <= 8 && "lcps".indexOf(k.charAt(0)) >= 0);
-      int code = Integer.parseInt(k.substring(1));
-      check(k.substring(1).equals(Integer.toString(code)) && (k.charAt(0) == 'l' ? code >= 1 && code <= 12
-          : code >= 0 && code <= Character.MAX_CODE_POINT));
+      check(validFeatureKey(k));
       check(integer(weights, k, -limit, limit) != 0);
     }
   }
@@ -188,14 +209,18 @@ final class FoodModel {
       if (o == null) throw new IllegalArgumentException("规则项格式无效");
       checkKeys(o, "规则包含无效字段", "kind", "heading", "from", "toHeading", "to", "sources");
       String kind = field(o, "kind");
-      boolean tip = "tip".equals(kind);
-      if (!tip && !"step".equals(kind)) throw new IllegalArgumentException("不支持的规则类型");
+      boolean tip = "tip".equals(kind), food = "food".equals(kind);
+      if (!tip && !food && !"step".equals(kind)) throw new IllegalArgumentException("不支持的规则类型");
       String heading = field(o, "heading"), from = field(o, "from");
       String toHeading = field(o, "toHeading"), to = field(o, "to");
       if (tip) {
         String h = heading.trim(), f = from.trim(), th = toHeading.trim(), t = to.trim();
         if ((h.isEmpty() && f.isEmpty()) || (th.isEmpty() && t.isEmpty()) || (h.equals(th) && f.equals(t)))
           throw new IllegalArgumentException("技巧规则须为有效的非空替换");
+      } else if (food) {
+        if (from.isEmpty() || to.isEmpty() || from.equals(to) || !heading.isEmpty() || !toHeading.isEmpty()
+            || Learning.hasParam(from) || Learning.hasParam(to))
+          throw new IllegalArgumentException("食材规则不合法（标题须为空、禁含数值火候且非空）");
       } else if (from.isEmpty() || to.isEmpty() || from.equals(to) || !heading.equals(toHeading)
           || Learning.hasParam(from) || Learning.hasParam(to)) {
         throw new IllegalArgumentException("步骤规则不合法（标题不可改、禁含数值火候且非空）");
@@ -212,7 +237,7 @@ final class FoodModel {
           sources.add((String) sv);
         }
       }
-      out.add(new Learning.Rule(tip, heading, from, toHeading, to, sources));
+      out.add(new Learning.Rule(food, tip, heading, from, toHeading, to, sources));
     }
     return out;
   }

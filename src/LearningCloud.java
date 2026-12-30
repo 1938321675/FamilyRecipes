@@ -22,7 +22,11 @@ final class LearningCloud {
 
   private LearningCloud() {}
   static final class AuthException extends IOException { AuthException(String m) { super(m); } }
-  static final class Response { final int code; final String body; Response(int c, String b) { code = c; body = b; } }
+  static final class Response {
+    final int code; final String body, rateLimitRemaining;
+    Response(int c, String b) { this(c, b, null); }
+    Response(int c, String b, String r) { code = c; body = b; rateLimitRemaining = r; }
+  }
   static final class SyncDelta { final int added, removed; SyncDelta(int a, int r) { added = a; removed = r; } int total() { return added + removed; } }
   static String sha256(String text) {
     try { return hex(MessageDigest.getInstance("SHA-256").digest((text == null ? "" : text).getBytes(StandardCharsets.UTF_8))); }
@@ -96,6 +100,33 @@ final class LearningCloud {
         : "GitHub 请求失败（HTTP " + code + "）";
   }
 
+  private static String briefError(String body) {
+    if (body == null || body.isEmpty()) return "";
+    try {
+      String msg = new JSONObject(body).optString("message", "").replaceAll("[\\r\\n\\t]+", " ").trim();
+      return msg.length() > 120 ? msg.substring(0, 120) + "…" : msg;
+    } catch (JSONException e) { return ""; }
+  }
+
+  static boolean isRateLimited(Response res) {
+    if (res == null || res.code != 403) return false;
+    if ("0".equals(res.rateLimitRemaining == null ? "" : res.rateLimitRemaining.trim())) return true;
+    String msg = briefError(res.body).toLowerCase(Locale.ROOT);
+    return msg.contains("rate limit");
+  }
+
+  static String errorMessage(Response res) { return errorMessage(res, "读写"); }
+  static String errorMessage(Response res, String perm) {
+    if (res == null) return "GitHub 请求失败";
+    if (res.code == 401) return errorMessage(401, perm);
+    String brief = briefError(res.body);
+    if (res.code == 403) {
+      if (isRateLimited(res)) return "GitHub 触发请求限流，请稍后重试" + (brief.isEmpty() ? "" : "（" + brief + "）");
+      return "权限不足（需该仓库 Contents " + perm + "权限）" + (brief.isEmpty() ? "" : "：" + brief);
+    }
+    return errorMessage(res.code, perm) + (brief.isEmpty() ? "" : "：" + brief);
+  }
+
   static Response request(String method, String subPath, byte[] body, String token,
       int maxResp, Consumer<HttpURLConnection> connSink) throws IOException {
     return request(method, subPath, body, "application/vnd.github+json", token, maxResp, connSink);
@@ -128,8 +159,17 @@ final class LearningCloud {
       }
       int code = c.getResponseCode();
       if (code >= 300 && code < 400) throw new IOException("服务器返回重定向，已拒绝发送令牌");
-      if (code < 200 || code >= 300) return new Response(code, "");
-      try { return new Response(code, new String(Import.read(c.getInputStream(), maxResp), StandardCharsets.UTF_8)); }
+      String rem = c.getHeaderField("X-RateLimit-Remaining");
+      if (code < 200 || code >= 300) {
+        String errBody = "";
+        InputStream err = c.getErrorStream();
+        if (err != null) {
+          try { errBody = new String(Import.read(err, Math.min(maxResp, 4096)), StandardCharsets.UTF_8); }
+          catch (IOException ignored) {}
+        }
+        return new Response(code, errBody, rem);
+      }
+      try { return new Response(code, new String(Import.read(c.getInputStream(), maxResp), StandardCharsets.UTF_8), rem); }
       catch (IOException e) { throw new IOException("响应超过大小上限或读取中断"); }
     } finally { if (connSink != null) connSink.accept(null); c.disconnect(); }
   }
@@ -137,15 +177,15 @@ final class LearningCloud {
   static String fetchLatestModel(String token, AtomicBoolean cancelled, Consumer<HttpURLConnection> connSink) throws IOException {
     checkCancel(cancelled);
     Response repo = request("GET", "", null, "application/vnd.github+json", token, MAX_META, connSink);
-    if (repo.code == 401) throw new AuthException(errorMessage(401, "只读"));
-    if (repo.code != 200) throw new IOException(errorMessage(repo.code, "只读"));
+    if (repo.code == 401) throw new AuthException(errorMessage(repo, "只读"));
+    if (repo.code != 200) throw new IOException(errorMessage(repo, "只读"));
     verifyRepo(repo.body);
     checkCancel(cancelled);
     Response raw = request("GET", "/contents/" + MODEL_PATH + "?ref=" + BRANCH, null,
         "application/vnd.github.raw", token, MAX_META, connSink);
     if (raw.code == 404) return null;
-    if (raw.code == 401) throw new AuthException(errorMessage(401, "只读"));
-    if (raw.code != 200) throw new IOException(errorMessage(raw.code, "只读"));
+    if (raw.code == 401) throw new AuthException(errorMessage(raw, "只读"));
+    if (raw.code != 200) throw new IOException(errorMessage(raw, "只读"));
     return raw.body;
   }
 
@@ -154,21 +194,25 @@ final class LearningCloud {
     String path = datasetPath(deviceId);
     checkCancel(cancelled);
     Response repo = request("GET", "", null, token, MAX_META, connSink);
-    if (repo.code == 401) throw new AuthException(errorMessage(401));
-    if (repo.code != 200) throw new IOException(errorMessage(repo.code));
+    if (repo.code == 401) throw new AuthException(errorMessage(repo));
+    if (repo.code != 200) throw new IOException(errorMessage(repo));
     verifyRepo(repo.body);
-    checkCancel(cancelled);
-    Response list = request("GET", "/contents/datasets?ref=" + BRANCH, null, token, MAX_META, connSink);
-    String oldSha = list.code == 404 ? null : list.code == 200 ? findDatasetSha(list.body, deviceId + ".zip") : "";
-    if (list.code == 401) throw new AuthException(errorMessage(401));
-    if (list.code != 404 && list.code != 200) throw new IOException(errorMessage(list.code));
-    byte[] putBytes;
-    try { putBytes = buildPutBody(deviceId, zip, oldSha).toString().getBytes(StandardCharsets.UTF_8); }
-    catch (JSONException e) { throw new IOException("构造上传请求失败"); }
-    checkCancel(cancelled);
-    Response put = request("PUT", "/contents/" + path, putBytes, token, MAX_META, connSink);
-    if (put.code == 401) throw new AuthException(errorMessage(401));
-    if (put.code != 200 && put.code != 201) throw new IOException(errorMessage(put.code));
+    for (int attempt = 0; attempt < 2; attempt++) {
+      checkCancel(cancelled);
+      Response list = request("GET", "/contents/datasets?ref=" + BRANCH, null, token, MAX_META, connSink);
+      if (list.code == 401) throw new AuthException(errorMessage(list));
+      if (list.code != 404 && list.code != 200) throw new IOException(errorMessage(list));
+      String oldSha = list.code == 404 ? null : findDatasetSha(list.body, deviceId + ".zip");
+      byte[] putBytes;
+      try { putBytes = buildPutBody(deviceId, zip, oldSha).toString().getBytes(StandardCharsets.UTF_8); }
+      catch (JSONException e) { throw new IOException("构造上传请求失败"); }
+      checkCancel(cancelled);
+      Response put = request("PUT", "/contents/" + path, putBytes, token, MAX_META, connSink);
+      if (put.code == 200 || put.code == 201) return;
+      if (put.code == 401) throw new AuthException(errorMessage(put));
+      if (put.code == 409 && attempt == 0) continue;
+      throw new IOException(errorMessage(put));
+    }
   }
 
   private static void checkCancel(AtomicBoolean cancelled) throws IOException {

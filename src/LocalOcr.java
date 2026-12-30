@@ -7,6 +7,7 @@ import java.io.*;
 import java.util.*;
 
 final class LocalOcr implements AutoCloseable {
+  private static final int MAX_PAGE_PIXELS = 2_200_000, MAX_PAGE_SIDE = 6000;
   private final TessBaseAPI api;
 
   LocalOcr(Context context) throws Exception {
@@ -37,7 +38,27 @@ final class LocalOcr implements AutoCloseable {
     }
   }
 
+  private static Bitmap scaleForPage(Bitmap src) {
+    int w = src.getWidth(), h = src.getHeight();
+    long area = (long) w * h;
+    int maxSide = Math.max(w, h);
+    if (area <= MAX_PAGE_PIXELS && maxSide <= MAX_PAGE_SIDE) return src;
+    double scale = Math.min(Math.sqrt((double) MAX_PAGE_PIXELS / area), (double) MAX_PAGE_SIDE / maxSide);
+    return Bitmap.createScaledBitmap(src, Math.max(1, (int) Math.round(w * scale)),
+        Math.max(1, (int) Math.round(h * scale)), true);
+  }
+
   String readPage(Bitmap page) {
+    if (page == null || page.getWidth() <= 0 || page.getHeight() <= 0) return "";
+    Bitmap work = scaleForPage(page);
+    try {
+      return readPageScaled(work);
+    } finally {
+      if (work != page) work.recycle();
+    }
+  }
+
+  private String readPageScaled(Bitmap page) {
     int w = page.getWidth(), h = page.getHeight();
     byte[] gray = new byte[w * h];
     byte[] yellow = w >= 300 ? new byte[w * h] : null;
@@ -56,6 +77,7 @@ final class LocalOcr implements AutoCloseable {
     }
     if (yellow != null) {
       String steps = yellowSteps(page, gray, yellow, w, h);
+      yellow = null;
       if (!steps.isEmpty()) return steps;
     }
     // 连续照片下方若有三栏说明，按栏读完再换栏，避免整页排版分析横向串行。
@@ -262,22 +284,7 @@ final class LocalOcr implements AutoCloseable {
         step.append(line);
       }
     }
-    // 仅在黄字步骤中按烹饪搭配纠错。简体字库缺“蚝”“焯”，不能按单字替换。
-    return step.toString()
-        .replaceAll("(生抽|老抽|料酒|酱油)([、，])是油(?=$|[、， ])", "$1$2蚝油")
-        .replaceAll("([一二两半少几\\d]勺|[、， ])[是星昨]油(?=$|[、， ])", "$1蚝油")
-        .replaceAll("([一二两半少几\\d]勺)用油(?=$|[、， ])", "$1蚝油")
-        .replaceAll("([一二两半])匀(?=食用油|生抽|老抽|蚝油|料酒|淀粉|清水|白糖|酱油|香醋|陈醋|米醋|醋|盐)", "$1勺")
-        .replace("忒末", "蒜末")
-        .replaceAll("([大中小]火)类[章煮](?=\\d+(?:分钟|小时))", "$1炖煮")
-        .replaceAll("[息炉]水(?=后|捞出)", "焯水")
-        .replaceAll("(洗净|撇去|去除)浮[流沪]", "$1浮沫")
-        .replace("干阅概", "干辣椒")
-        .replaceAll("类至(?=[^，。]{1,8}软烂)", "炖至")
-        .replaceAll("([大中小]火)收汗", "$1收汁")
-        .replace("防止丫锅", "防止粘锅")
-        .replace("汤汁浓币", "汤汁浓稠")
-        .replace("软轩入味", "软糯入味");
+    return fixCookingText(step.toString());
   }
 
   private static double estimateShear(byte[] box, int bw, int bh) {
@@ -377,8 +384,18 @@ final class LocalOcr implements AutoCloseable {
 
   // 连通域紧凑浅底文字行提取：去除大块插画与外框/细长装饰线，聚行分段后逐段白底抗锯齿识别。
   private String cardBands(Bitmap page, int w, int h) {
+    Bitmap work = scaleForPage(page);
+    try {
+      return cardBandsScaled(work, work.getWidth(), work.getHeight());
+    } finally {
+      if (work != page) work.recycle();
+    }
+  }
+
+  private String cardBandsScaled(Bitmap page, int w, int h) {
     int n = w * h;
-    byte[] bg = new byte[n], mask = new byte[n], inkGray = new byte[n];
+    // bit 0 表示浅色背景，bit 1 表示前景字形，合并为一个数组降低长图峰值内存。
+    byte[] flags = new byte[n], inkGray = new byte[n];
     int[] row = new int[w];
     int mxB = Math.max(4, w / 50), myB = Math.max(4, h / 60);
     for (int y = 0; y < h; y++) {
@@ -392,10 +409,12 @@ final class LocalOcr implements AutoCloseable {
         int sat = maxRgb - minRgb;
         int luma = (299 * r + 587 * g + 114 * b + 500) / 1000;
         int idx = base + x;
-        if (luma >= 205 && sat <= 42) bg[idx] = 1;
+        byte f = 0;
+        if (luma >= 205 && sat <= 42) f |= 1;
         if (inY && x >= mxB && x < w - mxB && (luma < 115
             || (r >= 120 && r - g >= 50 && r - b >= 50 && luma < 170)
-            || (minRgb < 95 && sat >= 55 && luma < 160))) mask[idx] = 1;
+            || (minRgb < 95 && sat >= 55 && luma < 160))) f |= 2;
+        flags[idx] = f;
         int v = (sat > 45 && minRgb < 130) ? Math.min(luma, minRgb * 3 / 4) : luma;
         v = v >= 205 ? 255 : (v <= 85 ? 0 : (v - 85) * 255 / 120);
         inkGray[idx] = (byte) v;
@@ -407,7 +426,7 @@ final class LocalOcr implements AutoCloseable {
     for (int y = myB; y < h - myB; y++) {
       for (int x = mxB; x < w - mxB; x++) {
         int start = y * w + x;
-        if (mask[start] == 0 || compId[start] != 0) continue;
+        if ((flags[start] & 2) == 0 || compId[start] != 0) continue;
         int id = nextId++, head = 0, tail = 0;
         int x0 = x, x1 = x, y0 = y, y1 = y;
         compId[start] = id;
@@ -416,10 +435,10 @@ final class LocalOcr implements AutoCloseable {
           int cur = queue[head++], cx = cur % w, cy = cur / w;
           if (cx < x0) x0 = cx; else if (cx > x1) x1 = cx;
           if (cy < y0) y0 = cy; else if (cy > y1) y1 = cy;
-          if (cx > 0 && mask[cur - 1] != 0 && compId[cur - 1] == 0) { compId[cur - 1] = id; queue[tail++] = cur - 1; }
-          if (cx + 1 < w && mask[cur + 1] != 0 && compId[cur + 1] == 0) { compId[cur + 1] = id; queue[tail++] = cur + 1; }
-          if (cy > 0 && mask[cur - w] != 0 && compId[cur - w] == 0) { compId[cur - w] = id; queue[tail++] = cur - w; }
-          if (cy + 1 < h && mask[cur + w] != 0 && compId[cur + w] == 0) { compId[cur + w] = id; queue[tail++] = cur + w; }
+          if (cx > 0 && (flags[cur - 1] & 2) != 0 && compId[cur - 1] == 0) { compId[cur - 1] = id; queue[tail++] = cur - 1; }
+          if (cx + 1 < w && (flags[cur + 1] & 2) != 0 && compId[cur + 1] == 0) { compId[cur + 1] = id; queue[tail++] = cur + 1; }
+          if (cy > 0 && (flags[cur - w] & 2) != 0 && compId[cur - w] == 0) { compId[cur - w] = id; queue[tail++] = cur - w; }
+          if (cy + 1 < h && (flags[cur + w] & 2) != 0 && compId[cur + w] == 0) { compId[cur + w] = id; queue[tail++] = cur + w; }
         }
         int cw = x1 - x0 + 1, ch = y1 - y0 + 1;
         if (cw > w * 16 / 100 || ch > h * 95 / 1000 || (cw > w * 14 / 100 && ch < h * 12 / 1000)) {
@@ -505,7 +524,7 @@ final class LocalOcr implements AutoCloseable {
           int sr = sy * w;
           for (int sx = sx0; sx <= sx1; sx++) {
             int idx = sr + sx;
-            if (mask[idx] == 0) { nonMask++; if (bg[idx] != 0) bgCnt++; }
+            if ((flags[idx] & 2) == 0) { nonMask++; if ((flags[idx] & 1) != 0) bgCnt++; }
           }
         }
         if (nonMask == 0 || bgCnt * 100L / nonMask < 70) continue;
@@ -521,7 +540,7 @@ final class LocalOcr implements AutoCloseable {
     });
     boolean[] inSeg = new boolean[nextId];
     StringBuilder out = new StringBuilder();
-    int limit = Math.min(order.length, 24), border = 16;
+    int limit = Math.min(order.length, 48), border = 16;
     for (int oi = 0; oi < limit; oi++) {
       List<int[]> seg = segs.get(order[oi]);
       int[] box = segBoxes.get(order[oi]);
@@ -577,15 +596,46 @@ final class LocalOcr implements AutoCloseable {
       if (text == null || api.meanConfidence() < minConf) return "";
       StringBuilder out = new StringBuilder();
       for (String line : text.split("[\\r\\n]+")) {
-        line = line.replaceFirst(".收录到《.*$", "").trim()
+        line = fixCookingText(line.replaceFirst(".收录到《.*$", "").trim()
             .replaceAll("(?<=[一-龥0-9])\\s+(?=[一-龥0-9])", "")
-            .replaceAll("(?<=\\d)一(?=\\d)", "～");
+            .replaceAll("(?<=\\d)一(?=\\d)", "～"));
         if (pageLine(line)) out.append(line).append('\n');
       }
       return out.toString().trim();
     } finally {
       api.clear();
     }
+  }
+
+  // 统一烹饪缺字纠偏表：修复 tessdata_fast 缺字（如“蚝”“焯”）及常见形近误识。
+  static String fixCookingText(String s) {
+    if (s == null || s.isEmpty()) return s == null ? "" : s;
+    return s.replace("胡概粉", "胡椒粉").replace("胡板粉", "胡椒粉")
+        .replace("料汗", "料汁").replace("脐制", "腌制").replace("撒汗", "撒上")
+        .replace("盖羡", "盖盖").replace("两久生抽", "两勺生抽")
+        .replace("一义食用油", "一勺食用油").replace("者开", "煮开")
+        .replace("沥于", "沥干").replace("掉拌", "抓拌").replace("藤至", "煎至")
+        .replace("诺右", "左右").replace("前好的肉", "煎好的肉")
+        .replace("忒末", "蒜末").replace("干阅概", "干辣椒")
+        .replace("防止丫锅", "防止粘锅").replace("汤汁浓币", "汤汁浓稠")
+        .replace("软轩入味", "软糯入味")
+        .replaceAll("把[蒋藉]未", "把蒜末")
+        .replaceAll("锅留[旋度]油", "锅留底油")
+        .replaceAll("梅花[倘内]", "梅花肉")
+        .replaceAll("党([味着])", "尝$1")
+        .replaceAll("灿(?=\\d+分钟)", "焖")
+        .replaceAll("(生抽|老抽|酱油|料酒)([、，,\\s]+)[兹旦几是上昨赋星昕些]油(?=$|[、，,\\s])", "$1$2蚝油")
+        .replaceAll("([一二两半少几\\d]勺|[、， ])[是星昨]油(?=$|[、， ])", "$1蚝油")
+        .replaceAll("([一二两半少几\\d]勺)用油(?=$|[、， ])", "$1蚝油")
+        .replaceAll("([一二两半])匀(?=食用油|生抽|老抽|蚝油|料酒|淀粉|清水|白糖|酱油|香醋|陈醋|米醋|醋|盐)", "$1勺")
+        .replaceAll("([大中小]火)类[章煮](?=\\d+(?:分钟|小时))", "$1炖煮")
+        .replaceAll("[息炉]水(?=后|捞出)", "焯水")
+        .replaceAll("(洗净|撇去|去除)浮[流沪]", "$1浮沫")
+        .replaceAll("类至(?=[^，。]{1,8}软烂)", "炖至")
+        .replaceAll("([大中小]火)收汗", "$1收汁")
+        .replaceAll("^[区管]姜水(?=\\s)", "葱姜水")
+        .replaceAll("([葱姜蒜椒])炒[得碍]$", "$1炒香")
+        .replaceAll("([盖后火])[炯烟烂焙][者老煮](?=\\d+(分钟|小时))", "$1焖煮");
   }
 
   private static boolean pageLine(String line) {
@@ -614,9 +664,20 @@ final class LocalOcr implements AutoCloseable {
     return page;
   }
 
+  private static final class Band {
+    final int left, top, right, bottom, color;
+    final String text;
+    Band(int left, int top, int right, int bottom, int color, String text) {
+      this.left = left; this.top = top; this.right = right; this.bottom = bottom;
+      this.color = color; this.text = text;
+    }
+  }
+
   String read(Bitmap frame) throws Exception {
-    api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE);
+    if (frame == null) return "";
     int fw = frame.getWidth(), fh = frame.getHeight();
+    if (fw <= 0 || fh <= 0) return "";
+    api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE);
     int w = fw < fh ? 720 : 960, h = Math.min(1600, Math.round(fh * (float) w / fw));
     if (h < 24) return "";
     int[] pixels = new int[w * h];
@@ -632,7 +693,7 @@ final class LocalOcr implements AutoCloseable {
       if (scaled != frame) scaled.recycle();
     }
 
-    // 用深色描边定位字幕，不把高光或整块黄色食物当作字形。
+    // 用深色描边定位字幕，不把高光或整块黄色食物当作字形；黄白双通道同时检测避免互斥丢行。
     byte[] mask = new byte[w * h];
     for (int y = Math.max(4, h * 8 / 100); y < Math.min(h - 4, h * 94 / 100); y++) {
       for (int i = y * w + 4; i < (y + 1) * w - 4; i++) {
@@ -648,20 +709,107 @@ final class LocalOcr implements AutoCloseable {
         }
       }
     }
-    String text = lines(pixels, mask, w, h, 1);
-    return text.isEmpty() ? lines(pixels, mask, w, h, 2) : text;
+    List<Band> bands = new ArrayList<>();
+    lines(pixels, mask, w, h, 1, bands, 16);
+    lines(pixels, mask, w, h, 2, bands, 16);
+    // 常规描边黄/白字均无命中时，兜底探测浅底黑字(3)与深色半透明条白字(4)。
+    if (bands.isEmpty()) {
+      fillFallbackMask(pixels, mask, w, h);
+      lines(pixels, mask, w, h, 3, bands, 4);
+      lines(pixels, mask, w, h, 4, bands, 4);
+    }
+    return mergeBands(bands);
   }
 
   private static boolean dark(int p) {
     return Color.red(p) < 115 && Color.green(p) < 115 && Color.blue(p) < 115;
   }
 
-  private String lines(int[] pixels, byte[] mask, int w, int h, int color) {
+  private static int luma(int p) {
+    return (299 * Color.red(p) + 587 * Color.green(p) + 114 * Color.blue(p) + 500) / 1000;
+  }
+
+  private static int sat(int p) {
+    int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
+    return Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
+  }
+
+  private static void fillFallbackMask(int[] pixels, byte[] mask, int w, int h) {
+    Arrays.fill(mask, (byte) 0);
+    int y0 = Math.max(5, h * 8 / 100), y1 = Math.min(h - 5, h * 94 / 100);
+    for (int y = y0; y < y1; y++) {
+      for (int i = y * w + 5, end = (y + 1) * w - 5; i < end; i++) {
+        int p = pixels[i], lum = luma(p);
+        if (lum < 105) {
+          if (lightBg(pixels[i - 3]) || lightBg(pixels[i + 3])
+              || lightBg(pixels[i - w * 3]) || lightBg(pixels[i + w * 3])) mask[i] = 3;
+        } else if (lum >= 185 && sat(p) <= 55) {
+          if (dimBg(pixels[i - 4], lum) || dimBg(pixels[i + 4], lum)
+              || dimBg(pixels[i - w * 4], lum) || dimBg(pixels[i + w * 4], lum)) mask[i] = 4;
+        }
+      }
+    }
+  }
+
+  private static boolean lightBg(int p) { return luma(p) >= 195 && sat(p) <= 45; }
+  private static boolean dimBg(int p, int fgLum) { int l = luma(p); return l <= 140 && fgLum - l >= 65; }
+
+  private static boolean bandBgOk(int[] pixels, int w, int h, int x0, int y0, int x1, int y1, int color) {
+    int cx0 = Math.max(0, x0), cy0 = Math.max(0, y0), cx1 = Math.min(w - 1, x1), cy1 = Math.min(h - 1, y1);
+    int total = 0, hit = 0;
+    for (int y = cy0; y <= cy1; y += 2) {
+      int row = y * w;
+      for (int x = cx0; x <= cx1; x += 2) {
+        total++;
+        int p = pixels[row + x], l = luma(p);
+        if (color == 3 ? (l >= 185 && sat(p) <= 50) : (l <= 145)) hit++;
+      }
+    }
+    return total > 0 && hit * 100 >= total * (color == 3 ? 40 : 35);
+  }
+
+  private static String mergeBands(List<Band> bands) {
+    if (bands.isEmpty()) return "";
+    // 先按通道(黄字优先)再按纵向位置排序，确保严格弱序且重叠时优先保留黄字。
+    bands.sort((a, b) -> a.color != b.color ? Integer.compare(a.color, b.color)
+        : a.top != b.top ? Integer.compare(a.top, b.top) : Integer.compare(a.left, b.left));
+    List<Band> kept = new ArrayList<>();
+    for (Band b : bands) {
+      String bn = b.text.replaceAll("[\\s，,。！!；;：:、]", "");
+      int hit = -1;
+      for (int i = 0; i < kept.size(); i++) {
+        Band k = kept.get(i);
+        int ovY = Math.min(k.bottom, b.bottom) - Math.max(k.top, b.top);
+        int ovX = Math.min(k.right, b.right) - Math.max(k.left, b.left);
+        int minH = Math.max(1, Math.min(k.bottom - k.top, b.bottom - b.top));
+        int minW = Math.max(1, Math.min(k.right - k.left, b.right - b.left));
+        boolean overlap = ovY * 2 >= minH && ovX * 3 >= minW;
+        if (overlap || (!bn.isEmpty() && bn.equals(k.text.replaceAll("[\\s，,。！!；;：:、]", "")))) {
+          hit = i;
+          break;
+        }
+      }
+      if (hit < 0) kept.add(b);
+      else {
+        Band old = kept.get(hit);
+        if ((b.color == 1 && old.color != 1) || (b.color == old.color && b.text.length() > old.text.length()))
+          kept.set(hit, b);
+      }
+    }
+    kept.sort((a, b) -> a.top != b.top ? Integer.compare(a.top, b.top) : Integer.compare(a.left, b.left));
+    StringBuilder out = new StringBuilder();
+    for (Band b : kept) {
+      if (out.length() > 0) out.append('\n');
+      out.append(b.text);
+    }
+    return out.toString();
+  }
+
+  private void lines(int[] pixels, byte[] mask, int w, int h, int color, List<Band> out, int maxTry) {
     int[] scores = new int[h];
     for (int i = 0; i < mask.length; i++) if (mask[i] == color) scores[i / w]++;
-    StringBuilder result = new StringBuilder();
-    int strictEnd = -1;
-    for (int y = 0; y < h; y++) {
+    int strictEnd = -1, tried = 0;
+    for (int y = 0; y < h && tried < maxTry; y++) {
       if (scores[y] < 14) continue;
       int first = y, last = y;
       while (y < h && y - last <= 3) {
@@ -671,24 +819,28 @@ final class LocalOcr implements AutoCloseable {
       int height = last - first + 1;
       if (height < 12 || height > 104) continue;
 
-      // 按列找连续字组，保留词间距，剔除两侧孤立的杂色。
+      // 按列找连续字组，放宽居中限制以支持左/右对齐字幕，保留最小宽度过滤极窄噪点。
       int left = 0, right = 0, start = 0, end = -w;
+      int r0 = Math.max(0, first - 3), r1 = Math.min(h - 1, last + 3), maxGap = Math.max(25, height);
       for (int x = 0; x < w; x++) {
         int count = 0;
-        for (int row = first - 3; row <= last + 3; row++)
+        for (int row = r0; row <= r1; row++)
           if (mask[row * w + x] == color) count++;
         if (count < 2) continue;
-        if (x - end > 25) start = x;
+        if (x - end > maxGap) start = x;
         end = x;
-        if (start < w * 64 / 100 && end >= w * 36 / 100 && end + 1 - start > right - left) {
+        if (end + 1 - start > right - left) {
           left = start;
           right = end + 1;
         }
       }
-      if (right - left < height * 1.6) continue;
+      int minW = Math.max((int) Math.ceil(height * 1.6), w * 6 / 100);
+      if (right - left < minW) continue;
+      if (color >= 3 && !bandBgOk(pixels, w, h, left - 2, first - 4, right + 2, last + 4, color)) continue;
       boolean strict = first <= strictEnd;
-      String line = recognize(pixels, w, left - 2, first - 4, right - left + 4, height + 8,
-          color == 1, strict ? 140 : 85);
+      tried++;
+      String line = recognize(pixels, w, h, left - 2, first - 4, right - left + 4, height + 8,
+          color, strict ? 140 : 85);
       // 背景反光可能把两排黄字连在一起。仅在高字带识别失败时，去掉低饱和度反光再分行一次。
       if (line.isEmpty() && color == 1 && height >= 60 && !strict) {
         strictEnd = last;
@@ -701,42 +853,57 @@ final class LocalOcr implements AutoCloseable {
         y = first - 1;
         continue;
       }
-      if (!line.isEmpty()) {
-        if (result.length() > 0) result.append('\n');
-        result.append(line);
-      }
+      if (!line.isEmpty()) out.add(new Band(left, first, right, last + 1, color, fixCookingText(line)));
     }
-    return result.toString();
   }
 
-  private String recognize(int[] pixels, int w, int left, int top, int width, int height, boolean yellow, int contrast) {
-    // 黄色食材也可能通过描边筛选，黄字使用更高的置信度门槛。
-    int best = yellow ? 60 : 45;
+  private String recognize(int[] pixels, int w, int h, int left, int top, int width, int height,
+      int mode, int contrast) {
+    if (w <= 0 || h <= 0 || (long) w * h > pixels.length) return "";
+    int x0 = Math.max(0, left), y0 = Math.max(0, top);
+    int x1 = Math.min(w, left + width), y1 = Math.min(h, top + height);
+    width = x1 - x0;
+    height = y1 - y0;
+    if (width < 2 || height < 2) return "";
+    left = x0;
+    top = y0;
+    boolean yellow = mode == 1;
+    // 黄色食材与兜底字幕带使用更高的置信度门槛，过滤纹理误报。
+    int best = yellow ? 60 : (mode >= 3 ? 55 : 45);
     String line = "";
     // 先分离鲜亮的黄字；置信度低时降低阈值，补回较暗的细笔画。
     for (int pass = 0; pass < (yellow ? 2 : 1) && best < 80; pass++) {
       int threshold = pass == 0 ? 205 : 160;
       byte[] binary = new byte[width * height];
       for (int y = 0; y < height; y++) {
+        int srcRow = (top + y) * w + left;
         for (int x = 0; x < width; x++) {
-          int p = pixels[(top + y) * w + left + x];
+          int p = pixels[srcRow + x];
           int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
-          boolean ink = yellow ? r >= threshold && g >= threshold && g - b > contrast && r - g < 50
-              : r > 185 && g > 185 && b > 185;
+          boolean ink;
+          if (yellow) ink = r >= threshold && g >= threshold && g - b > contrast && r - g < 50;
+          else if (mode == 2) ink = r > 185 && g > 185 && b > 185;
+          else if (mode == 3) ink = luma(p) < 115;
+          else ink = luma(p) >= 180 && sat(p) <= 60;
           if (!ink) binary[y * width + x] = 1;
         }
       }
       double scale = pass == 0 ? 0.8 : 0.65;
       int cols = (int) (width * scale), rows = (int) (height * scale);
+      if (cols < 1 || rows < 1) continue;
       int stride = cols + 20;
       byte[] image = new byte[stride * (rows + 20)];
       Arrays.fill(image, (byte) 255);
-      // 双线性缩小二值字形以平滑锯齿，周围留白，避免首尾文字贴边。
+      // 双线性缩小二值字形以平滑锯齿，周围留白，并对采样索引显式钳位防止极端尺寸越界。
       for (int y = 0; y < rows; y++) {
-        double sy = (y + 0.5) * height / rows - 0.5, dy = sy - (int) sy;
+        double sy = Math.max(0.0, Math.min(height - 1.0001, (y + 0.5) * height / rows - 0.5));
+        int iy = Math.min(height - 2, (int) sy);
+        double dy = Math.max(0.0, Math.min(1.0, sy - iy));
         for (int x = 0; x < cols; x++) {
-          double sx = (x + 0.5) * width / cols - 0.5, dx = sx - (int) sx;
-          int i = (int) sy * width + (int) sx;
+          double sx = Math.max(0.0, Math.min(width - 1.0001, (x + 0.5) * width / cols - 0.5));
+          int ix = Math.min(width - 2, (int) sx);
+          double dx = Math.max(0.0, Math.min(1.0, sx - ix));
+          int i = iy * width + ix;
           double a = binary[i] * (1 - dx) + binary[i + 1] * dx;
           double b = binary[i + width] * (1 - dx) + binary[i + width + 1] * dx;
           image[(y + 10) * stride + x + 10] = (byte) (255 * (a * (1 - dy) + b * dy));

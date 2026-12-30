@@ -44,13 +44,13 @@ function labels(samples) {
       const before = names(s.before), after = names(s.after), links = s.positions
       if (typeof s.manual !== 'boolean') throw Error('纠错行格式错误')
       const linked = checkLinks(links, before.length, after.length)
-      // 不从手动表、清空或同时增删推断误提。保留行不新增正例，回补撤销旧负例。
+      // 不从手动表、整表清空或全量改写推断误提；保留或改名旧行时，顺手补录漏提仍记录被删旧项为负例。
       const kept = new Set(after)
       for (const name of kept) if (result.get(name) === 1) result.delete(name)
       before.forEach((name, i) => {
         if (!name || kept.has(name)) return
         result.delete(name)
-        if (!s.manual && links[i] === -1 && linked.size && linked.size === after.length) result.set(name, 1)
+        if (!s.manual && links[i] === -1 && linked.size) result.set(name, 1)
       })
     } else if (s.type !== 'step_correction') throw Error('学习类型无效')
   }
@@ -59,11 +59,15 @@ function labels(samples) {
 
 function features(name) {
   const chars = Array.from(name, c => c.codePointAt(0))
-  return new Set(['l' + Math.min(chars.length, 12), 'p' + chars[0], 's' + chars[chars.length - 1],
-    ...chars.map(c => 'c' + c)])
+  const keys = new Set(['l' + Math.min(chars.length, 12), 'p' + chars[0], 's' + chars[chars.length - 1]])
+  for (let i = 0; i < chars.length; i++) {
+    keys.add('c' + chars[i])
+    if (i > 0) keys.add('b' + chars[i - 1] + '_' + chars[i])
+  }
+  return keys
 }
 
-// 等先验朴素贝叶斯：两类按较小类规模折算，平滑后的对数似然比以万分之一为单位。
+// 等先验朴素贝叶斯：拉普拉斯平滑类条件对数似然比（万分之一单位），字符与 2-gram 至少出现 2 次才入表。
 function fit(groups) {
   const counts = new Map(), total = [0, 0]
   for (const group of groups) for (const [name, y] of group) {
@@ -73,9 +77,10 @@ function fit(groups) {
       counts.get(k)[y]++
     }
   }
-  const weights = {}, m = Math.min(...total)
+  const weights = {}
   for (const [k, [p, n]] of counts) {
-    const w = Math.round(10000 * Math.log((1 + n * m / total[1]) / (1 + p * m / total[0])))
+    if ((k[0] === 'c' || k[0] === 'b') && p + n < 2) continue
+    const w = Math.round(10000 * Math.log(((n + 1) / (total[1] + 2)) / ((p + 1) / (total[0] + 2))))
     if (w) weights[k] = w
   }
   return weights
@@ -142,22 +147,22 @@ export function train(dishes) {
   return model
 }
 
-function rowChanges(s, end, tip) {
-  const out = new Map()
+function rowChanges(s, end, kind) {
+  const out = new Map(), tip = kind === 'tip', food = kind === 'food'
   for (let i = 0; i < s.positions.length; i++) {
     const old = s.before[i], idx = s.positions[i]
-    const fh = tip ? old[0].trim() : old[0], fb = tip ? old[1].trim() : old[1]
+    const fh = tip ? old[0].trim() : food ? '' : old[0], fb = tip ? old[1].trim() : old[1]
     if (tip ? !fh && !fb : !fb) continue
     if (idx >= 0 && (tip ? fh === s.after[idx][0].trim() && fb === s.after[idx][1].trim() : fb === s.after[idx][1])) continue
     const next = idx < 0 ? null : end[idx]
-    const th = next ? (tip ? next[0].trim() : next[0]) : '', tb = next ? (tip ? next[1].trim() : next[1]) : ''
+    const th = next ? (tip ? next[0].trim() : food ? '' : next[0]) : '', tb = next ? (tip ? next[1].trim() : next[1]) : ''
     const changed = tip ? fh !== th || fb !== tb : fb !== tb
     const inLen = [fh, fb, th, tb].every(x => x.length <= MAX_FIELD)
     const safe = tip ? next !== null && !!(th || tb) && changed && inLen
-      : next !== null && !!tb && fh === th && changed && inLen && !PARAM.test(fb) && !PARAM.test(tb)
-    const key = JSON.stringify([tip ? 'tip' : 'step', fh, fb])
+      : next !== null && !!tb && (food ? old[0] === next[0] : fh === th) && changed && inLen && !PARAM.test(fb) && !PARAM.test(tb)
+    const key = JSON.stringify([kind, fh, fb])
     const prev = out.get(key)
-    if (!prev) out.set(key, {kind: tip ? 'tip' : 'step', heading: fh, from: fb, toHeading: th, to: tb,
+    if (!prev) out.set(key, {kind, heading: fh, from: fb, toHeading: th, to: tb,
       conflict: !changed, unsafe: changed && !safe})
     else {
       if (!changed || prev.toHeading !== th || prev.to !== tb) prev.conflict = true
@@ -167,15 +172,15 @@ function rowChanges(s, end, tip) {
   return out
 }
 
-function effective(recent, tip) {
-  const latest = new Map(), w = tip ? 3 : 2
+function effective(recent, kind) {
+  const latest = new Map(), w = kind === 'step' ? 2 : 3
   let newer = null, resolved = null
   for (const s of recent) {
     checkRows(s.before, w); checkRows(s.after, w)
     checkLinks(s.positions, s.before.length, s.after.length)
     if (typeof s.manual !== 'boolean') throw Error('纠错行格式错误')
     const end = newer && newer.manual && rowsEq(s.after, newer.before) ? resolved : s.after
-    for (const [k, h] of rowChanges(s, end, tip)) if (!latest.has(k)) latest.set(k, h)
+    for (const [k, h] of rowChanges(s, end, kind)) if (!latest.has(k)) latest.set(k, h)
     resolved = s.positions.map(i => i < 0 ? null : end[i])
     newer = s
   }
@@ -203,36 +208,42 @@ const consensus = list => {
 }
 
 export function learnRules(dishes, tips, {cloud = false} = {}) {
-  const votes = new Map(), srcSets = {step: new Set(), tip: new Set()}
+  const votes = new Map(), srcSets = {food: new Set(), step: new Set(), tip: new Set()}
   for (const {sourceId, samples} of dishes) {
-    let list = []
+    let fList = [], sList = []
     for (const s of samples) {
-      if (s.type === 'correct') list = []
-      else if (s.type === 'step_correction') list.push(s)
+      if (s.type === 'correct') { fList = []; sList = [] }
+      else if (s.type === 'food_correction') fList.push(s)
+      else if (s.type === 'step_correction') sList.push(s)
     }
-    if (list.length) {
-      const latest = effective(list.reverse(), false)
+    if (fList.length) {
+      const latest = effective(fList.reverse(), 'food')
+      if (latest.size) srcSets.food.add(sourceId)
+      voteGroup(votes, sourceId, latest)
+    }
+    if (sList.length) {
+      const latest = effective(sList.reverse(), 'step')
       if (latest.size) srcSets.step.add(sourceId)
       voteGroup(votes, sourceId, latest)
     }
   }
   for (const {sourceId, samples} of tips) {
     if (samples.length) {
-      const latest = effective([...samples].reverse(), true)
+      const latest = effective([...samples].reverse(), 'tip')
       if (latest.size) srcSets.tip.add(sourceId)
       voteGroup(votes, sourceId, latest)
     }
   }
   const rules = [], evalVotes = []
-  let conflicts = 0, unsafe = 0, stepCount = 0, tipCount = 0
+  let conflicts = 0, unsafe = 0, foodCount = 0, stepCount = 0, tipCount = 0
   const val = {}
-  for (const kind of ['step', 'tip'])
+  for (const kind of ['food', 'step', 'tip'])
     val[kind] = srcSets[kind].size < 2 ? null : {sources: srcSets[kind].size, tested: 0, hits: 0, correct: 0, wrong: 0}
   for (const rec of votes.values()) {
     const entries = [...rec.perSource.entries()], allVals = entries.map(([, v]) => v)
     const ok = consensus(allVals)
     if (ok) {
-      if (rec.kind === 'step') stepCount++; else tipCount++
+      if (rec.kind === 'food') foodCount++; else if (rec.kind === 'step') stepCount++; else tipCount++
       rules.push({kind: rec.kind, heading: rec.heading, from: rec.from, toHeading: ok.toHeading, to: ok.to,
         sources: cloud ? entries.map(([id]) => id).sort() : []})
     } else if (allVals.some(v => v.conflict || v.toHeading !== allVals[0].toHeading || v.to !== allVals[0].to)) conflicts++
@@ -251,7 +262,7 @@ export function learnRules(dishes, tips, {cloud = false} = {}) {
   }
   const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0
   rules.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.heading, b.heading) || cmp(a.from, b.from) || cmp(a.toHeading, b.toHeading) || cmp(a.to, b.to))
-  return {rules, stepCount, tipCount, conflicts, unsafe, validation: val, evalVotes}
+  return {rules, foodCount, stepCount, tipCount, conflicts, unsafe, validation: val, evalVotes}
 }
 
 export function validateBundle(data) {
@@ -260,9 +271,11 @@ export function validateBundle(data) {
     !Number.isSafeInteger(data.version) || data.version < 1 || !Array.isArray(data.rules) || data.rules.length > MAX_RULES)
     throw Error('prevInvalid')
   for (const r of data.rules) {
-    if (!r || !['step', 'tip'].includes(r.kind) || !okStr(r.heading) || !okStr(r.from) || !okStr(r.toHeading) || !okStr(r.to) ||
-      !Array.isArray(r.sources) || !r.sources.every(s => isHex(s, 64)) ||
-      (r.kind === 'step' && (r.heading !== r.toHeading || PARAM.test(r.from) || PARAM.test(r.to)))) throw Error('prevInvalid')
+    if (!r || !['food', 'step', 'tip'].includes(r.kind) || !okStr(r.heading) || !okStr(r.from) || !okStr(r.toHeading) || !okStr(r.to) ||
+      !Array.isArray(r.sources) || new Set(r.sources).size !== r.sources.length || !r.sources.every(s => isHex(s, 64)) ||
+      (r.kind === 'step' && (!r.from || !r.to || r.from === r.to || r.heading !== r.toHeading || PARAM.test(r.from) || PARAM.test(r.to))) ||
+      (r.kind === 'food' && (!r.from || !r.to || r.from === r.to || r.heading || r.toHeading || PARAM.test(r.from) || PARAM.test(r.to))))
+      throw Error('prevInvalid')
   }
   if (data.food !== undefined) {
     const f = data.food

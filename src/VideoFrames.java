@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 
 final class VideoFrames {
   private static final int MAX_FRAMES = 360, MAX_IMAGES = 12, SIDE = 1280;
+  private static final int FP_W = 32, FP_H = 12, FP_TOP_ROWS = 3, FP_MAD_TH = 6, FP_ROW_MAD_TH = 14;
   private static final Pattern NOISE = Pattern.compile(
       "教你做|一学就会|这样做|太好吃|强烈推荐|点赞|点个赞|关注|收藏|转发|评论区|直播间|购物车|小黄车|主页|粉丝团|复制链接|抖音|小红书|快手|https?://|[@＠#＃]");
   private static final Pattern CONTENT = Pattern.compile(
@@ -53,6 +54,8 @@ final class VideoFrames {
       }
       try (LocalOcr reader = engine) {
         int savedBucket = -1, captionBucket = -1;
+        byte[] lastOcrFp = null;
+        int[] fpRow = null;
         for (int i = 0; i < count; i++) {
           check(cancelled);
           if (initFailed && !screenshots) break;
@@ -64,20 +67,28 @@ final class VideoFrames {
             check(cancelled);
             decoded++;
             int before = lines.size();
+            int bucket = i * MAX_IMAGES / count;
             boolean caption = false;
             if (reader != null) {
-              ocrAttempts++;
-              try {
-                caption = collect(lines, reader.read(frame));
-              } catch (CancellationException e) {
-                throw e;
-              } catch (Exception | LinkageError e) {
-                ocrFails++;
-                if (ocrErr == null) ocrErr = briefErr(e);
+              int fw = frame.getWidth();
+              if (fpRow == null || fpRow.length < fw) fpRow = new int[Math.max(1, fw)];
+              byte[] fp = captionFingerprint(frame, fpRow);
+              // 首帧必跑 OCR；新分段首帧强制刷新以保持代表图逻辑；静止字幕区跳过冗余 OCR。
+              boolean forceOcr = lastOcrFp == null || (screenshots && bucket != savedBucket);
+              if (forceOcr || !sameCaptionRegion(lastOcrFp, fp)) {
+                ocrAttempts++;
+                try {
+                  caption = collect(lines, reader.read(frame));
+                  if (fp != null) lastOcrFp = fp;
+                } catch (CancellationException e) {
+                  throw e;
+                } catch (Exception | LinkageError e) {
+                  ocrFails++;
+                  if (ocrErr == null) ocrErr = briefErr(e);
+                }
               }
             }
             // 每段先留代表图；首次出现新字幕时替换无字图，重复字幕不再截图。
-            int bucket = i * MAX_IMAGES / count;
             if (!screenshots || bucket == captionBucket) continue;
             if (caption ? lines.size() == before : bucket == savedBucket) continue;
             int[] pixels = sample(frame);
@@ -143,6 +154,40 @@ final class VideoFrames {
     } finally {
       full.recycle();
     }
+  }
+
+  private static byte[] captionFingerprint(Bitmap frame, int[] rowBuf) {
+    int fw = frame.getWidth(), fh = frame.getHeight();
+    if (fw <= 0 || fh <= 0 || rowBuf == null || rowBuf.length < fw) return null;
+    byte[] fp = new byte[FP_W * FP_H];
+    int idx = 0;
+    for (int r = 0; r < FP_H; r++) {
+      // 顶部标题带(6%~22%)占 3 行，底部字幕高频区(55%~98%)占 9 行。
+      int y = r < FP_TOP_ROWS
+          ? fh * (6 + r * 8) / 100
+          : fh * (55 + (r - FP_TOP_ROWS) * 43 / (FP_H - FP_TOP_ROWS - 1)) / 100;
+      y = Math.max(0, Math.min(fh - 1, y));
+      frame.getPixels(rowBuf, 0, fw, 0, y, fw, 1);
+      for (int c = 0; c < FP_W; c++) {
+        int x = (c * 2 + 1) * fw / (FP_W * 2);
+        int p = rowBuf[x];
+        int v = (299 * ((p >> 16) & 255) + 587 * ((p >> 8) & 255) + 114 * (p & 255) + 500) / 1000;
+        fp[idx++] = (byte) v;
+      }
+    }
+    return fp;
+  }
+
+  private static boolean sameCaptionRegion(byte[] prev, byte[] cur) {
+    if (prev == null || cur == null || prev.length != cur.length) return false;
+    int total = 0;
+    for (int r = 0; r < FP_H; r++) {
+      int rowDiff = 0, base = r * FP_W;
+      for (int c = 0; c < FP_W; c++) rowDiff += Math.abs((prev[base + c] & 255) - (cur[base + c] & 255));
+      if (rowDiff >= FP_W * FP_ROW_MAD_TH) return false;
+      total += rowDiff;
+    }
+    return total < prev.length * FP_MAD_TH;
   }
 
   private static int[] sample(Bitmap frame) {
@@ -215,22 +260,7 @@ final class VideoFrames {
   }
 
   private static String fixOcr(String s) {
-    // 只按烹饪搭配修正常见形近字；字库缺“蚝”，须同时有调料分隔和相邻调料。
-    return s.replace("胡概粉", "胡椒粉").replace("胡板粉", "胡椒粉")
-        .replace("料汗", "料汁").replace("脐制", "腌制").replace("撒汗", "撒上")
-        .replace("盖羡", "盖盖").replace("两久生抽", "两勺生抽")
-        .replace("一义食用油", "一勺食用油").replace("者开", "煮开")
-        .replace("沥于", "沥干").replace("掉拌", "抓拌").replace("藤至", "煎至")
-        .replace("诺右", "左右").replace("前好的肉", "煎好的肉")
-        .replaceAll("把[蒋藉]未", "把蒜末")
-        .replaceAll("锅留[旋度]油", "锅留底油")
-        .replaceAll("梅花[倘内]", "梅花肉")
-        .replaceAll("党([味着])", "尝$1")
-        .replaceAll("灿(?=\\d+分钟)", "焖")
-        .replaceAll("(生抽|老抽|酱油|料酒)([、,\\s]+)[兹旦几是上昨赋星昕些]油(?=$|[、,\\s])", "$1$2蚝油")
-        .replaceAll("^[区管]姜水(?=\\s)", "葱姜水")
-        .replaceAll("([葱姜蒜椒])炒[得碍]$", "$1炒香")
-        .replaceAll("([盖后火])[炯烟烂焙][者老煮](?=\\d+(分钟|小时))", "$1焖煮");
+    return LocalOcr.fixCookingText(s);
   }
 
   private static String digitKey(String line) {
