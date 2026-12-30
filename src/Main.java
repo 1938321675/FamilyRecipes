@@ -87,88 +87,25 @@ public class Main extends Activity {
   EditText name, body, tag;
   LinearLayout pics, pictureBar;
   Runnable openEditorPhotos, syncEditorPhotos;
+  private FrameLayout rootHost;
+  private Object backCallback;
+  private volatile File pendingBackupCache;
+  private static final String DRAFT_PREFS = "editor_draft", KEY_DRAFT = "snapshot";
+  private Runnable saveDraftSnapshot;
+  private boolean draftChecked;
   final ArrayDeque<ArrayList<String>> imageHistory = new ArrayDeque<>();
   final Set<String> selectedImages = new HashSet<>();
 
-  int dp(int n) {
-    return Math.round(n * getResources().getDisplayMetrics().density);
-  }
-
-  void pad(View v, int x, int y) {
-    v.setPadding(dp(x), dp(y), dp(x), dp(y));
-  }
-
-  void bg(View v, int color, int r) {
-    GradientDrawable g = new GradientDrawable();
-    g.setColor(color);
-    g.setCornerRadius(dp(r));
-    v.setBackground(g);
-  }
-
-  LinearLayout box(LinearLayout p, boolean horizontal) {
-    LinearLayout l = new LinearLayout(this);
-    l.setOrientation(horizontal ? 0 : 1);
-    if (horizontal) l.setGravity(Gravity.CENTER_VERTICAL);
-    if (p != null) p.addView(l, -1, -2);
-    return l;
-  }
-
-  void gap(LinearLayout p, int n) {
-    p.addView(new Space(this), -1, dp(n));
-  }
-
-  void grow(View v) {
-    v.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-  }
-
-  TextView label(LinearLayout p, String s, int size, int color) {
-    TextView v = new TextView(this);
-    v.setText(s);
-    v.setTextColor(color);
-    v.setTextSize(size);
-    v.setLineSpacing(dp(3), 1);
-    if (size >= 19) v.setTypeface(Typeface.DEFAULT_BOLD);
-    p.addView(v);
-    return v;
-  }
-
-  TextView action(LinearLayout p, String s, boolean primary, Runnable r) {
-    TextView v = label(p, s, 15, primary ? theme.onAccent : theme.accent);
-    v.setGravity(Gravity.CENTER);
-    v.setMinHeight(dp(46));
-    pad(v, 12, 8);
-    v.setBackground(theme.ripple(primary ? theme.accent : theme.accentSoft, dp(15), 0, 0));
-    v.setOnClickListener(x -> r.run());
-    return v;
-  }
-
-  void pair(LinearLayout p, String a, Runnable f, String b, Runnable g) {
-    LinearLayout l = box(p, true);
-    grow(action(l, a, false, f));
-    l.addView(new Space(this), dp(10), 1);
-    grow(action(l, b, true, g));
-  }
-
-  EditText input(LinearLayout p, String hint, String value, boolean multi) {
-    EditText v = new EditText(this);
-    v.setHint(hint);
-    v.setText(value);
-    v.setTextSize(16);
-    v.setTextColor(theme.ink);
-    v.setHintTextColor(theme.muted);
-    if (!multi) v.setSingleLine();
-    else {
-      v.setMinLines(3);
-      v.setGravity(Gravity.TOP);
-      v.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-    }
-    pad(v, 14, 13);
-    v.setBackground(theme.shape(theme.surface, dp(14),
-        theme.framedCard ? theme.border : 0, theme.framedCard ? dp(1) : 0));
-    p.addView(v, -1, -2);
-    if (p.getOrientation() == LinearLayout.VERTICAL) gap(p, 10);
-    return v;
-  }
+  int dp(int n) { return UiKit.dp(this, n); }
+  void pad(View v, int x, int y) { UiKit.pad(v, x, y); }
+  void bg(View v, int color, int r) { UiKit.bg(v, color, r); }
+  LinearLayout box(LinearLayout p, boolean horizontal) { return UiKit.box(this, p, horizontal); }
+  void gap(LinearLayout p, int n) { UiKit.gap(p, n); }
+  void grow(View v) { UiKit.grow(v); }
+  TextView label(LinearLayout p, String s, int size, int color) { return UiKit.label(p, s, size, color); }
+  TextView action(LinearLayout p, String s, boolean primary, Runnable r) { return UiKit.action(theme, p, s, primary, r); }
+  void pair(LinearLayout p, String a, Runnable f, String b, Runnable g) { UiKit.pair(theme, p, a, f, b, g); }
+  EditText input(LinearLayout p, String hint, String value, boolean multi) { return UiKit.input(theme, p, hint, value, multi); }
 
   void say(String s) {
     Toast.makeText(this, s, Toast.LENGTH_LONG).show();
@@ -194,19 +131,27 @@ public class Main extends Activity {
     refreshBackupUi = null;
     openEditorPhotos = null;
     syncEditorPhotos = null;
+    saveDraftSnapshot = null;
     back = prev;
-    theme.applyBackground(content);
-    content.setOnApplyWindowInsetsListener(
-        (v, i) -> {
-          v.setPadding(
-              i.getSystemWindowInsetLeft(),
-              i.getSystemWindowInsetTop(),
-              i.getSystemWindowInsetRight(),
-              i.getSystemWindowInsetBottom());
-          return i;
-        });
-    setContentView(content);
-    content.requestApplyInsets();
+    if (rootHost == null) {
+      rootHost = new FrameLayout(this);
+      UiKit.applyInsets(rootHost);
+      setContentView(rootHost);
+    }
+    ViewGroup decorContent = findViewById(android.R.id.content);
+    if (decorContent != null) {
+      for (int i = decorContent.getChildCount() - 1; i >= 0; i--) {
+        View child = decorContent.getChildAt(i);
+        if (child != rootHost) decorContent.removeViewAt(i);
+      }
+    }
+    theme.applyBackground(rootHost);
+    content.setBackground(null);
+    if (content.getParent() instanceof ViewGroup) ((ViewGroup) content.getParent()).removeView(content);
+    rootHost.removeAllViews();
+    rootHost.addView(content, new FrameLayout.LayoutParams(-1, -1));
+    UiKit.applyCachedInsets(rootHost);
+    rootHost.requestApplyInsets();
   }
 
   void bar(String s, Runnable r) {
@@ -222,14 +167,18 @@ public class Main extends Activity {
     return super.dispatchKeyEvent(e);
   }
 
-  @Override
-  public void onBackPressed() {
+  private void handleBack() {
     if (busy) {
       say("正在处理，请稍候");
       return;
     }
     if (back != null) back.run();
     else finish();
+  }
+
+  @Override
+  public void onBackPressed() {
+    handleBack();
   }
 
   private boolean clipboardPending, clipboardPage, guidePending;
@@ -263,10 +212,16 @@ public class Main extends Activity {
   }
 
   @Override protected void onPause() {
+    if (draft != null && saveDraftSnapshot != null) saveDraftSnapshot.run();
     clipboardPending = false;
     inForeground = false;
     updater.pause();
     super.onPause();
+  }
+
+  @Override protected void onSaveInstanceState(Bundle outState) {
+    super.onSaveInstanceState(outState);
+    if (draft != null && saveDraftSnapshot != null) saveDraftSnapshot.run();
   }
 
   @Override public void onWindowFocusChanged(boolean focused) {
@@ -332,6 +287,9 @@ public class Main extends Activity {
 
   @Override
   public void onDestroy() {
+    UiKit.unregisterBack(this, backCallback);
+    backCallback = null;
+    clearBackupCache(pendingBackupCache);
     cloudToken = null; authToken = null;
     if (cloudCancel != null) cloudCancel.set(true);
     cancelDeviceAuth(false);
@@ -340,7 +298,8 @@ public class Main extends Activity {
     if (store != null) store.shutdown();
     worker.shutdownNow();
     photoPool.shutdownNow();
-    if (importPreview != null) importPreview.clean(true);
+    if (importPreview != null && (isFinishing() || importPreview != draft || !hasEditorDraft()))
+      importPreview.clean(true);
     super.onDestroy();
   }
 
@@ -348,13 +307,18 @@ public class Main extends Activity {
   public void onCreate(Bundle state) {
     super.onCreate(state);
     theme = Theme.load(this);
-    theme.applyWindow(getWindow());
+    rootHost = new FrameLayout(this);
+    UiKit.applyInsets(rootHost);
+    setContentView(rootHost);
+    UiKit.applyWindow(getWindow(), theme);
+    backCallback = UiKit.registerBack(this, this::handleBack);
     root = new File(getFilesDir(), "book");
     root.mkdirs();
     store = new RecipeStore(root);
     updater = new Updater(this);
     updater.cleanCache(null);
     worker.execute(() -> {
+      try { Backup.cleanStaleCache(getCacheDir()); } catch (Exception ignored) {}
       try { CookAssistant.pruneExpiredPrefs(this); } catch (Exception ignored) {}
       try { loadFoodModel(); } catch (Exception ignored) {}
       GitHubAuth.AuthResult a = GitHubAuth.loadEncrypted(this);
@@ -364,26 +328,27 @@ public class Main extends Activity {
     Intent i = getIntent();
     if (i == null) return;
     String action = i.getAction(), type = i.getType();
-    if (CookTimerReceiver.ACTION_OPEN_TIMER.equals(action)) { if (state == null) handleTimerIntent(i); return; }
+    if (CookTimerReceiver.ACTION_OPEN_TIMER.equals(action)) { draftChecked = true; if (state == null) handleTimerIntent(i); return; }
     if (Intent.ACTION_MAIN.equals(action)) {
       guidePending = Guide.pending(this);
       clipboardPending = state == null || guidePending;
       return;
     }
     if (state != null) return;
+    draftChecked = true;
     if (Intent.ACTION_SEND.equals(action)) {
       if ("text/plain".equals(type)) {
         CharSequence v = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
         if (v != null) receive(v.toString());
       } else if (type != null && type.startsWith("image/")) {
-        editor(newRecipe());
+        openEditor(newRecipe(), "", null, false);
         attach(i);
       } else if (isBackupMime(type)) {
         Uri u = sendUri(i);
         if (u != null) runScan(u);
       }
     } else if (Intent.ACTION_SEND_MULTIPLE.equals(action) && type != null && type.startsWith("image/")) {
-      editor(newRecipe());
+      openEditor(newRecipe(), "", null, false);
       attach(i);
     } else if (Intent.ACTION_VIEW.equals(action)) {
       Uri u = i.getData();
@@ -408,95 +373,7 @@ public class Main extends Activity {
     return new Recipe(new File(root, UUID.randomUUID().toString()));
   }
 
-  // 统一使用 24 单位画布绘制菜谱、今日、买菜、做菜和搜索图标。
-  private View drawing(int type, int color) {
-    return new View(this) {
-      final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
-      protected void onDraw(Canvas c) {
-        int size = Math.min(getWidth(), getHeight());
-        c.translate((getWidth() - size) / 2f, (getHeight() - size) / 2f);
-        c.scale(size / 24f, size / 24f);
-        pen.setStyle(Paint.Style.STROKE);
-        pen.setStrokeCap(Paint.Cap.ROUND);
-        pen.setStrokeJoin(Paint.Join.ROUND);
-        pen.setStrokeWidth(1.65f);
-        pen.setColor(color);
-        Path path = new Path();
-        switch (type) {
-          case 0:
-            path.moveTo(12, 6); path.quadTo(7, 3, 2, 5); path.lineTo(2, 19);
-            path.quadTo(7, 17, 12, 20); path.quadTo(17, 17, 22, 19);
-            path.lineTo(22, 5); path.quadTo(17, 3, 12, 6); path.close();
-            c.drawLine(12, 6, 12, 20, pen);
-            break;
-          case 1:
-            c.drawRoundRect(4, 4, 20, 21, 3, 3, pen);
-            c.drawLine(8, 2, 8, 6, pen); c.drawLine(16, 2, 16, 6, pen);
-            c.drawLine(4, 9, 20, 9, pen);
-            break;
-          case 2:
-            path.moveTo(2, 9); path.lineTo(5, 20); path.lineTo(19, 20);
-            path.lineTo(22, 9); path.close();
-            c.drawLine(6, 9, 10, 3, pen); c.drawLine(18, 9, 14, 3, pen);
-            c.drawLine(9, 13, 9, 16, pen); c.drawLine(15, 13, 15, 16, pen);
-            break;
-          case 3:
-            c.drawRoundRect(4, 9, 20, 21, 5, 5, pen);
-            c.drawLine(1, 9, 23, 9, pen);
-            path.moveTo(3, 9); path.cubicTo(4, 2, 20, 2, 21, 9);
-            c.drawLine(11, 2, 13, 2, pen);
-            break;
-          case 4:
-            c.drawCircle(10, 10, 7, pen); c.drawLine(15, 15, 21, 21, pen);
-            break;
-          case 5: case 6:
-            if (type == 6) pen.setStyle(Paint.Style.FILL_AND_STROKE);
-            if (color == Color.WHITE) pen.setShadowLayer(3, 0, 1, 0xaa000000);
-            path.moveTo(12, 21); path.cubicTo(8, 17, 2, 13, 2, 8);
-            path.cubicTo(2, 2, 9, 1, 12, 6); path.cubicTo(15, 1, 22, 2, 22, 8);
-            path.cubicTo(22, 13, 16, 17, 12, 21);
-            break;
-          case 7: case 8: case 9:
-            if (type == 7) c.drawCircle(12, 12, 10, pen);
-            else {
-              pen.setStyle(Paint.Style.FILL);
-              c.drawCircle(12, 12, 11, pen);
-              pen.setStyle(Paint.Style.STROKE); pen.setColor(theme.onAccent); pen.setStrokeWidth(2);
-            }
-            if (type == 8) {
-              path.moveTo(7, 12); path.lineTo(10, 15); path.lineTo(17, 9);
-            } else {
-              c.drawLine(7, 12, 17, 12, pen); c.drawLine(12, 7, 12, 17, pen);
-            }
-            break;
-          case 10:
-            c.drawCircle(12, 12, 10, pen); path.moveTo(12, 6); path.lineTo(12, 12); path.lineTo(16, 12);
-            break;
-          case 11:
-            c.drawRoundRect(2, 7, 17, 22, 3, 3, pen);
-            path.moveTo(8, 4); path.quadTo(8, 2, 11, 2); path.lineTo(19, 2);
-            path.quadTo(22, 2, 22, 5); path.lineTo(22, 15); path.quadTo(22, 18, 20, 18);
-            break;
-          case 12:
-            c.drawCircle(12, 12, 3.5f, pen);
-            c.drawCircle(12, 12, 7.2f, pen);
-            for (int k = 0; k < 8; k++) {
-              double a = k * Math.PI / 4;
-              c.drawLine((float) (12 + 7.2 * Math.cos(a)), (float) (12 + 7.2 * Math.sin(a)),
-                  (float) (12 + 10.2 * Math.cos(a)), (float) (12 + 10.2 * Math.sin(a)), pen);
-            }
-            break;
-          case 13:
-            path.moveTo(4, 20); path.lineTo(8.5f, 19); path.lineTo(19, 8.5f);
-            path.lineTo(15.5f, 5); path.lineTo(5, 15.5f); path.close();
-            c.drawLine(13.5f, 7, 17, 10.5f, pen);
-            c.drawLine(4, 21.5f, 20, 21.5f, pen);
-            break;
-        }
-        c.drawPath(path, pen);
-      }
-    };
-  }
+  private View drawing(int type, int color) { return UiKit.drawing(this, theme, type, color); }
 
   private void updateTodayBadge() {
     if (todayBadge == null) return;
@@ -513,10 +390,7 @@ public class Main extends Activity {
         : "夜深了，来点暖胃的？";
   }
 
-  private void noClip(ViewGroup v) {
-    v.setClipChildren(false);
-    v.setClipToPadding(false);
-  }
+  private void noClip(ViewGroup v) { UiKit.noClip(v); }
 
   LinearLayout kitchen(int active, String title, Runnable prev) {
     return kitchen(active, title, prev, null);
@@ -543,11 +417,7 @@ public class Main extends Activity {
       heading.setGravity(Gravity.CENTER_VERTICAL);
       grow(heading);
       gap(page, 6);
-      if (!theme.floatingNav && theme.framedCard) {
-        View navLine = new View(this);
-        navLine.setBackgroundColor(theme.divider);
-        layout.addView(navLine, -1, dp(1));
-      }
+      if (!theme.floatingNav && theme.framedCard) UiKit.line(layout, theme.divider);
       LinearLayout nav = box(null, true);
       if (theme.floatingNav) {
         LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(-1, -2);
@@ -597,71 +467,18 @@ public class Main extends Activity {
     return head;
   }
 
-  private void tabStyle(TextView v, boolean on) {
-    v.setSelected(on);
-    v.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-    if (theme.pillTabs) {
-      v.setTextColor(on ? theme.onAccent : theme.muted);
-      v.setCompoundDrawables(null, null, null, null);
-      v.setBackground(theme.ripple(
-          on ? theme.accent : Color.TRANSPARENT, dp(18),
-          on ? 0 : theme.border, on ? 0 : dp(1)));
-      return;
-    }
-    v.setBackground(null);
-    v.setTextColor(on ? theme.accent : theme.ink);
-    GradientDrawable line = new GradientDrawable();
-    line.setColor(on ? theme.accent : Color.TRANSPARENT);
-    line.setCornerRadius(dp(2));
-    line.setBounds(0, 0, (int) v.getPaint().measureText(v.getText().toString()), dp(3));
-    v.setCompoundDrawablePadding(dp(5));
-    v.setCompoundDrawables(null, null, null, line);
-  }
+  private void tabStyle(TextView v, boolean on) { UiKit.tabStyle(theme, v, on); }
 
   void typeBar(LinearLayout parent, String first, String selected, java.util.function.Consumer<String> change) {
-    typeBar(parent, Recipe.TYPES, first, selected, change);
+    UiKit.typeBar(theme, parent, Recipe.TYPES, first, selected, change);
   }
 
   void typeBar(LinearLayout parent, List<String> base, String first, String selected, java.util.function.Consumer<String> change) {
-    HorizontalScrollView scroll = new HorizontalScrollView(this);
-    scroll.setHorizontalScrollBarEnabled(false);
-    parent.addView(scroll, -1, -2);
-    LinearLayout row = box(null, true);
-    if (theme.pillTabs) pad(row, 0, 6);
-    scroll.addView(row);
-    List<String> types = new ArrayList<>(base);
-    types.add(0, first);
-    for (String type : types) {
-      TextView button = label(row, type, theme.pillTabs ? 14 : 16, theme.ink);
-      button.setGravity(Gravity.CENTER);
-      if (theme.pillTabs) {
-        pad(button, 13, 6);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.rightMargin = dp(6);
-        button.setLayoutParams(lp);
-      } else {
-        button.setMinWidth(dp((getResources().getConfiguration().screenWidthDp - 22) / 6));
-        pad(button, 8, 10);
-      }
-      button.setOnClickListener(x -> {
-        for (int i = 0; i < row.getChildCount(); i++) {
-          TextView v = (TextView) row.getChildAt(i);
-          tabStyle(v, v == x);
-        }
-        change.accept(type);
-      });
-      tabStyle(button, type.equals(selected));
-      if (button.isSelected()) scroll.post(() -> scroll.scrollTo(button.getLeft() - scroll.getWidth() / 2, 0));
-    }
+    UiKit.typeBar(theme, parent, base, first, selected, change);
   }
 
   private View glyph(LinearLayout row, int type, int color, int size, String desc) {
-    View v = drawing(type, color);
-    v.setContentDescription(desc);
-    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(size), dp(size));
-    lp.leftMargin = dp(12);
-    row.addView(v, lp);
-    return v;
+    return UiKit.glyph(theme, row, type, color, size, desc);
   }
 
   private int finishedPhoto(Recipe r) {
@@ -757,6 +574,7 @@ public class Main extends Activity {
     if (store.isReady()) {
       syncPlanWithBook();
       renderHome(null);
+      maybePromptDraftOnHome();
       return;
     }
     loadPlan();
@@ -764,6 +582,7 @@ public class Main extends Activity {
     store.loadAsync(uiHandler, book, () -> {
       syncPlanWithBook();
       if (homeReloadUi != null && !isFinishing() && !isDestroyed()) homeReloadUi.run();
+      maybePromptDraftOnHome();
     });
   }
 
@@ -908,12 +727,7 @@ public class Main extends Activity {
         });
   }
 
-  private void chipStyle(TextView v, boolean on) {
-    v.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-    v.setTextColor(on ? theme.accent : theme.muted);
-    v.setBackground(theme.ripple(on ? theme.accentSoft : theme.surface, dp(12),
-        on ? theme.accent : theme.border, dp(1)));
-  }
+  private void chipStyle(TextView v, boolean on) { UiKit.chipStyle(theme, v, on); }
 
   private List<String> allTags() {
     LinkedHashSet<String> tags = new LinkedHashSet<>();
@@ -1432,7 +1246,7 @@ public class Main extends Activity {
         () -> editor(newImportItem(importMode)),
         "从相册选择",
         () -> {
-          editor(newImportItem(importMode));
+          openEditor(newImportItem(importMode), "", null, false);
           pick();
         });
   }
@@ -1521,13 +1335,16 @@ public class Main extends Activity {
     Import a = new Import();
     worker.execute(() -> {
       boolean loaded;
+      String errMsg = "";
       try {
         a.load(link);
         loaded = true;
       } catch (Exception e) {
         loaded = false;
+        errMsg = readableChineseError(e);
       }
       boolean ok = loaded;
+      String failHint = errMsg;
       runOnUiThread(() -> {
         if (isDestroyed() || loading != page) return;
         Recipe r = newImportItem(mode);
@@ -1564,7 +1381,7 @@ public class Main extends Activity {
         }
         if (!ok) {
           editor(r);
-          say("无法读取页面，已保留链接，可补充正文或图片");
+          say(failHint.isEmpty() ? "无法读取页面，已保留链接，可补充正文或图片" : failHint);
         } else if (a.video) importVideo(a, r);
         else {
           cancel.setVisibility(View.GONE);
@@ -1572,6 +1389,19 @@ public class Main extends Activity {
         }
       });
     });
+  }
+
+  private static String readableChineseError(Throwable e) {
+    if (e == null) return "";
+    String msg = e.getMessage();
+    if (msg == null) return "";
+    msg = msg.trim();
+    if (msg.isEmpty() || msg.length() > 120) return "";
+    for (int i = 0; i < msg.length(); i++) {
+      char c = msg.charAt(i);
+      if (c >= '\u4e00' && c <= '\u9fff') return msg;
+    }
+    return "";
   }
 
   void importPhotos(Import a, Recipe r, TextView state) {
@@ -1795,8 +1625,11 @@ public class Main extends Activity {
         progress.accept("正在本机分析视频…");
         result = VideoFrames.extract(this, file, r, shots, ocr, cancelled, progress);
       } catch (Exception e) {
+        String detailErr = downloaded ? "" : readableChineseError(e);
+        if (detailErr.endsWith("。")) detailErr = detailErr.substring(0, detailErr.length() - 1);
         result = downloaded ? "视频识别未完成" : wifi && e instanceof CancellationException
-            ? "仅允许 Wi-Fi 下载，请连接后重新导入" : "视频下载失败";
+            ? "仅允许 Wi-Fi 下载，请连接后重新导入"
+            : !detailErr.isEmpty() ? detailErr : "视频下载失败";
       } finally {
         if (!keep || !downloaded) file.delete();
       }
@@ -1869,10 +1702,7 @@ public class Main extends Activity {
     changed.run();
   }
 
-  private void pulse(View v) {
-    v.setScaleX(.8f); v.setScaleY(.8f);
-    v.animate().scaleX(1).scaleY(1).setDuration(160).start();
-  }
+  private void pulse(View v) { UiKit.pulse(v); }
 
   private int dishImage(Recipe r, int count, int number) {
     return r.images.size() == count + 1 ? number : 0;
@@ -2708,13 +2538,7 @@ public class Main extends Activity {
     tool.setOnClickListener(v -> click.run());
   }
 
-  TextView icon(LinearLayout parent, String symbol, String description) {
-    TextView button = label(parent, symbol, 26, theme.accent);
-    button.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
-    button.setGravity(Gravity.CENTER);
-    button.setContentDescription(description);
-    return button;
-  }
+  TextView icon(LinearLayout parent, String symbol, String description) { return UiKit.icon(theme, parent, symbol, description); }
 
   void menu(Recipe r, View anchor) {
     menu(r, null, false, anchor);
@@ -2924,27 +2748,9 @@ public class Main extends Activity {
     }
   }
 
-  private View sectionHeading(LinearLayout list, String title) {
-    if (!theme.framedCard) return label(list, title, 19, theme.accent);
-    LinearLayout row = box(list, true);
-    pad(row, 2, 4);
-    View bar = new View(this);
-    bg(bar, theme.accent, 2);
-    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(4), dp(16));
-    blp.rightMargin = dp(8);
-    row.addView(bar, blp);
-    TextView tv = label(row, title, 20, theme.ink);
-    tv.setTypeface(Typeface.DEFAULT_BOLD);
-    return row;
-  }
+  private View sectionHeading(LinearLayout list, String title) { return UiKit.sectionHeading(theme, list, title); }
 
-  LinearLayout card(LinearLayout list) {
-    LinearLayout card = box(list, false);
-    theme.applyCard(card, dp(16), dp(1), dp(2));
-    pad(card, 14, 12);
-    gap(list, 10);
-    return card;
-  }
+  LinearLayout card(LinearLayout list) { return UiKit.card(theme, list); }
 
   void checklist(LinearLayout list, List<String[]> items) {
     String group = null;
@@ -3215,19 +3021,7 @@ public class Main extends Activity {
     });
   }
 
-  private static void afterLayout(ScrollView scroll, Runnable action) {
-    scroll.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
-      @Override public void onGlobalLayout() {
-        if (!scroll.isAttachedToWindow()) {
-          scroll.getViewTreeObserver().removeOnGlobalLayoutListener(this);
-          return;
-        }
-        if (!scroll.isShown()) return;
-        scroll.getViewTreeObserver().removeOnGlobalLayoutListener(this);
-        action.run();
-      }
-    });
-  }
+  private static void afterLayout(ScrollView scroll, Runnable action) { UiKit.afterLayout(scroll, action); }
 
   private static int mapTipImage(String rawIndex, List<String> baseImages, List<String> currentImages) {
     int idx = -1;
@@ -3510,7 +3304,122 @@ public class Main extends Activity {
     gap(list, 12);
   }
 
+  private SharedPreferences draftPrefs() { return getSharedPreferences(DRAFT_PREFS, MODE_PRIVATE); }
+  private boolean hasEditorDraft() { return !draftPrefs().getString(KEY_DRAFT, "").isEmpty(); }
+  private void clearEditorDraft() { draftPrefs().edit().remove(KEY_DRAFT).apply(); }
+
+  private JSONObject loadEditorDraft() {
+    String raw = draftPrefs().getString(KEY_DRAFT, "");
+    if (raw.isEmpty()) return null;
+    try { return new JSONObject(raw); } catch (Exception e) { clearEditorDraft(); return null; }
+  }
+
+  private void discardEditorDraft() {
+    JSONObject d = loadEditorDraft();
+    clearEditorDraft();
+    if (d != null && d.optBoolean("isNew", false)) {
+      String id = d.optString("recipeId", "");
+      if (Backup.safeName(id)) {
+        File dir = new File(root, id);
+        if (dir.isDirectory() && !new File(dir, "recipe.json").exists()) Backup.deleteTree(dir);
+      }
+    }
+  }
+
+  private static JSONArray rowsToJson(List<String[]> rows) {
+    JSONArray arr = new JSONArray();
+    if (rows != null) for (String[] r : rows) {
+      JSONArray item = new JSONArray();
+      for (String s : r) item.put(s == null ? "" : s);
+      arr.put(item);
+    }
+    return arr;
+  }
+
+  private static List<String[]> jsonToRows(JSONArray arr, int cols) {
+    List<String[]> list = new ArrayList<>();
+    for (int i = 0; arr != null && i < arr.length(); i++) {
+      JSONArray item = arr.optJSONArray(i);
+      if (item == null) continue;
+      String[] row = new String[cols];
+      for (int c = 0; c < cols; c++) row[c] = item.optString(c, "");
+      list.add(row);
+    }
+    return list;
+  }
+
+  private boolean matchesEditorDraft(Recipe r, String summary) {
+    JSONObject d = loadEditorDraft();
+    if (d == null) return false;
+    boolean targetNew = !r.data().getBaseFile().exists(), draftNew = d.optBoolean("isNew", false);
+    if (!draftNew && !targetNew) return r.dir.getName().equals(d.optString("recipeId", ""));
+    return draftNew && targetNew && r.title.isEmpty() && r.text.isEmpty() && r.url.isEmpty() && r.images.isEmpty() && summary.isEmpty();
+  }
+
+  private void maybePromptDraftOnHome() {
+    if (draftChecked || !clipboardPage || busy || guidePending || isFinishing() || isDestroyed() || !hasEditorDraft()) return;
+    draftChecked = true;
+    promptRestoreDraft(null);
+  }
+
+  private void promptRestoreDraft(Runnable onDiscard) {
+    JSONObject d = loadEditorDraft();
+    if (d == null) { if (onDiscard != null) onDiscard.run(); return; }
+    String title = d.optString("title", "").trim();
+    boolean isNew = d.optBoolean("isNew", false), isTip = "tip".equals(d.optString("kind", ""));
+    String label = title.isEmpty() ? (isTip ? "未命名技巧" : "未命名菜谱") : "《" + title + "》";
+    theme.dialog(this).setTitle("恢复未保存草稿")
+        .setMessage("检测到上次未保存的" + (isNew ? "新建" : "编辑") + "草稿：" + label + "，是否恢复继续编辑？")
+        .setCancelable(false)
+        .setNegativeButton("放弃", (dg, w) -> { discardEditorDraft(); if (onDiscard != null) onDiscard.run(); })
+        .setPositiveButton("恢复上次草稿", (dg, w) -> restoreEditorDraft(d)).show();
+  }
+
+  private void restoreEditorDraft(JSONObject d) {
+    String id = d.optString("recipeId", "");
+    Recipe target = null;
+    if (!d.optBoolean("isNew", false) && Backup.safeName(id)) {
+      for (Recipe r : book) if (id.equals(r.dir.getName())) { target = r; break; }
+      if (target == null) {
+        Recipe disk = new Recipe(new File(root, id));
+        if (disk.data().getBaseFile().exists()) try { disk.load(); target = disk; } catch (Exception ignored) {}
+      }
+    }
+    if (target == null) target = new Recipe(new File(root, Backup.safeName(id) ? id : UUID.randomUUID().toString()));
+    target.kind = d.optString("kind", target.kind);
+    if (target.url.isEmpty()) target.url = d.optString("url", "");
+    String title = d.optString("title", "");
+    if (target.url.isEmpty()) target.title = title; else target.alias = title.equals(target.title) ? "" : title;
+    target.category = d.optString("category", "");
+    target.tag = d.optString("tag", "");
+    target.text = d.optString("text", "");
+    JSONArray imgs = d.optJSONArray("images");
+    if (imgs != null) {
+      target.images.clear();
+      for (int i = 0; i < imgs.length(); i++) {
+        String img = imgs.optString(i, "");
+        if (Backup.safeRecipeFile(img) && new File(target.dir, img).isFile()) target.images.add(img);
+      }
+    }
+    String childKey = d.optString("childKey", "");
+    String[] matchedChild = null;
+    if (!childKey.isEmpty()) for (String[] dish : target.children()) if (childKey.equals(dish[4])) { matchedChild = dish; break; }
+    if (d.has("foods")) target.foods.put(childKey, jsonToRows(d.optJSONArray("foods"), 3));
+    if (d.has("steps")) target.steps.put(childKey, jsonToRows(d.optJSONArray("steps"), 2));
+    if (d.has("tipPoints")) target.manualTipPoints = jsonToRows(d.optJSONArray("tipPoints"), 3);
+    if (!target.data().getBaseFile().exists()) importPreview = target;
+    openEditor(target, "已恢复上次未保存的草稿，可继续编辑或保存。", matchedChild, false);
+  }
+
   void editor(Recipe r, String summary, String[] child) {
+    openEditor(r, summary, child, true);
+  }
+
+  private void openEditor(Recipe r, String summary, String[] child, boolean checkDraft) {
+    if (checkDraft && matchesEditorDraft(r, summary)) {
+      promptRestoreDraft(() -> openEditor(r, summary, child, false));
+      return;
+    }
     draft = r;
     boolean tip = child == null && r.isTip();
     boolean canLearn = tip || child != null || r.children().isEmpty();
@@ -3524,6 +3433,8 @@ public class Main extends Activity {
                     "放弃",
                     (d, w) -> {
                       draft = null;
+                      saveDraftSnapshot = null;
+                      clearEditorDraft();
                       imageHistory.clear();
                       openEditorPhotos = null;
                       syncEditorPhotos = null;
@@ -3598,9 +3509,7 @@ public class Main extends Activity {
     };
     LinearLayout tabBar = box(layout, true);
     pad(tabBar, 12, 4);
-    View tabLine = new View(this);
-    tabLine.setBackgroundColor(theme.divider);
-    layout.addView(tabLine, -1, dp(1));
+    UiKit.line(layout, theme.divider);
     FrameLayout contentHost = new FrameLayout(this);
     layout.addView(contentHost, new LinearLayout.LayoutParams(-1, 0, 1));
     ScrollView basicScroll = new ScrollView(this);
@@ -3623,7 +3532,7 @@ public class Main extends Activity {
       LinearLayout tipPanel = box(null, false);
       tipControls = box(tipPanel, false);
       pad(tipControls, 17, 8);
-      View d = new View(this); d.setBackgroundColor(theme.divider); tipPanel.addView(d, -1, dp(1));
+      UiKit.line(tipPanel, theme.divider);
       tipScroll = new ScrollView(this);
       tipList = box(null, false);
       tipScroll.addView(tipList);
@@ -3635,7 +3544,7 @@ public class Main extends Activity {
       LinearLayout foodPanel = box(null, false);
       foodControls = box(foodPanel, false);
       pad(foodControls, 17, 8);
-      View fd = new View(this); fd.setBackgroundColor(theme.divider); foodPanel.addView(fd, -1, dp(1));
+      UiKit.line(foodPanel, theme.divider);
       foodScroll = new ScrollView(this);
       foodList = box(null, false);
       foodScroll.addView(foodList);
@@ -3646,7 +3555,7 @@ public class Main extends Activity {
       LinearLayout stepPanel = box(null, false);
       stepControls = box(stepPanel, false);
       pad(stepControls, 17, 8);
-      View sd = new View(this); sd.setBackgroundColor(theme.divider); stepPanel.addView(sd, -1, dp(1));
+      UiKit.line(stepPanel, theme.divider);
       stepScroll = new ScrollView(this);
       stepList = box(null, false);
       stepScroll.addView(stepList);
@@ -3842,6 +3751,8 @@ public class Main extends Activity {
         if (added > 0) say("已加入学习中心");
         importPreview = null;
         draft = null;
+        saveDraftSnapshot = null;
+        clearEditorDraft();
         imageHistory.clear();
         detail(r);
         return;
@@ -3879,12 +3790,48 @@ public class Main extends Activity {
       if (added > 0) say("已加入学习中心");
       importPreview = null;
       draft = null;
+      saveDraftSnapshot = null;
+      clearEditorDraft();
       imageHistory.clear();
       if (selected == null) detail(r);
       else detail(r, selected, () -> detail(r), false, "");
     });
     saveBtn.setSingleLine();
     pad(saveBtn, 10, 8);
+    boolean isNewDraft = !r.data().getBaseFile().exists();
+    java.util.function.Supplier<String> buildDraftJson = () -> {
+      try {
+        JSONObject o = new JSONObject()
+            .put("recipeId", r.dir.getName())
+            .put("isNew", isNewDraft)
+            .put("kind", r.kind)
+            .put("url", r.url)
+            .put("title", name.getText().toString())
+            .put("category", r.category)
+            .put("tag", tag.getText().toString())
+            .put("text", body.getText().toString())
+            .put("images", new JSONArray(r.images))
+            .put("childKey", key);
+        if (tip && tipPointsRef[0] != null) o.put("tipPoints", rowsToJson(tipPointsRef[0]));
+        if (!tip && foods.containsKey(key)) o.put("foods", rowsToJson(foods.get(key)));
+        if (!tip && steps.containsKey(key)) o.put("steps", rowsToJson(steps.get(key)));
+        return o.toString();
+      } catch (Exception e) { return ""; }
+    };
+    String initialDraftJson = buildDraftJson.get();
+    saveDraftSnapshot = () -> {
+      if (draft != r) return;
+      String cur = buildDraftJson.get();
+      if (cur.isEmpty()) return;
+      boolean hasContent = !name.getText().toString().trim().isEmpty()
+          || !body.getText().toString().trim().isEmpty()
+          || !tag.getText().toString().trim().isEmpty()
+          || !r.category.isEmpty() || !r.images.isEmpty() || !r.url.isEmpty()
+          || (tip ? tipPointsRef[0] != null : (foods.containsKey(key) || steps.containsKey(key)));
+      if (isNewDraft && !hasContent) return;
+      if (isNewDraft || !cur.equals(initialDraftJson))
+        draftPrefs().edit().putString(KEY_DRAFT, cur).apply();
+    };
     selectTab.accept(0);
     refresh();
   }
@@ -4116,80 +4063,16 @@ public class Main extends Activity {
     if (theme == next) return;
     theme = next;
     theme.save(this);
-    theme.applyWindow(getWindow());
+    UiKit.applyWindow(getWindow(), theme);
     settingsPage();
   }
 
   private LinearLayout themeCard(LinearLayout row, Theme t) {
-    boolean on = theme == t;
-    LinearLayout card = box(row, false);
-    grow(card);
-    pad(card, 10, 10);
-    card.setBackground(theme.ripple(theme.surface, dp(14),
-        on ? theme.accent : theme.border, dp(on ? 2 : 1)));
-    card.setElevation(dp(on ? 3 : 1));
-    LinearLayout preview = box(card, false);
-    preview.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(74)));
-    pad(preview, 8, 8);
-    GradientDrawable bg = new GradientDrawable(
-        GradientDrawable.Orientation.TOP_BOTTOM, new int[] {t.bg, t.bgBottom});
-    bg.setCornerRadius(dp(9));
-    bg.setStroke(dp(1), t.border);
-    preview.setBackground(bg);
-    LinearLayout top = box(preview, true);
-    View titleBar = new View(this);
-    titleBar.setBackground(t.shape(t.ink, dp(4), 0, 0));
-    top.addView(titleBar, new LinearLayout.LayoutParams(0, dp(7), 1));
-    top.addView(new Space(this), dp(14), 1);
-    View dot = new View(this);
-    dot.setBackground(t.shape(t.accent, dp(4), 0, 0));
-    top.addView(dot, dp(8), dp(8));
-    gap(preview, 7);
-    LinearLayout cols = box(preview, true);
-    for (int i = 0; i < 2; i++) {
-      if (i > 0) cols.addView(new Space(this), dp(5), 1);
-      View thumb = new View(this);
-      thumb.setBackground(t.shape(i == 0 ? t.surfaceAlt : t.placeholderBg, dp(5), t.border, dp(1)));
-      cols.addView(thumb, new LinearLayout.LayoutParams(0, dp(26), 1));
-    }
-    gap(preview, 7);
-    LinearLayout btns = box(preview, true);
-    View mainBtn = new View(this);
-    mainBtn.setBackground(t.shape(t.accent, dp(5), 0, 0));
-    btns.addView(mainBtn, dp(44), dp(9));
-    btns.addView(new Space(this), dp(5), 1);
-    View softBtn = new View(this);
-    softBtn.setBackground(t.shape(t.accentSoft, dp(5), t.border, dp(1)));
-    btns.addView(softBtn, dp(28), dp(9));
-    gap(card, 8);
-    LinearLayout titleRow = box(card, true);
-    TextView name = label(titleRow, t.name, 15, theme.ink);
-    name.setTypeface(Typeface.DEFAULT_BOLD);
-    grow(name);
-    if (on) {
-      TextView badge = label(titleRow, "当前", 11, theme.onAccent);
-      badge.setTypeface(Typeface.DEFAULT_BOLD);
-      pad(badge, 6, 2);
-      bg(badge, theme.accent, 8);
-    }
-    TextView sub = label(card, t.desc, 12, theme.muted);
-    sub.setSingleLine();
-    sub.setEllipsize(TextUtils.TruncateAt.END);
-    card.setOnClickListener(v -> applyTheme(t));
-    return card;
+    return UiKit.themeCard(theme, row, t, () -> applyTheme(t));
   }
 
   private void settingsRow(LinearLayout group, String title, String desc, Runnable click) {
-    LinearLayout row = box(group, true);
-    pad(row, 4, 12);
-    row.setBackground(theme.ripple(Color.TRANSPARENT, dp(10), 0, 0));
-    LinearLayout text = box(row, false);
-    grow(text);
-    TextView heading = label(text, title, 16, theme.ink);
-    heading.setTypeface(Typeface.DEFAULT_BOLD);
-    label(text, desc, 13, theme.muted);
-    label(row, "  ›", 20, theme.muted);
-    row.setOnClickListener(v -> click.run());
+    UiKit.settingsRow(theme, group, title, desc, click);
   }
 
   private String versionName() {
@@ -5392,6 +5275,12 @@ public class Main extends Activity {
     });
   }
 
+  private static boolean isTrainingZip(String name) {
+    if (name == null) return false;
+    String low = name.trim().toLowerCase(Locale.ROOT);
+    return low.startsWith("recipe-training-") || low.startsWith("training-") || low.startsWith("菜谱训练数据");
+  }
+
   private List<BackupItem> loadLocalBackups() {
     LinkedHashMap<String, BackupItem> map = new LinkedHashMap<>();
     if (Build.VERSION.SDK_INT >= 29) {
@@ -5404,7 +5293,7 @@ public class Main extends Activity {
           Uri u = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0));
           String n = c.getString(1);
           long size = c.getLong(2), mod = c.getLong(3) * 1000L;
-          if (n != null && !n.isEmpty()) map.put(u.toString(), new BackupItem(u, n, size, mod));
+          if (n != null && !n.isEmpty() && !isTrainingZip(n)) map.put(u.toString(), new BackupItem(u, n, size, mod));
         }
       } catch (Exception ignored) {}
     }
@@ -5423,6 +5312,7 @@ public class Main extends Activity {
           if (size <= 0 && afd.getLength() > 0) size = afd.getLength();
         } catch (Exception e) { continue; }
         String n = queryMeta(u, o.optString("name", "菜谱备份.zip"))[0];
+        if (isTrainingZip(n)) continue;
         map.put(us, new BackupItem(u, n, size, time));
       }
     } catch (Exception ignored) {}
@@ -5470,34 +5360,45 @@ public class Main extends Activity {
     return String.format(Locale.CHINA, "%.1f MB", bytes / 1048576.0);
   }
 
+  private void clearBackupCache(File target) {
+    if (target == null) return;
+    if (pendingBackupCache == target) pendingBackupCache = null;
+    Backup.deleteQuietly(target);
+  }
+
   private void runScan(Uri uri) {
+    clearBackupCache(pendingBackupCache);
     runBusy("正在校验备份文件…", "无法恢复", true, p -> {
-      try (InputStream in = getContentResolver().openInputStream(uri)) {
-        Backup.Scan scan = Backup.scan(in, root);
-        return () -> confirmRestore(uri, scan);
+      File cached = Backup.copyToCache(getContentResolver(), uri, getCacheDir());
+      pendingBackupCache = cached;
+      try {
+        Backup.Scan scan = Backup.scan(cached, root);
+        return () -> confirmRestore(cached, scan);
+      } catch (Exception e) {
+        clearBackupCache(cached);
+        throw e;
       }
     });
   }
 
-  private void confirmRestore(Uri uri, Backup.Scan scan) {
+  private void confirmRestore(File cached, Backup.Scan scan) {
     int total = scan.entries.size();
     String msg = "共发现 " + total + " 道菜谱（新增 " + scan.newCount + " 道，本机已有 " + scan.dupCount + " 道）";
-    AlertDialog.Builder b = theme.dialog(this).setTitle("确认恢复").setMessage(msg).setNegativeButton("取消", null);
-    if (scan.dupCount == 0) b.setPositiveButton("导入全部（" + scan.newCount + " 道）", (d, w) -> runRestore(uri, scan, false));
+    boolean[] started = {false};
+    AlertDialog.Builder b = theme.dialog(this).setTitle("确认恢复").setMessage(msg).setNegativeButton("取消", null)
+        .setOnDismissListener(d -> { if (!started[0]) clearBackupCache(cached); });
+    if (scan.dupCount == 0) b.setPositiveButton("导入全部（" + scan.newCount + " 道）", (d, w) -> { started[0] = true; runRestore(cached, scan, false); });
     else if (scan.newCount > 0) {
-      b.setPositiveButton("仅导入新增（" + scan.newCount + " 道）", (d, w) -> runRestore(uri, scan, false));
-      b.setNeutralButton("全部导入并覆盖重复（" + total + " 道）", (d, w) -> runRestore(uri, scan, true));
-    } else b.setPositiveButton("覆盖本机已有（" + scan.dupCount + " 道）", (d, w) -> runRestore(uri, scan, true));
+      b.setPositiveButton("仅导入新增（" + scan.newCount + " 道）", (d, w) -> { started[0] = true; runRestore(cached, scan, false); });
+      b.setNeutralButton("全部导入并覆盖重复（" + total + " 道）", (d, w) -> { started[0] = true; runRestore(cached, scan, true); });
+    } else b.setPositiveButton("覆盖本机已有（" + scan.dupCount + " 道）", (d, w) -> { started[0] = true; runRestore(cached, scan, true); });
     b.show();
   }
 
-  private void runRestore(Uri uri, Backup.Scan scan, boolean overwrite) {
+  private void runRestore(File cached, Backup.Scan scan, boolean overwrite) {
     runBusy("正在恢复菜谱…", "恢复失败", true, p -> {
-      InputStream in;
-      try { in = getContentResolver().openInputStream(uri); }
-      catch (Exception e) { throw new IOException("无法再次读取所选文件，请重新选择"); }
-      try (InputStream s = in) {
-        Backup.Result res = Backup.restore(s, root, scan, overwrite, (d, t) -> runOnUiThread(() -> {
+      try {
+        Backup.Result res = Backup.restore(cached, root, scan, overwrite, (d, t) -> runOnUiThread(() -> {
           if (!isDestroyed()) p.setMessage("正在恢复菜谱  " + d + " / " + t);
         }));
         return () -> {
@@ -5506,6 +5407,8 @@ public class Main extends Activity {
           home();
           say("恢复完成：新增 " + res.added + " 道，覆盖 " + res.overwritten + " 道，跳过 " + res.skipped + " 道");
         };
+      } finally {
+        clearBackupCache(cached);
       }
     });
   }

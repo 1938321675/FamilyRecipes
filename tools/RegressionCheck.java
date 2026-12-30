@@ -311,6 +311,7 @@ public class RegressionCheck {
     checkCookingOcrFix();
     checkFoodModelAndLearning(args.length > 1 ? Paths.get(args[1]) : null);
     checkCloudAndAuth();
+    checkImportResilience();
     System.out.printf("REGRESSION RESULT: PASS=%d FAIL=%d%n", passed, failed);
     if (failed > 0) System.exit(1);
   }
@@ -768,5 +769,153 @@ public class RegressionCheck {
     expectThrows(IOException.class, () -> LearningCloud.request("DELETE", "/contents/a", null, "tok", 1024, null), "request 拒绝非法方法");
     for (String p : new String[] {"../other", "://evil.com", "/contents/@x", "contents/no-slash", "/contents/a\\b"})
       expectThrows(IOException.class, () -> LearningCloud.request("GET", p, null, "tok", 1024, null), "request 拒绝非法路径[" + p + "]");
+  }
+
+  static void expectIoMessage(ThrowingRun fn, String mustContain, String label) {
+    try {
+      fn.run();
+      check(false, label, "expected IOException containing [" + mustContain + "]");
+    } catch (IOException e) {
+      String msg = e.getMessage();
+      check(msg != null && msg.contains(mustContain), label, "actual=[" + msg + "]");
+    } catch (Throwable t) {
+      check(false, label, "unexpected " + t.getClass().getSimpleName() + ": " + t.getMessage());
+    }
+  }
+
+  static void checkImportResilience() throws Exception {
+    // 1. 先贴士后做法
+    String tipFirst = "小贴士：鸡胸肉提前用清水浸泡去腥更嫩\n食材：鸡胸肉 200g、青椒 1个\n做法：\n1. 鸡胸肉切丁加生抽腌制10分钟\n2. 热锅下油翻炒鸡丁和青椒至熟出锅";
+    Import.Detail dTipFirst = Import.detail("青椒鸡丁", tipFirst, Collections.emptyList());
+    check(dTipFirst.foods.size() == 2 && dTipFirst.steps.size() == 2 && dTipFirst.tips.contains("浸泡去腥"),
+        "先贴士后做法保留食材步骤与贴士", "foods=" + dTipFirst.foods.size() + " steps=" + dTipFirst.steps.size() + " tips=" + dTipFirst.tips);
+
+    // 2. 多段步骤标题 + 分段重编号
+    String multiSec = "食材：排骨 500g、蒜末 20g\n一、腌制步骤\n1. 排骨洗净加盐和料酒抓匀腌20分钟\n2. 裹上一层薄淀粉备用\n二、炒制做法\n1. 热锅下油煎排骨至两面金黄\n2. 下蒜末大火翻炒均匀出锅";
+    Import.Detail dMultiSec = Import.detail("蒜香排骨", multiSec, Collections.emptyList());
+    check(dMultiSec.foods.size() == 2 && dMultiSec.steps.size() == 4,
+        "多段步骤标题与分段重编号全保留", "foods=" + dMultiSec.foods.size() + " steps=" + dMultiSec.steps.size());
+
+    // 3. 步骤跳号兼容 + 普通数字正文防误判
+    String jumpText = "食材：土豆 2个、青椒 1个\n做法：\n1. 土豆去皮切丝泡水洗去淀粉\n2. 热锅倒油爆香蒜末下土豆丝翻炒\n4. 加青椒丝和少许盐翻炒均匀出锅";
+    Import.Detail dJump = Import.detail("青椒土豆丝", jumpText, Collections.emptyList());
+    check(dJump.steps.size() == 3, "步骤跳号(1,2,4)正常保留3步", "steps=" + dJump.steps.size());
+    check(Import.cooking("1. 今天天气不错\n2. 下午去公园散步\n4. 晚上看了一部电影").isEmpty(),
+        "无动作词跳号数字正文不误判为步骤", "");
+    check(Import.cooking("1. 我喜欢吃苹果\n3. 偶尔放一点蜂蜜\n5. 周末一起出去玩").isEmpty(),
+        "动作词稀疏的跳号正文不误判为步骤", "");
+
+    // 4. 步骤之间穿插料汁
+    String midSauce = "食材：鸡腿肉 300g\n做法：\n1. 鸡腿肉切块冷水焯水沥干\n料汁：生抽 2勺、老抽 1勺、蚝油 1勺、白糖 半勺\n2. 热锅倒油炒香鸡块\n3. 倒入料汁焖煮10分钟收汁出锅";
+    Import.Detail dSauce = Import.detail("焖鸡腿", midSauce, Collections.emptyList());
+    Set<String> sauceFoods = new HashSet<>();
+    for (String[] f : dSauce.foods) sauceFoods.add(f[1]);
+    check(dSauce.steps.size() == 3 && sauceFoods.contains("鸡腿肉") && sauceFoods.contains("生抽") && sauceFoods.contains("蚝油"),
+        "步骤穿插料汁保留料汁食材与全部步骤", "foods=" + sauceFoods + " steps=" + dSauce.steps.size());
+
+    // 5. 非合集表述不误判多菜
+    check(Import.dishCount("白灼虾的2种吃法") == 0 && Import.dishCount("最爱的两款家常菜之一") == 0
+        && Import.dishCount("红烧排骨两种做法对比") == 0 && Import.dishCount("家常豆腐两种吃法都香") == 0,
+        "非合集单菜表述 dishCount 为 0", "");
+    check(Import.dishCount("鱿鱼的12种吃法，鲜香又下饭") == 12 && Import.dishCount("6款秋冬暖胃汤") == 6
+        && Import.dishCount("8道家常菜") == 8, "真实合集 dishCount 保持准确", "");
+    Import.Detail dTwoWays = Import.detail("土豆的2种吃法，外酥里嫩",
+        "这道菜有2种吃法，拌面也很香\n食材：土豆 2个、葱花 适量\n做法：\n1. 土豆切块蒸熟压泥\n2. 下锅小火煎至金黄撒葱花出锅",
+        Collections.emptyList());
+    check(!dTwoWays.empty() && dTwoWays.foods.size() == 2 && dTwoWays.steps.size() == 2,
+        "含2种吃法文案仍正常走单菜结构化解析", "foods=" + dTwoWays.foods.size() + " steps=" + dTwoWays.steps.size());
+
+    // 6. 多图容错：photoDishes 额外结尾图与跨图续页 + organizePhotos 首行不一致保留前图
+    List<String> extraImgs = Arrays.asList("c", "p1", "p2", "p3", "tail");
+    Map<String, String> extraRead = new LinkedHashMap<>();
+    extraRead.put("c", "3道下饭菜");
+    extraRead.put("p1", "番茄炒蛋\n食材：番茄2个、鸡蛋3个\n1. 炒鸡蛋盛出\n2. 炒番茄合炒出锅");
+    extraRead.put("p2", "青椒肉丝\n食材：瘦肉200g、青椒2个\n1. 肉丝腌制翻炒出锅");
+    extraRead.put("p3", "蒜蓉西兰花\n食材：西兰花1颗、蒜3瓣\n1. 焯水后下蒜末翻炒出锅");
+    extraRead.put("tail", "点赞收藏关注我，每天分享家常美食");
+    List<String[]> extraDishes = Import.photoDishes("3道下饭菜", "", extraImgs, extraRead);
+    check(extraDishes.size() == 3 && "番茄炒蛋".equals(extraDishes.get(0)[0]) && "蒜蓉西兰花".equals(extraDishes.get(2)[0]),
+        "photoDishes 容忍额外结尾图不返回空", "size=" + extraDishes.size());
+
+    List<String> spanImgs = Arrays.asList("c", "p1a", "p1b", "p2");
+    Map<String, String> spanRead = new LinkedHashMap<>();
+    spanRead.put("c", "2道快手菜");
+    spanRead.put("p1a", "番茄炒蛋\n食材：番茄2个、鸡蛋3个\n1. 鸡蛋打散热锅炒熟盛出");
+    spanRead.put("p1b", "2. 番茄炒出汁倒回鸡蛋翻炒出锅");
+    spanRead.put("p2", "手撕包菜\n食材：包菜半颗\n1. 大火快炒包菜淋陈醋出锅");
+    List<String[]> spanDishes = Import.photoDishes("2道快手菜", "", spanImgs, spanRead);
+    check(spanDishes.size() == 2 && spanDishes.get(0)[1].contains("倒回鸡蛋") && "手撕包菜".equals(spanDishes.get(1)[0]),
+        "photoDishes 容忍单菜跨图续页并合并正文", "size=" + spanDishes.size());
+
+    Import.Detail dKeepPrev = Import.detail("葱爆肉丝", "", Arrays.asList(
+        "葱爆肉丝\n食材：瘦肉 200g、大葱 1根\n做法：\n1. 肉丝加生抽抓匀腌制\n2. 热锅爆香大葱炒熟肉丝出锅",
+        "红烧茄子\n食材：茄子 2根\n做法：\n1. 茄子切块煎软"));
+    check(!dKeepPrev.empty() && dKeepPrev.foods.size() == 2 && dKeepPrev.steps.size() == 2,
+        "organizePhotos 后续图菜名不一致时不丢弃前图", "foods=" + dKeepPrev.foods.size() + " steps=" + dKeepPrev.steps.size());
+
+    // 7. 大小写十六进制 ID 识别
+    eq(Import.parseId("www.xiaohongshu.com", "/explore/65AbCdEf1234567890aBcDeF"),
+        "xhs:65AbCdEf1234567890aBcDeF", "parseId 支持大小写十六进制小红书 ID");
+    eq(Import.parseId("www.iesdouyin.com", "/share/video/7345678901234567890/"),
+        "dy:7345678901234567890", "parseId 识别抖音分享视频 ID");
+
+    // 8. 小红书 noteId 隔离防串数据 + 回退全局
+    Import xhsIso = new Import();
+    xhsIso.id = "xhs:65AbCdEf1234567890aBcDeF";
+    xhsIso.parsePage("<html><title>小红书</title><script>window.__INITIAL_STATE__={"
+        + "\"feed\":[{\"note\":{\"noteId\":\"aaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"干扰推荐菜\",\"desc\":\"干扰正文\","
+        + "\"imageList\":[{\"urlDefault\":\"https://sns-webpic.xhscdn.com/wrong.jpg\"}]}}],"
+        + "\"note\":{\"noteDetailMap\":{\"65abcdef1234567890abcdef\":{\"note\":{\"noteId\":\"65abcdef1234567890abcdef\","
+        + "\"title\":\"番茄炒蛋\",\"desc\":\"家常番茄炒蛋[话题]\",\"imageList\":[{\"urlDefault\":\"https://sns-webpic.xhscdn.com/right.jpg\"}]}}}}}</script></html>");
+    check("番茄炒蛋".equals(xhsIso.title) && "家常番茄炒蛋".equals(xhsIso.text)
+        && xhsIso.photos.equals(Collections.singletonList("https://sns-webpic.xhscdn.com/right.jpg")),
+        "小红书图文按 noteId 隔离防串前缀推荐数据", xhsIso.title + "|" + xhsIso.photos);
+
+    // 9. 小红书视频 backupUrls 与 h265 回退 + 下载失败清理半截文件
+    Import xhsVid = new Import();
+    xhsVid.id = "xhs:65abcdef1234567890abcdef";
+    xhsVid.parsePage("{\"note\":{\"noteId\":\"65abcdef1234567890abcdef\",\"type\":\"video\",\"title\":\"清蒸鲈鱼\",\"desc\":\"清蒸鲈鱼教程\","
+        + "\"video\":{\"media\":{\"stream\":{"
+        + "\"h264\":[{\"format\":\"mp4\",\"masterUrl\":\"\",\"backupUrls\":[\"http://v.xhscdn.com/b1.mp4\"]}],"
+        + "\"h265\":[{\"format\":\"mp4\",\"masterUrl\":\"http://v.xhscdn.com/h265.mp4\",\"backupUrls\":[\"https://v.xhscdn.com/h265b.mp4\"]}]}}}}}");
+    check(xhsVid.video && xhsVid.videoCandidates().equals(Arrays.asList(
+        "https://v.xhscdn.com/b1.mp4", "https://v.xhscdn.com/h265.mp4", "https://v.xhscdn.com/h265b.mp4")),
+        "小红书视频收集 backupUrls 与 h265 备用流", xhsVid.videoCandidates().toString());
+    Import badVid = new Import();
+    badVid.id = "xhs:65abcdef1234567890abcdef";
+    badVid.parsePage("{\"note\":{\"noteId\":\"65abcdef1234567890abcdef\",\"type\":\"video\",\"title\":\"清蒸鲈鱼\","
+        + "\"video\":{\"media\":{\"stream\":{\"h264\":[{\"format\":\"mp4\",\"masterUrl\":\"https://evil.example.com/a.mp4\"}]}}}}}");
+    File tmpVid = Files.createTempFile("fr-vid-fail-", ".mp4").toFile();
+    Files.write(tmpVid.toPath(), new byte[] {1, 2, 3, 4});
+    expectIoMessage(() -> badVid.downloadVideo(tmpVid, () -> false, s -> {}), "白名单", "downloadVideo 拒绝非白名单视频域名");
+    check(!tmpVid.exists(), "downloadVideo 失败时清理半截临时文件", tmpVid.getAbsolutePath());
+
+    // 10. 抖音 aweme 边界隔离 + 抖音视频可读中文提示
+    Import dyVid = new Import();
+    dyVid.id = "dy:7345678901234567890";
+    expectIoMessage(() -> dyVid.parsePage("{\"aweme_detail\":{\"aweme_id\":\"7345678901234567890\",\"desc\":\"红烧肉教学\",\"images\":null,"
+        + "\"video\":{\"play_addr\":{\"url_list\":[\"https://v.douyinvod.com/a.mp4\"]}}},"
+        + "\"recommend\":[{\"aweme_id\":\"9999999999999999999\",\"images\":[{\"url_list\":[\"https://p3.douyinpic.com/rec.jpg\"]}]}]}"),
+        "暂不支持直接导入抖音视频链接", "抖音视频不串抓推荐图且抛出可读中文提示");
+    Import dyPic = new Import();
+    dyPic.id = "dy:7345678901234567890";
+    dyPic.parsePage("{\"recommend\":[{\"aweme_id\":\"1111111111111111111\",\"desc\":\"干扰菜\",\"images\":[{\"url_list\":[\"https://p3.douyinpic.com/wrong.jpg\"]}]}],"
+        + "\"aweme_detail\":{\"aweme_id\":\"7345678901234567890\",\"desc\":\"蒜蓉西兰花 #家常菜\",\"images\":[{\"url_list\":[\"https://p3.douyinpic.com/right.jpg\"]}]}}");
+    check("蒜蓉西兰花".equals(dyPic.title) && dyPic.photos.equals(Collections.singletonList("https://p3.douyinpic.com/right.jpg")),
+        "抖音图文按 aweme 边界精准提取不串抓", dyPic.title + "|" + dyPic.photos);
+
+    // 11. 细分网络与拦截报错
+    expectIoMessage(() -> Import.connect(new java.net.URL("https://evil.example.com/x"), false), "白名单", "connect 非白名单域名可读报错");
+    expectIoMessage(() -> Import.connect(new java.net.URL("http://www.xiaohongshu.com/explore/1234567890ab"), true), "HTTPS", "connect 非 HTTPS 可读报错");
+    check(Import.httpError(403).getMessage().contains("限流") && Import.httpError(429).getMessage().contains("限流"),
+        "httpError 403/429 返回限流提示", Import.httpError(429).getMessage());
+    Import blocked = new Import();
+    blocked.id = "xhs:65abcdef1234567890abcdef";
+    expectIoMessage(() -> blocked.parsePage("<html><title>安全限制 - 小红书</title><body>访问过于频繁，请完成安全验证</body></html>"),
+        "安全限制", "安全限制拦截页抛出可读中文提示");
+    Import loginWall = new Import();
+    loginWall.id = "xhs:65abcdef1234567890abcdef";
+    expectIoMessage(() -> loginWall.parsePage("<html><title>登录 - 小红书</title><body>请先登录后查看完整内容</body></html>"),
+        "登录", "登录墙页面抛出可读中文提示");
   }
 }

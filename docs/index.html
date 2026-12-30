@@ -471,7 +471,7 @@
       function safeUrls(list) {
         if (!Array.isArray(list)) return [];
         return list.filter(function (u) {
-          return typeof u === 'string' && /^https?:\/\//i.test(u.trim());
+          return typeof u === 'string' && /^https:\/\//i.test(u.trim());
         }).map(function (u) {
           return u.trim();
         });

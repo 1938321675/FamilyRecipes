@@ -13,6 +13,7 @@ final class Import {
   final List<String> photos = new ArrayList<>();
   boolean video;
   private String videoUrl = "";
+  private final List<String> videoUrls = new ArrayList<>();
 
   static String link(String s) {
     Matcher m = Pattern.compile("https?://[a-zA-Z0-9./_?&=%+~:#@!-]+").matcher(s);
@@ -48,23 +49,48 @@ final class Import {
       byte[] buf = new byte[16384];
       int n;
       while ((n = in.read(buf)) != -1) {
-        if (Thread.currentThread().isInterrupted() || out.size() + n > limit)
-          throw new IOException();
+        if (Thread.currentThread().isInterrupted()) throw new IOException("请求已取消");
+        if (out.size() + n > limit) throw new IOException("页面或文件大小超出限制");
         out.write(buf, 0, n);
       }
       return out.toByteArray();
     }
   }
 
-  private static HttpURLConnection connect(URL u, boolean allowed) throws IOException {
-    if (!allowed || !u.getProtocol().equals("https") || u.getUserInfo() != null
-        || u.getPort() != -1 || !u.getHost().matches("[a-zA-Z0-9.-]+")) throw new IOException();
+  static HttpURLConnection connect(URL u, boolean allowed) throws IOException {
+    if (!allowed) throw new IOException("不支持或不在白名单内的域名：" + u.getHost());
+    if (!"https".equals(u.getProtocol())) throw new IOException("仅支持 HTTPS 安全链接");
+    if (u.getUserInfo() != null || u.getPort() != -1 || !u.getHost().matches("[a-zA-Z0-9.-]+"))
+      throw new IOException("链接地址格式不受支持");
     HttpURLConnection c = (HttpURLConnection) u.openConnection();
     c.setConnectTimeout(9000);
     c.setReadTimeout(14000);
     c.setInstanceFollowRedirects(false);
     c.setRequestProperty("User-Agent", "FamilyRecipes/1.0 (Android)");
     return c;
+  }
+
+  private static final Pattern PAGE_ID =
+      Pattern.compile("/(?:item|explore|note|slides|video)/([a-fA-F0-9]{12,32})(?:/|$)");
+  private static final Pattern BLOCKED_PAGE = Pattern.compile(
+      "安全限制|访问异常|访问过于频繁|请先登录|登录后查看|扫码登录|滑块验证|人机验证|访问受限|暂时无法浏览|笔记不见了|verifyCenter|captcha",
+      Pattern.CASE_INSENSITIVE);
+  private static final Pattern BLOCKED_TITLE = Pattern.compile(
+      "登录|安全限制|访问异常|验证码|访问受限|页面不存在|无法访问");
+
+  static String parseId(String host, String path) {
+    if (host == null || path == null) return "";
+    Matcher key = PAGE_ID.matcher(path);
+    if (!key.find()) return "";
+    String h = host.toLowerCase(Locale.ROOT);
+    return (h.endsWith("douyin.com") ? "dy:" : "xhs:") + key.group(1);
+  }
+
+  static IOException httpError(int code) {
+    if (code == 403 || code == 429)
+      return new IOException("平台访问受限或触发限流（HTTP " + code + "），请稍后再试");
+    if (code == 404) return new IOException("分享页面不存在或已被删除（HTTP 404）");
+    return new IOException("页面请求失败（HTTP " + code + "）");
   }
 
   byte[] get(String address, boolean photo) throws Exception {
@@ -85,24 +111,23 @@ final class Import {
       HttpURLConnection c = connect(u, ok);
       try {
         int code = c.getResponseCode();
-
         if (code >= 300 && code < 400) {
-          u = new URL(u, c.getHeaderField("Location"));
+          String loc = c.getHeaderField("Location");
+          if (loc == null || loc.trim().isEmpty()) throw new IOException("页面跳转缺少重定向地址");
+          u = new URL(u, loc.trim());
           continue;
         }
-        if (code != 200) throw new IOException();
+        if (code != 200) throw httpError(code);
         if (!photo) {
-          Matcher key =
-              Pattern.compile("/(?:item|explore|note|slides|video)/([a-f0-9]{12,32})(?:/|$)")
-                  .matcher(u.getPath());
-          if (key.find()) id = (h.endsWith("douyin.com") ? "dy:" : "xhs:") + key.group(1);
+          String parsed = parseId(h, u.getPath());
+          if (!parsed.isEmpty()) id = parsed;
         }
         return read(c.getInputStream(), photo ? 12582912 : 6291456);
       } finally {
         c.disconnect();
       }
     }
-    throw new IOException();
+    throw new IOException("页面重定向次数过多");
   }
 
   static String value(String html, String key) throws Exception {
@@ -111,125 +136,233 @@ final class Import {
     return new JSONTokener(html.substring(m.end() - 1)).nextValue().toString();
   }
 
-  void load(String url) throws Exception {
-    source = url;
-    String s = new String(get(url, false), "UTF-8");
-    if (id.startsWith("dy:")) {
-      Matcher a =
-          Pattern.compile("\"(?:aweme_id|awemeId)\"\\s*:\\s*\"?" + id.substring(3)).matcher(s);
-      if (!a.find()) throw new IOException();
-      s = s.substring(a.start());
-      text = value(s, "desc");
-      title = text.split("[#\\n]", 2)[0].trim();
-    } else {
-      if (!id.startsWith("xhs:")) throw new IOException();
-      Matcher t = Pattern.compile("<title[^>]*>([^<]+)</title>").matcher(s);
-      if (t.find()) title = t.group(1).replaceFirst("\\s*-\\s*(小红书|rednote)$", "").trim();
-      if (title.isEmpty() || title.equals("小红书") || title.equalsIgnoreCase("rednote"))
-        title = value(s, "title");
-      text = value(s, "desc").replace("[话题]", "");
-      if (loadVideo(s)) return;
-    }
-    boolean dy = id.startsWith("dy:");
-    Matcher list =
-        Pattern.compile(dy ? "\"images\"\\s*:\\s*\\[" : "\"imageList\"\\s*:\\s*\\[").matcher(s);
-    if (!list.find()) throw new IOException();
-    JSONArray arr = (JSONArray) new JSONTokener(s.substring(list.end() - 1)).nextValue();
-    for (int i = 0; i < arr.length() && i < 40; i++) {
-      JSONObject item = arr.getJSONObject(i);
-      JSONArray choices = item.optJSONArray("url_list");
-      if (choices == null) choices = item.optJSONArray("urlList");
-      photos.add(
-          dy
-              ? (choices == null ? "" : choices.optString(0))
-              : item.optString("urlDefault", item.optString("url")));
-    }
-    if (photos.isEmpty() || title.contains("登录")) throw new IOException();
-    if (title.isEmpty()) title = "图文菜谱";
-  }
-
-  private boolean loadVideo(String html) throws Exception {
-    if (!Pattern.compile("\"type\"\\s*:\\s*\"video\"").matcher(html).find()) return false;
-    // 分享页也可能包含推荐视频，只读取当前笔记。
-    Matcher m = Pattern.compile("\"(?:noteData|note)\"\\s*:\\s*\\{").matcher(html);
-    while (m.find()) {
-      JSONObject note = (JSONObject) new JSONTokener(html.substring(m.end() - 1)).nextValue();
-      if (!id.substring(4).equals(note.optString("noteId", note.optString("noteID")))) continue;
-      if (!"video".equals(note.optString("type"))) return false;
-      video = true;
-      text = note.optString("desc", text).replace("[话题]", "");
-      String name = note.optString("title", title).trim();
-      if (name.isEmpty()) name = text.split("[丨|｜，。！!#\\n]", 2)[0].trim();
-      title = shortName(name, text);
-      if (title.isEmpty()) title = name.isEmpty() || name.length() > 20 ? "视频菜谱" : name;
-      JSONObject stream = note.optJSONObject("video");
-      if (stream != null) stream = stream.optJSONObject("media");
-      if (stream != null) stream = stream.optJSONObject("stream");
-      JSONArray tracks = stream == null ? null : stream.optJSONArray("h264");
-      for (int i = 0; tracks != null && i < tracks.length(); i++) {
-        JSONObject track = tracks.optJSONObject(i);
-        if (track == null || !"mp4".equalsIgnoreCase(track.optString("format", "mp4"))) continue;
-        videoUrl = track.optString("masterUrl").replaceFirst("^http:", "https:");
-        if (!videoUrl.isEmpty()) break;
-      }
-      return true;
-    }
+  private static boolean hasMatchingId(JSONObject obj, String targetId) {
+    for (String k : new String[] {"aweme_id", "awemeId", "noteId", "noteID"})
+      if (targetId.equalsIgnoreCase(obj.optString(k))) return true;
     return false;
   }
 
+  private static JSONObject findJsonById(String html, String keyRegex, String targetId) {
+    Matcher m = Pattern.compile("\"(?:" + keyRegex + ")\"\\s*:\\s*\"?" + Pattern.quote(targetId) + "(?=[\",}\\s])",
+        Pattern.CASE_INSENSITIVE).matcher(html);
+    JSONObject fallback = null;
+    while (m.find()) {
+      int pos = m.start(), depth = 0, tried = 0;
+      for (int i = pos - 1; i >= 0 && pos - i <= 16384 && tried < 6; i--) {
+        char ch = html.charAt(i);
+        if (ch == '}') depth++;
+        else if (ch == '{') {
+          if (depth > 0) { depth--; continue; }
+          tried++;
+          try {
+            Object v = new JSONTokener(html.substring(i)).nextValue();
+            if (v instanceof JSONObject && hasMatchingId((JSONObject) v, targetId)) {
+              JSONObject obj = (JSONObject) v;
+              if (obj.has("images") || obj.has("imageList") || obj.has("video") || obj.has("desc")) return obj;
+              if (fallback == null) fallback = obj;
+              break;
+            }
+          } catch (Exception ignored) {}
+        }
+      }
+    }
+    return fallback;
+  }
+
+  private static JSONObject findXhsNote(String html, String noteId) {
+    Matcher m = Pattern.compile("\"(?:noteData|note)\"\\s*:\\s*\\{").matcher(html);
+    while (m.find()) {
+      try {
+        Object v = new JSONTokener(html.substring(m.end() - 1)).nextValue();
+        if (!(v instanceof JSONObject)) continue;
+        JSONObject note = (JSONObject) v;
+        if (!hasMatchingId(note, noteId) && note.optJSONObject("note") != null) note = note.optJSONObject("note");
+        if (note != null && hasMatchingId(note, noteId)) return note;
+      } catch (Exception ignored) {}
+    }
+    return findJsonById(html, "noteId|noteID", noteId);
+  }
+
+  private static IOException blockedOrError(String pageTitle, String title, String html, String fallback) {
+    String head = (pageTitle == null ? "" : pageTitle) + "\n" + (title == null ? "" : title);
+    if (head.contains("登录") || (BLOCKED_PAGE.matcher(html).find() && html.contains("登录")))
+      return new IOException("页面需要登录后查看，暂时无法直接导入");
+    if (BLOCKED_TITLE.matcher(head).find() || BLOCKED_PAGE.matcher(html).find())
+      return new IOException("触发平台安全限制或访问异常，请稍后重试");
+    return new IOException(fallback);
+  }
+
+  private void addPhotos(JSONArray arr, boolean dy) {
+    for (int i = 0; arr != null && i < arr.length() && photos.size() < 40; i++) {
+      JSONObject item = arr.optJSONObject(i);
+      if (item == null) continue;
+      JSONArray choices = dy ? item.optJSONArray("url_list") : null;
+      if (dy && choices == null) choices = item.optJSONArray("urlList");
+      String u = dy ? (choices == null ? "" : choices.optString(0))
+          : item.optString("urlDefault", item.optString("url"));
+      if (!u.trim().isEmpty()) photos.add(u.trim());
+    }
+  }
+
+  void load(String url) throws Exception {
+    source = url;
+    parsePage(new String(get(url, false), "UTF-8"));
+  }
+
+  void parsePage(String s) throws Exception {
+    String pageTitle = "";
+    Matcher t = Pattern.compile("<title[^>]*>([^<]+)</title>").matcher(s);
+    if (t.find()) pageTitle = t.group(1).replaceFirst("\\s*-\\s*(小红书|rednote)$", "").trim();
+    if (id.startsWith("dy:")) {
+      JSONObject aweme = findJsonById(s, "aweme_id|awemeId", id.substring(3));
+      if (aweme == null) throw blockedOrError(pageTitle, "", s, "未在页面中找到该抖音作品内容");
+      text = aweme.optString("desc", "");
+      title = text.split("[#\\n]", 2)[0].trim();
+      addPhotos(aweme.optJSONArray("images"), true);
+      if (photos.isEmpty()) {
+        if (aweme.optJSONObject("video") != null || source.contains("/video/"))
+          throw new IOException("暂不支持直接导入抖音视频链接，请先保存视频到本地再导入");
+        throw blockedOrError(pageTitle, title, s, "未在页面中找到可导入的抖音图文内容");
+      }
+    } else if (id.startsWith("xhs:")) {
+      title = pageTitle;
+      JSONObject note = findXhsNote(s, id.substring(4));
+      if (note != null) {
+        if (loadVideo(note)) return;
+        if (title.isEmpty() || title.equals("小红书") || title.equalsIgnoreCase("rednote"))
+          title = note.optString("title", "").trim();
+        text = note.optString("desc", "").replace("[话题]", "");
+        addPhotos(note.optJSONArray("imageList"), false);
+      } else {
+        if (title.isEmpty() || title.equals("小红书") || title.equalsIgnoreCase("rednote"))
+          title = value(s, "title");
+        text = value(s, "desc").replace("[话题]", "");
+        Matcher list = Pattern.compile("\"imageList\"\\s*:\\s*\\[").matcher(s);
+        if (list.find()) addPhotos((JSONArray) new JSONTokener(s.substring(list.end() - 1)).nextValue(), false);
+      }
+      if (photos.isEmpty() || BLOCKED_TITLE.matcher(title).find())
+        throw blockedOrError(pageTitle, title, s, "未在页面中找到可导入的图文内容");
+    } else {
+      throw blockedOrError(pageTitle, "", s, "无法识别该分享链接的作品编号");
+    }
+    if (title.isEmpty()) title = "图文菜谱";
+  }
+
+  private void collectVideoUrls(JSONObject stream, String codec) {
+    JSONArray tracks = stream == null ? null : stream.optJSONArray(codec);
+    for (int i = 0; tracks != null && i < tracks.length(); i++) {
+      JSONObject track = tracks.optJSONObject(i);
+      if (track == null || !"mp4".equalsIgnoreCase(track.optString("format", "mp4"))) continue;
+      addVideoUrl(track.optString("masterUrl"));
+      JSONArray backups = track.optJSONArray("backupUrls");
+      for (int j = 0; backups != null && j < backups.length(); j++) addVideoUrl(backups.optString(j));
+    }
+  }
+
+  private void addVideoUrl(String raw) {
+    String u = raw == null ? "" : raw.trim().replaceFirst("^http:", "https:");
+    if (!u.isEmpty() && !videoUrls.contains(u)) videoUrls.add(u);
+  }
+
+  private boolean loadVideo(JSONObject note) {
+    if (!"video".equals(note.optString("type"))) return false;
+    video = true; videoUrls.clear(); videoUrl = "";
+    text = note.optString("desc", text).replace("[话题]", "");
+    String name = note.optString("title", title).trim();
+    if (name.isEmpty()) name = text.split("[丨|｜，。！!#\\n]", 2)[0].trim();
+    title = shortName(name, text);
+    if (title.isEmpty()) title = name.isEmpty() || name.length() > 20 ? "视频菜谱" : name;
+    JSONObject stream = note.optJSONObject("video");
+    if (stream != null) stream = stream.optJSONObject("media");
+    if (stream != null) stream = stream.optJSONObject("stream");
+    collectVideoUrls(stream, "h264");
+    collectVideoUrls(stream, "h265");
+    if (!videoUrls.isEmpty()) videoUrl = videoUrls.get(0);
+    return true;
+  }
+
+  List<String> videoCandidates() { return Collections.unmodifiableList(videoUrls); }
+
   private static void checkCancelled(BooleanSupplier cancelled) {
-    if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted())
-      throw new CancellationException();
+    if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new CancellationException();
   }
 
   void downloadVideo(File dest, BooleanSupplier cancelled, Consumer<String> progress) throws Exception {
     checkCancelled(cancelled);
-    if (videoUrl.isEmpty()) throw new IOException("这篇笔记没有可用的公开视频地址");
-    URL u = new URL(videoUrl);
-    final int limit = 100 * 1024 * 1024;
-    for (int i = 0; i < 7; i++) {
+    List<String> candidates = new ArrayList<>(videoUrls);
+    if (candidates.isEmpty() && !videoUrl.isEmpty()) candidates.add(videoUrl);
+    if (candidates.isEmpty()) throw new IOException("这篇笔记没有可用的公开视频地址");
+    IOException lastErr = null;
+    for (String candidate : candidates) {
       checkCancelled(cancelled);
-      HttpURLConnection c = connect(u, domain(u.getHost().toLowerCase(Locale.ROOT), "xhscdn.com"));
       try {
-        c.setRequestProperty("Accept-Encoding", "identity");
-        int code = c.getResponseCode();
-        checkCancelled(cancelled);
-        if (code >= 300 && code < 400) {
-          String location = c.getHeaderField("Location");
-          if (location == null) throw new IOException("视频跳转地址缺失");
-          u = new URL(u, location);
-          continue;
-        }
-        if (code != 200) throw new IOException("视频下载失败：" + code);
-        long length = c.getContentLengthLong();
-        if (length > limit) throw new IOException("视频超过 100 MiB");
-        try (DataInputStream in = new DataInputStream(c.getInputStream());
-            OutputStream out = new FileOutputStream(dest)) {
-          byte[] buf = new byte[65536];
-          in.readFully(buf, 0, 12);
-          if (!"ftyp".equals(new String(buf, 4, 4, "US-ASCII"))) throw new IOException("不是 MP4 视频");
-          int total = 0, last = -1;
-          for (int n = 12; n != -1; n = in.read(buf)) {
-            checkCancelled(cancelled);
-            total += n;
-            if (total > limit) throw new IOException("视频超过 100 MiB");
-            out.write(buf, 0, n);
-            int done = length > 0 ? (int) (100L * total / length) : total / 1048576;
-            if (done != last) progress.accept("正在下载视频 " + done + (length > 0 ? "%" : " MiB"));
-            last = done;
-          }
-          checkCancelled(cancelled);
-          if (length >= 0 && total != length) throw new IOException("视频下载不完整");
-          return;
-        }
+        downloadVideoStream(candidate, dest, cancelled, progress);
+        return;
       } catch (IOException e) {
+        if (dest != null && dest.exists()) dest.delete();
         checkCancelled(cancelled);
+        lastErr = e;
+      } catch (RuntimeException e) {
+        if (dest != null && dest.exists()) dest.delete();
         throw e;
-      } finally {
-        c.disconnect();
       }
     }
-    throw new IOException("视频跳转次数过多");
+    throw lastErr != null ? lastErr : new IOException("视频下载失败");
+  }
+
+  private void downloadVideoStream(
+      String address, File dest, BooleanSupplier cancelled, Consumer<String> progress) throws Exception {
+    URL u = new URL(address);
+    final int limit = 100 * 1024 * 1024;
+    boolean ok = false;
+    try {
+      for (int i = 0; i < 7; i++) {
+        checkCancelled(cancelled);
+        HttpURLConnection c = connect(u, domain(u.getHost().toLowerCase(Locale.ROOT), "xhscdn.com"));
+        try {
+          c.setRequestProperty("Accept-Encoding", "identity");
+          int code = c.getResponseCode();
+          checkCancelled(cancelled);
+          if (code >= 300 && code < 400) {
+            String location = c.getHeaderField("Location");
+            if (location == null || location.trim().isEmpty()) throw new IOException("视频跳转地址缺失");
+            u = new URL(u, location.trim());
+            continue;
+          }
+          if (code == 403 || code == 429) throw new IOException("视频地址访问受限或已过期（HTTP " + code + "）");
+          if (code != 200) throw new IOException("视频下载失败（HTTP " + code + "）");
+          long length = c.getContentLengthLong();
+          if (length > limit) throw new IOException("视频超过 100 MiB");
+          try (DataInputStream in = new DataInputStream(c.getInputStream());
+              OutputStream out = new FileOutputStream(dest)) {
+            byte[] buf = new byte[65536];
+            in.readFully(buf, 0, 12);
+            if (!"ftyp".equals(new String(buf, 4, 4, "US-ASCII"))) throw new IOException("不是 MP4 视频");
+            int total = 0, last = -1;
+            for (int n = 12; n != -1; n = in.read(buf)) {
+              checkCancelled(cancelled);
+              if ((total += n) > limit) throw new IOException("视频超过 100 MiB");
+              out.write(buf, 0, n);
+              int done = length > 0 ? (int) (100L * total / length) : total / 1048576;
+              if (done != last) progress.accept("正在下载视频 " + done + (length > 0 ? "%" : " MiB"));
+              last = done;
+            }
+            checkCancelled(cancelled);
+            if (length >= 0 && total != length) throw new IOException("视频下载不完整");
+            ok = true;
+            return;
+          }
+        } catch (IOException e) {
+          checkCancelled(cancelled);
+          throw e;
+        } finally {
+          c.disconnect();
+        }
+      }
+      throw new IOException("视频跳转次数过多");
+    } finally {
+      if (!ok && dest != null && dest.exists()) dest.delete();
+    }
   }
 
   static String stripDecor(String raw) {
@@ -241,10 +374,11 @@ final class Import {
 
   private static final String HEADING = "^(?:[一二三四五六七八九十0-9]+[、.．｜|]\\s*)?【?";
   static final Pattern FOOD = Pattern.compile(HEADING
-      + "(" + Shopping.FOOD_NAMES + "|红烧汁)(?:" + Shopping.FOOD_COUNT + ")?"
+      + "(" + Shopping.FOOD_NAMES + "|红烧汁|料汁|酱汁|蘸料)(?:" + Shopping.FOOD_COUNT + ")?"
       + "(?:[（(][^）)]*[）)])?】?\\s*(?:[｜|]([^：:]*))?(?:[：:]\\s*(.*))?$");
-  static final Pattern METHOD = Pattern.compile(HEADING
-      + "(?:制作步骤|烹饪步骤|做法步骤|详细步骤|具体步骤|简单步骤|简易步骤|步骤简单|操作步骤|步骤|做法|制作方法|制作过程)"
+  private static final String METHOD_CORE =
+      "(?:(?:腌制|炒制|炖煮|蒸制|煎制|炸制|焖煮|煮制|烤制|调汁|备料|备菜|处理|收汁|制作|烹饪|做法|详细|具体|简单|简易|操作)?(?:步骤|做法)|步骤简单|制作方法|制作过程)";
+  static final Pattern METHOD = Pattern.compile(HEADING + METHOD_CORE
       + "(?:如下|说明|简单|教程|超简单|详解|来了)?】?\\s*[：:]?$");
   static final Pattern END = Pattern.compile(HEADING
       + "(?:小贴士|小提示|贴士|小技巧|制作小技巧|烹饪技巧|技巧|注意事项|注意点|温馨提示|提示|好吃秘诀|秘诀|小窍门|窍门|总结|经验总结|特点|亮点|营养亮点|适合人群|出锅标准|宝宝吃法|减脂友好|家庭聚餐|优势|功效|营养价值|口感特点|小\\s*Tips|Tips|结语|互动)】?(?:[：:].*)?$"
@@ -339,47 +473,65 @@ final class Import {
     String[] lines = text.split("[\\r\\n]+");
     int start = 0;
     for (int i = 0; i < lines.length; i++) {
-      String line = stripDecor(lines[i]);
-      if (METHOD.matcher(line).matches()) {
-        if (start != 0) return Collections.emptyList();
+      if (METHOD.matcher(stripDecor(lines[i])).matches()) {
         start = i + 1;
+        break;
       }
     }
     // 没有做法章节时，普通编号也可能是菜名目录。
-    if (start == 0 && Pattern.compile("合集|[0-9二三四五六七八九十]+(?:道|款|种)").matcher(text).find())
-      return out;
+    if (start == 0 && multiple(text)) return out;
     String title = "";
     StringBuilder body = new StringBuilder();
-    int expected = 1;
+    int last = 0;
+    boolean hasStep = false, inStep = false, inMidFood = false, relaxed = false;
     boolean explicit = start > 0, skipHead = false;
     for (int i = start; i < lines.length; i++) {
       String line = stripDecor(lines[i]);
       if (line.isEmpty()) continue;
+      if (METHOD.matcher(line).matches()) {
+        if (inStep) { addStep(out, title, body); title = ""; body.setLength(0); inStep = false; }
+        explicit = true; skipHead = inMidFood = false;
+        continue;
+      }
       if (END.matcher(line).matches()) {
-        if (expected > 1) break;
+        if (hasStep) break;
         skipHead = true;
         continue;
       }
       if (EMOJI_LINE.matcher(line).matches()) {
-        if (expected > 1 && !OPERATION.matcher(line).find()) break;
+        if (hasStep && !OPERATION.matcher(line).find()) break;
         continue;
       }
       if (FOOD.matcher(line).matches()) {
-        if (expected > 1) return Collections.emptyList();
+        if (hasStep) { inMidFood = true; continue; }
         skipHead = false;
         continue;
       }
       Matcher m = STEP.matcher(line);
       if (m.matches()) {
-        skipHead = false;
-        if (expected > 1) addStep(out, title, body);
-        if (stepNumber(m) != expected++) return Collections.emptyList();
+        int num = stepNumber(m);
+        boolean ok = !hasStep ? (num == 1 || (explicit && num == 2)) : ((num > last && num <= last + 3) || num == 1);
+        if (!ok) {
+          if (!hasStep) continue;
+          if (!explicit) return Collections.emptyList();
+          if (inStep && !inMidFood) { if (body.length() > 0) body.append('\n'); body.append(line); }
+          continue;
+        }
+        skipHead = inMidFood = false;
+        if (inStep) addStep(out, title, body);
+        if ((!hasStep && num != 1) || (hasStep && num != last + 1)) relaxed = true;
+        last = num; hasStep = inStep = true;
         boolean heading = "|".equals(m.group(4)) || "｜".equals(m.group(4));
         explicit |= heading || m.group(1) != null || line.startsWith("步骤");
         title = heading ? m.group(5) : "";
         body.setLength(0);
         if (!heading) body.append(m.group(5));
-      } else if (expected > 1) {
+      } else if (inMidFood) {
+        if (OPERATION.matcher(line).find()) {
+          inMidFood = false;
+          if (inStep) { if (body.length() > 0) body.append('\n'); body.append(line); }
+        }
+      } else if (inStep) {
         if (TAIL_CHAT.matcher(line).matches() && !OPERATION.matcher(line).find()) break;
         if (body.length() > 0) body.append('\n');
         body.append(line);
@@ -387,11 +539,11 @@ final class Import {
         continue;
       }
     }
-    if (expected > 1) addStep(out, title, body);
-    if (out.size() != expected - 1) return Collections.emptyList();
+    if (inStep) addStep(out, title, body);
+    if (out.isEmpty()) return Collections.emptyList();
     if (!explicit) {
       if (out.size() < 2) return Collections.emptyList();
-      boolean action = false;
+      int actionCount = 0;
       Pattern headLine = Pattern.compile("(?s)^([^\\s，。；：:]{2,16})([：: ])(.+)$");
       for (String[] step : out) {
         Matcher hm = headLine.matcher(step[1]);
@@ -402,9 +554,10 @@ final class Import {
                   && !h.matches(".*[油热下锅入焯倒加翻煮烧切抓拌至着把将给让].*"));
           if (isDir) return Collections.emptyList();
         }
-        action |= step[1].matches("(?s).*(洗|切|剖|刮|挖|撕|剥|掰|削|剪|冲|放|加|倒|搅|焯|腌|炒|煮|炖|焖|蒸|烤|煎|炸|关火|盛出|打散|热锅|留底油|装盘|出锅|翻炒|备用|分钟|烧开|煮熟|备料).*");
+        if (step[1].matches("(?s).*(洗|切|剖|刮|挖|撕|剥|掰|削|剪|冲|放|加|倒|搅|焯|腌|炒|煮|炖|焖|蒸|烤|煎|炸|关火|盛出|打散|热锅|留底油|装盘|出锅|翻炒|备用|分钟|烧开|煮熟|备料).*"))
+          actionCount++;
       }
-      if (!action) return Collections.emptyList();
+      if (actionCount == 0 || (relaxed && actionCount * 2 < out.size())) return Collections.emptyList();
     }
     return out;
   }
@@ -495,7 +648,9 @@ final class Import {
           + "|翻炒|爆香|炒香|炒熟|炒匀|炒软|炒透|炒至|炒好|勾芡|炸至|煮熟|煮开|烧开|炖煮|盖上|[大中小]火|收汁|关火|出锅|装盘|盛出|[淋撒](?=[^，。；]*[油葱蒜盐汁])|[蒸煮焖炖烤腌]\\s*[0-9一二三四五六七八九十半]");
 
   private static boolean multiple(String source) {
-    return dishCount(source) > 1 || source.contains("合集");
+    if (source == null || source.isEmpty()) return false;
+    String plain = source.replaceAll("[#＃][^#＃\\r\\n\\s]+[#＃]?", "");
+    return dishCount(plain) > 1 || plain.contains("合集");
   }
 
   static Detail detail(String title, String text, List<String> photos) {
@@ -532,29 +687,32 @@ final class Import {
     StringBuilder joined = new StringBuilder();
     for (String page : new LinkedHashSet<>(photos)) {
       if (page == null || page.trim().isEmpty() || page.trim().equals(text.trim())) continue;
-      if (multiple(page)) return result;
+      if (multiple(page)) {
+        if (joined.length() > 0) continue;
+        return result;
+      }
       String first = page.trim().split("[\\r\\n]", 2)[0];
       if (!OPERATION.matcher(first).find() && !STEP.matcher(first).matches()) {
         String dish = shortName("", first);
         if (!dish.isEmpty()) {
-          if (!firstName.isEmpty() && !dish.equals(firstName)) return result;
-          if (!name.isEmpty() && !name.contains(dish) && !dish.contains(name)) return result;
+          if (!firstName.isEmpty() && !dish.equals(firstName)) continue;
+          if (!name.isEmpty() && !name.contains(dish) && !dish.contains(name)) continue;
           firstName = dish;
         }
       }
       joined.append(page).append('\n');
     }
-    return organize(joined.toString());
+    return joined.length() == 0 ? result : organize(joined.toString());
   }
 
   private static final Pattern INLINE_METHOD = Pattern.compile(
-      "^【?(?:做法|制作步骤|步骤|制作方法|视频步骤)】?\\s*[:：]\\s*(.*)$");
+      HEADING + "(?:" + METHOD_CORE + "|视频步骤)】?\\s*[:：]\\s*(.*)$");
 
   private static Detail organize(String source) {
     Detail out = new Detail();
-    StringBuilder body = new StringBuilder(), tips = new StringBuilder();
+    StringBuilder body = new StringBuilder(), tips = new StringBuilder(), extraFoods = new StringBuilder();
     List<String[]> plain = new ArrayList<>();
-    boolean method = false, explicit = false, tip = false, numbered = false, inFood = false, ended = false;
+    boolean method = false, explicit = false, tip = false, numbered = false, inFood = false, inMidFood = false, ended = false;
     boolean continuation = false;
     for (String raw : source.replaceAll("[，,。；; ]+(?=(?:做法|步骤|小贴士|技巧)[:：])", "\n")
         .replaceAll("[|｜]\\s*(?=[0-9一二两三四五六七八九十]+人份?配餐量)", "\n")
@@ -563,15 +721,12 @@ final class Import {
       if (line.isEmpty() || line.matches("(?:[#＃]|关注我|记得关注|点赞收藏|（#).*")) continue;
       Matcher portion = PORTION.matcher(line);
       if (portion.matches()) {
-        if (!out.portion.isEmpty() || method) return new Detail();
-        out.portion = portion.group(1);
-        line = "食材：" + portion.group(2);
+        if (!out.portion.isEmpty() || method) continue;
+        tip = false; out.portion = portion.group(1); line = "食材：" + portion.group(2);
       }
       Matcher hint = TIP.matcher(line);
       if (hint.matches()) {
-        tip = true;
-        inFood = false;
-        ended = false;
+        tip = true; inFood = inMidFood = ended = false;
         line = hint.group(1);
         if (line == null || line.trim().isEmpty()) continue;
         line = line.trim();
@@ -579,24 +734,22 @@ final class Import {
       Matcher inline = INLINE_METHOD.matcher(line);
       boolean hasInline = inline.matches();
       if (METHOD.matcher(line).matches() || hasInline || line.equals("视频步骤")) {
-        if (explicit || tip || numbered) return new Detail();
-        if (!method) body.append("做法\n");
-        plain.clear();
-        continuation = false;
+        tip = inFood = inMidFood = ended = continuation = false;
+        if (!explicit && !numbered) { if (!method) body.append("做法\n"); plain.clear(); }
         explicit = method = true;
-        inFood = false;
-        ended = false;
-        if (!hasInline || inline.group(1).isEmpty()) continue;
-        line = inline.group(1);
+        if (!hasInline || inline.group(1).trim().isEmpty()) continue;
+        line = inline.group(1).trim();
       }
       if (tip) {
-        if (TAIL_CHAT.matcher(line).matches() && !line.matches(".*(?:避|免|不[要能用]|少放|控制).*")) {
+        if (!method && !explicit && !numbered && FOOD.matcher(line).matches()) {
           tip = false;
-          ended = true;
+        } else {
+          if (TAIL_CHAT.matcher(line).matches() && !line.matches(".*(?:避|免|不[要能用]|少放|控制).*")) {
+            tip = false; ended = true; continue;
+          }
+          tips.append(line).append('\n');
           continue;
         }
-        tips.append(line).append('\n');
-        continue;
       }
       boolean sentenceEnd = line.matches(".*[。；;！!]$");
       if (!out.portion.isEmpty() && !method && !numbered && !STEP.matcher(line).matches())
@@ -604,30 +757,30 @@ final class Import {
             .replaceFirst("。$", "");
       Matcher food = FOOD.matcher(line);
       if (food.matches()) {
-        if (explicit || numbered) return new Detail();
+        if (explicit || numbered) {
+          inMidFood = true; ended = false; extraFoods.append(line).append('\n'); continue;
+        }
         if (method) { method = false; plain.clear(); body.setLength(0); }
-        inFood = true;
-        ended = false;
+        inFood = true; ended = false;
         if (food.group(2) != null && !food.group(2).trim().isEmpty() && out.portion.isEmpty())
           out.portion = food.group(2).trim();
         body.append(line).append('\n');
         continue;
       }
-      if (END.matcher(line).matches()) {
-        inFood = false;
-        ended = true;
-        continue;
-      }
+      if (END.matcher(line).matches()) { inFood = inMidFood = false; ended = true; continue; }
       if (EMOJI_LINE.matcher(line).matches()) {
+        inMidFood = false;
         if ((method || numbered) && !OPERATION.matcher(line).find()) { ended = true; continue; }
         continue;
       }
-      if (inFood && !STEP.matcher(line).matches() && !raw.trim().matches("^[^\\p{IsHan}0-9A-Za-z①-⑳\\[#【（(*•·\\-]+.*")
+      if ((inFood || inMidFood) && !STEP.matcher(line).matches()
+          && !raw.trim().matches("^[^\\p{IsHan}0-9A-Za-z①-⑳\\[#【（(*•·\\-]+.*")
           && (line.contains("、") || line.contains("，") || AMOUNT.matcher(line).matches() || line.length() <= 14)
           && !OPERATION.matcher(line).find()) {
-        body.append(line).append('\n');
+        (inMidFood ? extraFoods : body).append(line).append('\n');
         continue;
       }
+      if (inMidFood) inMidFood = false;
       if (ended && !STEP.matcher(line).matches()) continue;
       if (ended && STEP.matcher(line).matches()) ended = false;
       if (inFood && (OPERATION.matcher(line).find() || STEP.matcher(line).matches())) inFood = false;
@@ -664,6 +817,7 @@ final class Import {
     }
     String clean = body.toString();
     out.foods = ingredients(clean);
+    if (extraFoods.length() > 0) out.foods.addAll(ingredients(extraFoods.toString()));
     for (String[] food : out.foods) {
       if (food[1].endsWith("约") && !food[2].isEmpty()) {
         food[1] = food[1].substring(0, food[1].length() - 1).trim();
@@ -681,9 +835,14 @@ final class Import {
   // “食材只需要三种”统计的是食材，不是菜品。
   private static final Pattern COUNTED_FOOD = Pattern.compile(
       HEADING + "[ \\t]*(?:" + Shopping.FOOD_NAMES + ")" + Shopping.FOOD_COUNT, Pattern.MULTILINE);
+  private static final Pattern NON_COLLECTION = Pattern.compile(
+      "(?<![0-9一二两三四五六七八九十])(?:(?:[0-9]{1,2}|[一二两三四五六七八九十]{1,3})\\s*[道种款][\\p{IsHan}]{0,8}(?:之一|对比|比较|区别|差异|评测|测评|PK|pk|哪[个种款]|二选一|任选)"
+          + "|(?:2|二|两)\\s*种(?:吃法|做法|方式|方法|口味|口感|版本|风格))");
 
   static int dishCount(String title) {
-    Matcher m = COUNT.matcher(COUNTED_FOOD.matcher(title).replaceAll(""));
+    if (title == null || title.isEmpty()) return 0;
+    String cleaned = NON_COLLECTION.matcher(COUNTED_FOOD.matcher(title).replaceAll("")).replaceAll("");
+    Matcher m = COUNT.matcher(cleaned);
     return m.find() ? number(m.group(1).replace('两', '二')) : 0;
   }
 
@@ -767,48 +926,92 @@ final class Import {
     return "其他";
   }
 
-  // 一张封面加每道菜一张图。识别失败的页保留空正文，不挪用下一页。
+  private static String photoSoupName(String page) {
+    String[] lines = page.trim().split("[\\r\\n]+", 4);
+    for (int j = 0; j < Math.min(3, lines.length); j++) {
+      String line = lines[j];
+      if (METHOD.matcher(line).matches()) break;
+      Matcher m = SOUP_NAME.matcher(line);
+      if (m.find() && soupTitle(m.group(4))) return m.group(4);
+      if (line.contains("配餐量") || FOOD.matcher(line).matches() || STEP.matcher(line).matches()) break;
+    }
+    return "";
+  }
+
+  private static String photoDishName(String page, boolean soup) {
+    if (page == null || page.trim().isEmpty()) return "";
+    if (soup) return photoSoupName(page);
+    if (multiple(page)) return "";
+    String first = stripDecor(page.trim().split("[\\r\\n]", 2)[0])
+        .replaceFirst("^(?:[①-⑳]|[0-9一二三四五六七八九十]+[、.．：:])\\s*", "");
+    if (first.isEmpty() || METHOD.matcher(first).matches() || FOOD.matcher(first).matches()
+        || STEP.matcher(first).matches() || END.matcher(first).matches()
+        || TIP.matcher(first).matches() || TAIL_CHAT.matcher(first).matches()
+        || OPERATION.matcher(first).find()) return "";
+    String name = shortName("", first);
+    return !name.isEmpty() ? name : (first.matches("[\\p{IsHan}a-zA-Z]{2,10}") ? shortName(first, "") : "");
+  }
+
+  private static boolean isDishContinuation(String page) {
+    if (page == null || page.trim().isEmpty() || multiple(page)) return false;
+    String first = stripDecor(page.trim().split("[\\r\\n]", 2)[0]);
+    if (first.isEmpty() || END.matcher(first).matches() || TAIL_CHAT.matcher(first).matches()
+        || first.matches("(?:[#＃]|关注我|记得关注|点赞收藏).*")) return false;
+    return STEP.matcher(first).matches() || METHOD.matcher(first).matches()
+        || FOOD.matcher(first).matches() || page.contains("配餐量") || OPERATION.matcher(page).find();
+  }
+
+  // 一张封面加每道菜一张图；允许额外汇总/结尾图或某道菜跨图续页。
   static List<String[]> photoDishes(String title, String text, List<String> images, Map<String, String> readings) {
     int count = dishCount(title);
-    if (count < 2 || images.size() != count + 1) return Collections.emptyList();
-    if (!title.contains("汤")) {
-      List<String[]> dishes = new ArrayList<>();
-      boolean named = false;
+    if (count < 2 || images == null || images.size() < count + 1 || images.size() > count * 2 + 2)
+      return Collections.emptyList();
+    boolean soup = title.contains("汤");
+    String[] names = soup ? new String[count + 1] : null;
+    if (soup) { soupNames(text, names); soupNames(readings.get(images.get(0)), names); }
+    List<String[]> out = new ArrayList<>();
+    boolean named = false;
+    if (images.size() == count + 1) {
       for (int i = 1; i <= count; i++) {
         String page = readings.getOrDefault(images.get(i), "");
-        String first = page.trim().split("[\\r\\n]", 2)[0].replaceFirst("^(?:[①-⑳]|[0-9一二三四五六七八九十]+[、.．：:])\\s*", "");
-        String name = shortName("", first);
-        if (name.isEmpty()) name = "第" + i + "道菜";
-        else named = true;
-        dishes.add(new String[] {name, page, String.valueOf(i)});
-      }
-      return named ? dishes : Collections.emptyList();
-    }
-    String[] names = new String[count + 1];
-    soupNames(text, names);
-    soupNames(readings.get(images.get(0)), names);
-    List<String[]> out = new ArrayList<>();
-    for (int i = 1; i <= count; i++) {
-      String page = readings.get(images.get(i));
-      if (page == null) page = "";
-      String name = null;
-      String[] lines = page.trim().split("[\\r\\n]+", 4);
-      for (int j = 0; j < Math.min(3, lines.length); j++) {
-        String line = lines[j];
-        if (METHOD.matcher(line).matches()) break;
-        Matcher m = SOUP_NAME.matcher(line);
-        if (m.find() && soupTitle(m.group(4))) {
-          name = m.group(4);
-          break;
+        if (page == null) page = "";
+        String name;
+        if (soup) {
+          name = photoSoupName(page);
+          if (name.isEmpty() && names[i] != null) name = names[i];
+          if (name.isEmpty()) name = soupIngredients(page);
+          if (name.isEmpty()) name = "第" + i + "道汤";
+        } else {
+          String first = page.trim().split("[\\r\\n]", 2)[0].replaceFirst("^(?:[①-⑳]|[0-9一二三四五六七八九十]+[、.．：:])\\s*", "");
+          name = shortName("", first);
+          if (name.isEmpty()) name = "第" + i + "道菜";
+          else named = true;
         }
-        if (line.contains("配餐量") || FOOD.matcher(line).matches() || STEP.matcher(line).matches()) break;
+        out.add(new String[] {name, page, String.valueOf(i)});
       }
-      if (name == null) name = names[i];
-      if (name == null) name = soupIngredients(page);
-      if (name.isEmpty()) name = "第" + i + "道汤";
-      out.add(new String[] {name, page, String.valueOf(i)});
+      return (soup || named) ? out : Collections.emptyList();
     }
-    return out;
+    for (int i = 1; i < images.size(); i++) {
+      String page = readings.getOrDefault(images.get(i), "");
+      if (page == null) page = "";
+      String name = photoDishName(page, soup);
+      int remain = images.size() - 1 - i, need = count - out.size();
+      if (need == 0 || (name.isEmpty() && remain >= need)) {
+        if (name.isEmpty() && !out.isEmpty() && isDishContinuation(page)) {
+          String[] last = out.get(out.size() - 1);
+          last[1] = last[1].isEmpty() ? page : last[1] + "\n" + page;
+        }
+        continue;
+      }
+      if (!name.isEmpty()) { named = true; out.add(new String[] {name, page, String.valueOf(i)}); }
+      else if (isDishContinuation(page) || (soup && !soupIngredients(page).isEmpty())) {
+        int idx = out.size() + 1;
+        String fb = soup ? (names[idx] != null ? names[idx] : soupIngredients(page)) : "";
+        if (fb.isEmpty()) fb = "第" + idx + (soup ? "道汤" : "道菜"); else named = true;
+        out.add(new String[] {fb, page, String.valueOf(i)});
+      }
+    }
+    return (soup || named) && !out.isEmpty() ? out : Collections.emptyList();
   }
 
   private static final Pattern SOUP_NAME = Pattern.compile(

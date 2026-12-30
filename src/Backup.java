@@ -1,5 +1,7 @@
 package cn.family.cookbook;
 
+import android.content.ContentResolver;
+import android.net.Uri;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -16,6 +18,8 @@ final class Backup {
   static final long REMIND_INTERVAL_MS = 14L * 86400000L;
   static final long SNOOZE_MS = 7L * 86400000L;
   static final int MAX_JSON = 4 * 1024 * 1024;
+  static final long MAX_ARCHIVE_BYTES = 512L * 1024 * 1024;
+  private static final String CACHE_PREFIX = "backup-import-";
   private static final int BUF = 8192, MAX_RECIPES = 10000, MAX_ENTRIES = 200000;
   private static final Pattern SAFE = Pattern.compile("[A-Za-z0-9._-]+");
   private static final Pattern BAD_FILE = Pattern.compile("[\\\\/:*?\"<>|\\p{Cntrl}]+");
@@ -339,6 +343,50 @@ final class Backup {
   }
 
   private static void drain(InputStream in, byte[] buf) throws IOException { while (in.read(buf) >= 0) {} }
+
+  // 将外部 content:// 输入流一次性拷贝到应用私有缓存文件，避免第三方二次打开失效。
+  static File copyToCache(ContentResolver resolver, Uri uri, File cacheDir) throws IOException {
+    if (resolver == null || uri == null) throw new IOException("无法打开所选文件");
+    InputStream in;
+    try { in = resolver.openInputStream(uri); } catch (Exception e) { throw new IOException("无法打开所选文件", e); }
+    if (in == null) throw new IOException("无法打开所选文件");
+    try (InputStream src = in) { return copyToCache(src, cacheDir); }
+  }
+
+  static File copyToCache(InputStream rawIn, File cacheDir) throws IOException {
+    if (rawIn == null) throw new IOException("无法打开所选文件");
+    if (cacheDir == null || (!cacheDir.exists() && !cacheDir.mkdirs())) throw new IOException("无法创建缓存目录");
+    File tmp = File.createTempFile(CACHE_PREFIX, ".zip", cacheDir);
+    boolean ok = false;
+    try (OutputStream out = new BufferedOutputStream(new FileOutputStream(tmp), BUF)) {
+      byte[] buf = new byte[BUF]; long total = 0; int n;
+      while ((n = rawIn.read(buf)) >= 0) {
+        if ((total += n) > MAX_ARCHIVE_BYTES) throw new IOException("备份文件超过 512 MB 上限");
+        out.write(buf, 0, n);
+      }
+      if (total == 0) throw new IOException("所选备份文件为空");
+      ok = true;
+      return tmp;
+    } finally { if (!ok) deleteQuietly(tmp); }
+  }
+
+  static Scan scan(File zipFile, File root) throws Exception {
+    if (zipFile == null || !zipFile.isFile()) throw new IOException("备份缓存文件不可用，请重新选择");
+    try (InputStream in = new FileInputStream(zipFile)) { return scan(in, root); }
+  }
+
+  static Result restore(File zipFile, File root, Scan scan, boolean overwrite, BiConsumer<Integer, Integer> progress) throws Exception {
+    if (zipFile == null || !zipFile.isFile()) throw new IOException("备份缓存文件已失效，请重新选择");
+    try (InputStream in = new FileInputStream(zipFile)) { return restore(in, root, scan, overwrite, progress); }
+  }
+
+  static void deleteQuietly(File f) { if (f != null && f.exists()) f.delete(); }
+
+  static void cleanStaleCache(File cacheDir) {
+    File[] files = cacheDir == null ? null : cacheDir.listFiles();
+    if (files != null) for (File f : files)
+      if (f.isFile() && f.getName().startsWith(CACHE_PREFIX) && f.getName().endsWith(".zip")) f.delete();
+  }
 
   static void deleteTree(File f) {
     if (f == null || !f.exists()) return;
