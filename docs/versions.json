@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 60,
-    "versionName": "0.9.30",
+    "versionCode": 61,
+    "versionName": "0.9.31",
     "date": "2026-12-30",
-    "notes": "菜谱解析兼容先贴士后做法、步骤跳号与中段料汁并放宽多图容错；增强小红书/抖音防串数据与细分错误提示；新增编辑草稿自动防丢、Android 15 系统栏与返回手势适配；修复微信等外部备份文件二次读取失效问题并过滤训练导出包。",
-    "size": 10730879,
-    "sha256": "213456e87a541c630794e8a5c7655165a2a5421a390cb892e3eda6c21fe07386",
+    "notes": "修复做菜时点击“看图”及打开菜谱原图时闪退的问题。",
+    "size": 10730880,
+    "sha256": "6bea9e89f1a4f7f9821e2230d23838eb181c6a0fbdecf1497939e3b9939a2001",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.30/FamilyRecipes-0.9.30.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.31/FamilyRecipes-0.9.31.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 60,
+      "versionName": "0.9.30",
+      "date": "2026-12-30",
+      "notes": "菜谱解析兼容先贴士后做法、步骤跳号与中段料汁并放宽多图容错；增强小红书/抖音防串数据与细分错误提示；新增编辑草稿自动防丢、Android 15 系统栏与返回手势适配；修复微信等外部备份文件二次读取失效问题并过滤训练导出包。",
+      "size": 10730879,
+      "sha256": "213456e87a541c630794e8a5c7655165a2a5421a390cb892e3eda6c21fe07386",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.30/FamilyRecipes-0.9.30.apk"
+      ]
+    },
     {
       "versionCode": 59,
       "versionName": "0.9.29",
