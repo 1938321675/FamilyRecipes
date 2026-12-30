@@ -33,10 +33,12 @@ final class CookAssistant {
   private final List<Integer> images;
   private final SharedPreferences prefs;
   private final String key;
+  static final String PREFS = "cook_assistant", KEY_ACTIVE = "_active_timers";
   private final Map<Step, Integer> owner = new IdentityHashMap<>();
   private final Set<Step> done = new HashSet<>();
   private final Map<Step, Long> timers = new LinkedHashMap<>();
-  private final Map<Step, Long> pausedTimers = new HashMap<>();
+  private final Map<Step, Long> pausedTimers = new HashMap<>(); // 剩余毫秒
+  private final Map<Step, Integer> timerTotals = new HashMap<>(); // 本轮计时总秒数，不改 s.seconds
   private final Set<Step> expandedTips = new HashSet<>();
   private final Set<Step> expandedFoods = new HashSet<>();
   private List<Step> plan;
@@ -47,7 +49,11 @@ final class CookAssistant {
   private RingTimerView activeRing;
   private TextView activeTimerState, activeTimerAction;
   private static volatile View activeTimerBar;
+  private static boolean exactHintDismissed, notifyHintVisible, exactHintVisible;
+  private static Runnable activePermRefresh;
   static boolean isTimerVisible() { return activeTimerBar != null; }
+  static void onActivityResume() { if (activePermRefresh != null) activePermRefresh.run(); }
+  static void onNotifyPermissionDenied() { notifyHintVisible = true; if (activePermRefresh != null) activePermRefresh.run(); }
 
   private static final class RingTimerView extends View {
     private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -96,7 +102,7 @@ final class CookAssistant {
     this.exit = exit;
     this.images = images;
     key = planKey;
-    prefs = m.getSharedPreferences("cook_assistant", 0);
+    prefs = m.getSharedPreferences(PREFS, 0);
     String saved = prefs.getString(key, null);
     if (saved != null) try {
       restore(new JSONArray(saved));
@@ -117,6 +123,8 @@ final class CookAssistant {
     catch (Exception e) { recorded.remove(i); m.say("记录做菜次数失败"); }
   }
 
+  private int timerTotal(Step s) { return timerTotals.getOrDefault(s, s.seconds); }
+
   private int alarmId(Step s) {
     Integer idx = owner.get(s);
     int h = (key + "#" + (idx == null ? 0 : idx) + ":" + s.text).hashCode() & 0x7fffffff;
@@ -124,12 +132,111 @@ final class CookAssistant {
   }
 
   private void scheduleAlarm(Step s, long atMs) {
+    int idx = owner.getOrDefault(s, 0), id = alarmId(s);
     String summary = s.text.replace('\n', ' ').trim();
     if (summary.length() > 40) summary = summary.substring(0, 40) + "…";
-    CookTimerReceiver.schedule(m, alarmId(s), atMs, "炖煮计时时间到", s.dish + " · " + summary);
+    boolean exact = CookTimerReceiver.schedule(m, id, atMs, "炖煮计时时间到", s.dish + " · " + summary, key, idx, s.text);
+    updateActiveAlarm(id, idx, s.text, atMs);
+    if (!exact && !exactHintDismissed) exactHintVisible = true; else if (exact) exactHintVisible = false;
   }
 
-  private void cancelAlarm(Step s) { CookTimerReceiver.cancel(m, alarmId(s)); }
+  private void cancelAlarm(Step s) { int id = alarmId(s); CookTimerReceiver.cancel(m, id); updateActiveAlarm(id, 0, null, 0); }
+
+  private void checkTimerPermsOnStart() {
+    if (!CookTimerReceiver.requestPermissionOnce(m) && !CookTimerReceiver.hasNotifyPermission(m)) {
+      notifyHintVisible = true; m.say("未开启通知权限，切后台可能收不到计时提醒");
+    } else if (CookTimerReceiver.hasNotifyPermission(m)) notifyHintVisible = false;
+  }
+
+  private static JSONObject activeMap(SharedPreferences sp) {
+    try { String s = sp.getString(KEY_ACTIVE, null); if (s != null && !s.isEmpty()) return new JSONObject(s); } catch (JSONException ignored) {}
+    return new JSONObject();
+  }
+
+  private void updateActiveAlarm(int id, int idx, String stepText, long atMs) {
+    try {
+      JSONObject map = activeMap(prefs);
+      if (atMs > 0) {
+        Recipe r = ownerRecipe(idx);
+        map.put(String.valueOf(id), new JSONObject().put("k", key).put("d", idx).put("t", stepText)
+            .put("e", atMs).put("r", r == null ? "" : r.dir.getName()));
+      } else if (map.remove(String.valueOf(id)) == null) return;
+      prefs.edit().putString(KEY_ACTIVE, map.toString()).apply();
+    } catch (Exception ignored) {}
+  }
+
+  // clear=true 清零计时字段；clear=false 检查是否仍有未到期或暂停计时。
+  private static boolean scanTimers(JSONArray data, boolean clear, long now) throws JSONException {
+    boolean hit = false;
+    for (int i = 2; i < data.length(); i++) {
+      JSONArray rows = data.optJSONArray(i);
+      if (rows != null) for (int j = 0; j < rows.length(); j++) {
+        JSONArray r = rows.optJSONArray(j);
+        if (r == null) continue;
+        if (clear) {
+          if (r.optLong(7, 0L) != 0L) { r.put(7, 0L); hit = true; }
+          if (r.length() > 9 && r.optLong(9, 0L) != 0L) { r.put(9, 0L); hit = true; }
+        } else if (r.optLong(7, 0L) > now || r.optLong(9, 0L) > 0L) return true;
+      }
+    }
+    return hit;
+  }
+
+  // recipeId == null 取消全部今日菜单闹钟；非 null 取消该菜谱关联闹钟并清理对应失效进度。
+  static void cancelTimers(Context ctx, String recipeId) {
+    SharedPreferences sp = ctx.getSharedPreferences(PREFS, 0);
+    JSONObject map = activeMap(sp); SharedPreferences.Editor ed = sp.edit();
+    String single = recipeId == null ? null : "single:" + recipeId, pre = single == null ? null : single + "#";
+    List<String> drop = new ArrayList<>(); Set<String> clear = new HashSet<>();
+    for (Iterator<String> it = map.keys(); it.hasNext();) {
+      String id = it.next(); JSONObject e = map.optJSONObject(id);
+      if (e == null) { drop.add(id); continue; }
+      String k = e.optString("k", ""), r = e.optString("r", "");
+      if (recipeId == null ? k.startsWith("single:") : !(recipeId.equals(r) || k.equals(single) || k.startsWith(pre))) continue;
+      try { CookTimerReceiver.cancel(ctx, Integer.parseInt(id)); } catch (NumberFormatException ignored) {}
+      drop.add(id); if (!k.startsWith("single:")) clear.add(k);
+    }
+    if (!drop.isEmpty()) { for (String id : drop) map.remove(id); ed.putString(KEY_ACTIVE, map.toString()); }
+    for (String k : sp.getAll().keySet()) {
+      if (recipeId == null) { if (!k.startsWith("_") && !k.startsWith("single:")) clear.add(k); }
+      else if (k.equals(single) || k.startsWith(pre)) ed.remove(k);
+    }
+    for (String k : clear) try {
+      String raw = sp.getString(k, null); if (raw == null) continue;
+      JSONArray d = new JSONArray(raw); if (scanTimers(d, true, 0)) ed.putString(k, d.toString());
+    } catch (Exception ignored) {}
+    ed.apply();
+  }
+
+  static void pruneExpiredPrefs(Context ctx) {
+    SharedPreferences sp = ctx.getSharedPreferences(PREFS, 0);
+    long now = System.currentTimeMillis(), cutoff = now - 7L * 86400000L;
+    SharedPreferences.Editor ed = sp.edit(); boolean dirty = false;
+    JSONObject map = activeMap(sp); List<String> stale = new ArrayList<>();
+    for (Iterator<String> it = map.keys(); it.hasNext();) {
+      String id = it.next(); JSONObject e = map.optJSONObject(id);
+      if (e == null || e.optLong("e", 0L) < now - 86400000L) stale.add(id);
+    }
+    if (!stale.isEmpty()) { for (String s : stale) map.remove(s); ed.putString(KEY_ACTIVE, map.toString()); dirty = true; }
+    for (Map.Entry<String, ?> en : sp.getAll().entrySet()) {
+      String k = en.getKey(); if (k.startsWith("_") || !(en.getValue() instanceof String)) continue;
+      try {
+        JSONArray d = new JSONArray((String) en.getValue());
+        long ts = Math.max(d.optLong(0, 0L), d.optLong(1, 0L));
+        if (!scanTimers(d, false, now) && ts > 0 && ts < cutoff) { ed.remove(k); dirty = true; }
+      } catch (Exception e) { ed.remove(k); dirty = true; }
+    }
+    if (dirty) ed.apply();
+  }
+
+  CookAssistant focusStep(int dishIdx, String stepText) {
+    Step hit = null;
+    if (stepText != null && dishIdx >= 0 && dishIdx < dishes.size()) for (Step s : dishes.get(dishIdx)) if (stepText.equals(s.text)) { hit = s; break; }
+    if (hit == null && stepText != null) for (Step s : plan) if (stepText.equals(s.text)) { hit = s; break; }
+    if (hit == null) for (Step s : timers.keySet()) { if (timers.get(s) <= 0) { hit = s; break; } if (hit == null) hit = s; }
+    if (hit != null) { current = hit; overview = false; }
+    return this;
+  }
 
   private void reset() {
     for (Step s : timers.keySet()) cancelAlarm(s);
@@ -139,6 +246,7 @@ final class CookAssistant {
     recorded.clear();
     timers.clear();
     pausedTimers.clear();
+    timerTotals.clear();
     expandedTips.clear();
     expandedFoods.clear();
     started = System.currentTimeMillis();
@@ -156,7 +264,8 @@ final class CookAssistant {
       JSONArray rows = new JSONArray();
       for (Step s : dish) rows.put(new JSONArray().put(s.text).put(s.minutes).put(s.seconds)
           .put(s.waitOnly).put(s.estimated).put(s.soupPot).put(done.contains(s))
-          .put(timers.getOrDefault(s, 0L)).put(s == current));
+          .put(timers.getOrDefault(s, 0L)).put(s == current)
+          .put(pausedTimers.getOrDefault(s, 0L)).put(timerTotals.getOrDefault(s, 0)));
       data.put(rows);
     }
     prefs.edit().putString(key, data.toString()).apply();
@@ -178,6 +287,8 @@ final class CookAssistant {
         dish.add(s);
         if (row.getBoolean(6)) done.add(s);
         if (row.getLong(7) != 0) timers.put(s, row.getLong(7));
+        else if (row.optLong(9, 0L) > 0) pausedTimers.put(s, row.optLong(9, 0L));
+        if (row.optInt(10, 0) > 0) timerTotals.put(s, row.optInt(10, 0));
         if (row.getBoolean(8)) current = s;
       }
     }
@@ -194,6 +305,7 @@ final class CookAssistant {
     done.retainAll(plan);
     timers.keySet().retainAll(plan);
     pausedTimers.keySet().retainAll(plan);
+    timerTotals.keySet().retainAll(plan);
     expandedTips.retainAll(plan);
     expandedFoods.retainAll(plan);
     if (!plan.contains(current)) current = next(null);
@@ -254,10 +366,13 @@ final class CookAssistant {
   }
 
   private void timerBar(LinearLayout page, TextView countdown) {
-    if (timers.isEmpty()) return;
+    if (timers.isEmpty() && pausedTimers.isEmpty()) return;
     Map<Step, TextView> labels = new LinkedHashMap<>();
     if (!overview && timers.containsKey(current)) labels.put(current, countdown);
-    int count = timers.size() - labels.size();
+    List<Step> barSteps = new ArrayList<>();
+    for (Step s : timers.keySet()) if (!labels.containsKey(s)) barSteps.add(s);
+    for (Step s : pausedTimers.keySet()) if (overview || s != current) barSteps.add(s);
+    int count = barSteps.size();
     LinearLayout bar;
     if (count == 0) bar = page;
     else {
@@ -266,63 +381,51 @@ final class CookAssistant {
       if (count > 1) m.label(line, count + " 项 ›  ", 14, m.theme.accent);
       bar = count == 1 ? line : strip(line);
       if (m.theme.ringTimer && bar != line) { bar.setClipChildren(false); bar.setClipToPadding(false); m.pad(bar, 2, 2); }
-      for (Step s : timers.keySet()) {
-        if (labels.containsKey(s)) continue;
+      for (Step s : barSteps) {
+        boolean paused = !timers.containsKey(s);
         LinearLayout item = m.box(bar, true);
         item.setLayoutParams(new LinearLayout.LayoutParams(count == 1 ? -1 : -2, -2));
-        if (m.theme.ringTimer) {
-          item.setBackground(m.theme.shape(m.theme.accentSoft, m.dp(12), m.theme.border, m.dp(1)));
-          item.setElevation(m.dp(2));
-        } else {
-          m.bg(item, m.theme.accentSoft, 12);
-        }
-        m.pad(item, 10, 6);
-        item.setMinimumHeight(m.dp(42));
-        TextView name = m.label(item, "♨  " + s.dish + " · " + (s.waitOnly ? kind(s) : heading(s)), 15, m.theme.ink);
-        name.setSingleLine();
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        name.setTypeface(Typeface.DEFAULT_BOLD);
-        if (count == 1) m.grow(name);
-        else name.setMaxWidth(m.dp(162));
-        TextView t = m.label(item, "", 19, m.theme.accent);
+        int fill = paused ? m.theme.surfaceAlt : m.theme.accentSoft;
+        if (m.theme.ringTimer) { item.setBackground(m.theme.shape(fill, m.dp(12), m.theme.border, m.dp(1))); item.setElevation(m.dp(2)); }
+        else m.bg(item, fill, 12);
+        m.pad(item, 10, 6); item.setMinimumHeight(m.dp(42));
+        TextView name = m.label(item, (paused ? "⏸  " : "♨  ") + s.dish + " · " + (s.waitOnly ? kind(s) : heading(s)), 15, m.theme.ink);
+        name.setSingleLine(); name.setEllipsize(TextUtils.TruncateAt.END); name.setTypeface(Typeface.DEFAULT_BOLD);
+        if (count == 1) m.grow(name); else name.setMaxWidth(m.dp(162));
+        TextView t = m.label(item, paused ? "  " + clock(Math.max(1, (pausedTimers.get(s) + 999) / 1000)) + " ›" : "", 19, paused ? m.theme.muted : m.theme.accent);
         t.setFontFeatureSettings("tnum");
-        labels.put(s, t);
+        if (!paused) labels.put(s, t);
         item.setOnClickListener(v -> jump(s));
         if (overview) m.action(item, "取消", false, () -> cancel(s));
         if (count > 1) bar.addView(new Space(m), m.dp(8), 1);
       }
       m.gap(page, 8);
     }
+    if (labels.isEmpty()) return;
     Runnable tick = new Runnable() {
       public void run() {
         if (page != m.page || !bar.isAttachedToWindow()) return;
         long now = System.currentTimeMillis();
         boolean running = false;
         for (Step s : labels.keySet()) {
-          long end = timers.get(s);
-          long left = Math.max(0, (end - now + 999) / 1000);
+          long end = timers.get(s), left = Math.max(0, (end - now + 999) / 1000);
           TextView label = labels.get(s);
           if (!Long.valueOf(left).equals(label.getTag())) {
             label.setTag(left);
             boolean large = label == countdown;
             label.setText(large ? clock(left) : "  " + (left > 0 ? clock(left) : "待确认") + " ›");
             label.setTextColor(left <= 10 ? m.theme.danger : large ? m.theme.warm : m.theme.accent);
-            if (large && activeRing != null) {
-              float p = s.seconds > 0 ? (float) left / s.seconds : 0f;
-              activeRing.setState(p, left <= 10 ? m.theme.danger : m.theme.warm);
-            }
+            if (large && activeRing != null)
+              activeRing.setState((float) left / Math.max(1, timerTotal(s)), left <= 10 ? m.theme.danger : m.theme.warm);
           }
           // 负值保留截止时刻，标记已经提醒，但仍须手动确认完成。
           if (end > 0 && left <= 0) {
-            timers.put(s, -end);
-            cancelAlarm(s);
-            alertTimer();
+            timers.put(s, -end); cancelAlarm(s); alertTimer();
             m.say(title(s) + " 时间到，请检查火候和熟度");
             if (label == countdown) {
               if (activeTimerState != null) activeTimerState.setText("时间到");
               if (activeTimerAction != null) {
-                activeTimerAction.setText("取消");
-                activeTimerAction.setTextColor(m.theme.danger);
+                activeTimerAction.setText("取消"); activeTimerAction.setTextColor(m.theme.danger);
                 activeTimerAction.setBackground(m.theme.ripple(m.theme.surfaceAlt, m.dp(20), m.theme.danger, m.dp(1)));
               }
             }
@@ -335,10 +438,7 @@ final class CookAssistant {
     };
     bar.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
       public void onViewAttachedToWindow(View v) { activeTimerBar = v; v.post(tick); }
-      public void onViewDetachedFromWindow(View v) {
-        if (activeTimerBar == v) activeTimerBar = null;
-        v.removeCallbacks(tick);
-      }
+      public void onViewDetachedFromWindow(View v) { if (activeTimerBar == v) activeTimerBar = null; v.removeCallbacks(tick); }
     });
     if (bar.isAttachedToWindow()) { activeTimerBar = bar; bar.post(tick); }
   }
@@ -359,6 +459,14 @@ final class CookAssistant {
     } catch (Exception ignored) {}
   }
 
+  private long adjustMs(Step s, long remainMs, int delta) {
+    long nextMs = delta < 0 ? Math.max(Math.min(remainMs, 5000L), remainMs + delta * 1000L) : remainMs + delta * 1000L;
+    if (nextMs == remainMs) return -1;
+    int prevSec = (int) ((remainMs + 999) / 1000), nextSec = (int) ((nextMs + 999) / 1000);
+    timerTotals.put(s, Math.max(nextSec, timerTotal(s) + (nextSec - prevSec)));
+    return nextMs;
+  }
+
   private void adjustTimer(Step s, int delta) {
     long now = System.currentTimeMillis();
     if (timers.containsKey(s)) {
@@ -366,75 +474,47 @@ final class CookAssistant {
       if (end <= 0) {
         if (delta <= 0) return;
         long nextEnd = now + delta * 1000L;
-        timers.put(s, nextEnd);
-        s.seconds = Math.max(s.seconds, delta);
-        scheduleAlarm(s, nextEnd);
+        timers.put(s, nextEnd); timerTotals.put(s, Math.max(timerTotal(s), delta));
+        scheduleAlarm(s, nextEnd); checkTimerPermsOnStart();
       } else {
-        int left = (int) Math.max(1, (end - now + 999) / 1000);
-        int next = delta < 0 ? Math.max(Math.min(left, 5), left + delta) : left + delta;
-        if (next == left) return;
-        long nextEnd = now + next * 1000L;
-        timers.put(s, nextEnd);
-        s.seconds = Math.max(next, s.seconds + (next - left));
-        scheduleAlarm(s, nextEnd);
+        long nextMs = adjustMs(s, Math.max(1000L, end - now), delta);
+        if (nextMs < 0) return;
+        timers.put(s, now + nextMs); scheduleAlarm(s, now + nextMs);
       }
-      show();
-      return;
+      show(); return;
     }
     if (pausedTimers.containsKey(s)) {
-      int left = (int) Math.max(1, pausedTimers.get(s));
-      int next = delta < 0 ? Math.max(Math.min(left, 5), left + delta) : left + delta;
-      if (next == left) return;
-      pausedTimers.put(s, (long) next);
-      s.seconds = Math.max(next, s.seconds + (next - left));
-      show();
-      return;
+      long nextMs = adjustMs(s, Math.max(1000L, pausedTimers.get(s)), delta);
+      if (nextMs < 0) return;
+      pausedTimers.put(s, nextMs); show(); return;
     }
-    int next = Math.max(0, s.seconds + delta);
-    if (next == s.seconds) return;
-    s.seconds = next;
+    int cur = timerTotal(s), next = Math.max(0, cur + delta);
+    if (next == cur) return;
+    if (next == s.seconds) timerTotals.remove(s); else timerTotals.put(s, next);
     show();
   }
 
   private void toggleTimer(Step s) {
     if (timers.containsKey(s)) {
-      long end = timers.get(s);
-      if (end <= 0) { cancel(s); return; }
-      long left = Math.max(1, (end - System.currentTimeMillis() + 999) / 1000);
-      cancelAlarm(s);
-      timers.remove(s);
-      pausedTimers.put(s, left);
-      show();
-      return;
+      long end = timers.get(s); if (end <= 0) { cancel(s); return; }
+      cancelAlarm(s); timers.remove(s); pausedTimers.put(s, Math.max(1000L, end - System.currentTimeMillis()));
+      show(); return;
     }
     if (pausedTimers.containsKey(s)) {
-      long left = pausedTimers.remove(s);
-      long end = System.currentTimeMillis() + left * 1000L;
-      timers.put(s, end);
-      scheduleAlarm(s, end);
-      CookTimerReceiver.requestPermissionOnce(m);
-      show();
-      return;
+      long end = System.currentTimeMillis() + pausedTimers.remove(s);
+      timers.put(s, end); scheduleAlarm(s, end); checkTimerPermsOnStart(); show(); return;
     }
-    if (s.seconds <= 0) { addTimerDialog(s); return; }
-    long end = System.currentTimeMillis() + s.seconds * 1000L;
-    timers.put(s, end);
-    scheduleAlarm(s, end);
-    CookTimerReceiver.requestPermissionOnce(m);
-    Step other = next(s);
-    jump(s.waitOnly && other != null ? other : s);
+    int total = timerTotal(s); if (total <= 0) { addTimerDialog(s); return; }
+    timerTotals.put(s, total);
+    long end = System.currentTimeMillis() + total * 1000L;
+    timers.put(s, end); scheduleAlarm(s, end); checkTimerPermsOnStart();
+    Step other = next(s); jump(s.waitOnly && other != null ? other : s);
   }
 
   private void startAddedTimer(Step s, int seconds) {
-    s.seconds = seconds;
-    s.minutes = (seconds + 59) / 60;
-    s.estimated = false;
+    timerTotals.put(s, seconds); pausedTimers.remove(s);
     long end = System.currentTimeMillis() + seconds * 1000L;
-    pausedTimers.remove(s);
-    timers.put(s, end);
-    scheduleAlarm(s, end);
-    CookTimerReceiver.requestPermissionOnce(m);
-    show();
+    timers.put(s, end); scheduleAlarm(s, end); checkTimerPermsOnStart(); show();
   }
 
   private void addTimerDialog(Step s) {
@@ -474,6 +554,7 @@ final class CookAssistant {
           cancelAlarm(s);
           timers.remove(s);
           pausedTimers.remove(s);
+          timerTotals.remove(s);
           show();
         }).show();
   }
@@ -483,6 +564,7 @@ final class CookAssistant {
     activeRing = null;
     activeTimerState = null;
     activeTimerAction = null;
+    activePermRefresh = null;
     Runnable backAction = exitAction();
     LinearLayout head = m.kitchen(3, "做菜助手", backAction);
     LinearLayout page = m.page;
@@ -497,6 +579,15 @@ final class CookAssistant {
     topTitle.setSingleLine();
     topTitle.setEllipsize(TextUtils.TruncateAt.END);
     m.grow(topTitle);
+    if (finished == 0 && !names.isEmpty()) {
+      TextView foodBtn = m.label(head, "食材", 13, m.theme.ink);
+      foodBtn.setTypeface(Typeface.DEFAULT_BOLD); foodBtn.setSingleLine(); foodBtn.setGravity(Gravity.CENTER);
+      foodBtn.setMinHeight(m.dp(36)); m.pad(foodBtn, 10, 4);
+      foodBtn.setBackground(m.theme.ripple(m.theme.surfaceAlt, m.dp(18), m.theme.border, m.dp(1)));
+      foodBtn.setContentDescription("查看当前菜谱食材用量");
+      foodBtn.setOnClickListener(v -> showIngredientsDialog());
+      head.addView(new Space(m), m.dp(6), 1);
+    }
     if (guiding) {
       int ci = owner.get(current);
       Recipe cr = recipes.get(ci);
@@ -541,6 +632,7 @@ final class CookAssistant {
     TextView countdown = new TextView(m);
     if (finished == 0) {
       timerBar(page, countdown);
+      permBanner(page);
       if (overview) filters(page);
     }
     ScrollView scroll = overview || finished != 0 ? new ScrollView(m) : guideScroll();
@@ -554,6 +646,84 @@ final class CookAssistant {
   }
 
   // 只在正文横划浏览，不触发完成；纵向滚动、双指操作和计时条不参与切步。
+  private void permBanner(LinearLayout page) {
+    if (notifyHintVisible && CookTimerReceiver.hasNotifyPermission(m)) notifyHintVisible = false;
+    if (exactHintVisible && CookTimerReceiver.canScheduleExact(m)) exactHintVisible = false;
+    boolean showNotify = notifyHintVisible, showExact = !showNotify && exactHintVisible && !exactHintDismissed;
+    if (!showNotify && !showExact) return;
+    LinearLayout banner = m.box(page, true); Space sp = new Space(m);
+    banner.setBackground(m.theme.shape(m.theme.warmSoft, m.dp(12), m.theme.border, m.dp(1))); m.pad(banner, 10, 6);
+    m.grow(m.label(banner, showNotify ? "未开启通知权限，切后台可能收不到提醒" : "未开启精准闹钟，息屏提醒可能延迟", 12, m.theme.warmInk));
+    TextView go = m.label(banner, "去开启", 12, m.theme.accent), close = m.label(banner, "×", 15, m.theme.muted);
+    go.setTypeface(Typeface.DEFAULT_BOLD); go.setMinHeight(m.dp(30)); go.setGravity(Gravity.CENTER); m.pad(go, 8, 2);
+    go.setOnClickListener(v -> CookTimerReceiver.openSettings(m, showNotify));
+    close.setMinWidth(m.dp(28)); close.setMinHeight(m.dp(30)); close.setGravity(Gravity.CENTER);
+    Runnable hide = () -> { banner.setVisibility(View.GONE); sp.setVisibility(View.GONE); };
+    close.setOnClickListener(v -> { if (showNotify) notifyHintVisible = false; else { exactHintDismissed = true; exactHintVisible = false; } hide.run(); });
+    page.addView(sp, 1, m.dp(6));
+    Runnable refresh = () -> { if (showNotify ? CookTimerReceiver.hasNotifyPermission(m) : CookTimerReceiver.canScheduleExact(m)) { if (showNotify) notifyHintVisible = false; else exactHintVisible = false; hide.run(); } };
+    activePermRefresh = refresh;
+    banner.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+      public void onViewAttachedToWindow(View v) {}
+      public void onViewDetachedFromWindow(View v) { if (activePermRefresh == refresh) activePermRefresh = null; }
+    });
+  }
+
+  private void showIngredientsDialog() {
+    ScrollView scroll = new ScrollView(m); LinearLayout box = m.box(null, false); m.pad(box, 18, 10); scroll.addView(box);
+    List<Integer> order = new ArrayList<>();
+    int curIdx = current != null && owner.containsKey(current) ? owner.get(current) : -1;
+    if (curIdx >= 0) order.add(curIdx);
+    for (int i = 0; i < names.size(); i++) if (i != curIdx) order.add(i);
+    for (int idx = 0; idx < order.size(); idx++) {
+      int i = order.get(idx); Recipe r = ownerRecipe(i); String k = itemKey(i); int[] counts = r != null ? r.servings.get(k) : null;
+      if (names.size() > 1 || counts != null) {
+        String ht = (names.size() > 1 ? names.get(i) + (i == curIdx ? " · 当前" : "") : "")
+            + (counts != null ? (names.size() > 1 ? "  " : "") + "原 " + counts[0] + " 人 → 按 " + counts[1] + " 人" : "");
+        TextView h = m.label(box, ht, 14, m.theme.accent); h.setTypeface(Typeface.DEFAULT_BOLD); m.pad(h, 0, idx > 0 ? 8 : 2);
+      }
+      List<String[]> rows = extractDishFoods(i, r, k, counts);
+      if (rows.isEmpty()) m.label(box, "暂未整理出食材清单", 14, m.theme.muted);
+      else {
+        String group = "";
+        for (String[] row : rows) {
+          if (!row[0].isEmpty() && !row[0].equals(group)) {
+            group = row[0]; TextView g = m.label(box, group, 12, m.theme.muted); g.setTypeface(Typeface.DEFAULT_BOLD); m.pad(g, 0, 4);
+          }
+          LinearLayout line = m.box(box, true); m.pad(line, 0, 4);
+          m.grow(m.label(line, row[1], 15, m.theme.ink));
+          if (!row[2].isEmpty()) m.label(line, row[2], 14, m.theme.warm).setTypeface(Typeface.DEFAULT_BOLD);
+        }
+      }
+      if (idx + 1 < order.size()) { m.gap(box, 6); View sep = new View(m); sep.setBackgroundColor(m.theme.divider); box.addView(sep, -1, m.dp(1)); }
+    }
+    String title = names.size() == 1 ? "食材清单 · " + names.get(0) : "食材速览（" + names.size() + " 道菜）";
+    m.theme.dialog(m).setTitle(title).setView(scroll).setPositiveButton("关闭", null).show();
+  }
+
+  private List<String[]> extractDishFoods(int i, Recipe r, String k, int[] counts) {
+    List<String[]> out = new ArrayList<>(); String fb = "";
+    if (r != null) {
+      Import.Detail d = null;
+      if (k.isEmpty()) { d = r.detail("", r.title, r.text, r.pages("", -1)); fb = r.text + "\n" + r.photoText(); }
+      else for (String[] c : r.children()) if (k.equals(c[4])) {
+        int img = -1; try { img = Integer.parseInt(c[2]); } catch (NumberFormatException ignored) {}
+        List<String> pages = r.pages(k, img); d = r.detail(k, c[0], c[1], pages);
+        fb = c[1] + (pages.isEmpty() ? "" : "\n" + TextUtils.join("\n", pages)); break;
+      }
+      if (d != null && !d.empty()) { if (counts != null) d.adjust(counts); if (!d.foods.isEmpty()) return d.foods; }
+      if (!fb.trim().isEmpty()) {
+        for (String[] it : Shopping.build(Collections.singletonList(fb))) out.add(new String[] {"", it[0], it[1]});
+        if (!out.isEmpty()) return out;
+      }
+    }
+    if (i < dishes.size() && !dishes.get(i).isEmpty()) {
+      String head = extractIngredients(dishes.get(i).get(0))[0];
+      if (!head.isEmpty()) for (String p : head.split("\\s{2,}")) if (!p.trim().isEmpty()) out.add(new String[] {"", p.trim(), ""});
+    }
+    return out;
+  }
+
   private ScrollView guideScroll() {
     return new ScrollView(m) {
       float x, y;
@@ -719,7 +889,7 @@ final class CookAssistant {
       String doneText = s.seconds > 0 ? "✓ 已完成 · " + duration(s) : "✓ 已完成";
       TextView doneLabel = m.label(body, doneText, 16, m.theme.accent);
       doneLabel.setTypeface(Typeface.DEFAULT_BOLD);
-    } else if (!timed && !paused && s.seconds <= 0) {
+    } else if (!timed && !paused && timerTotal(s) <= 0) {
       LinearLayout addRow = m.box(body, true);
       TextView addBtn = m.action(addRow, "＋  添加计时", false, () -> addTimerDialog(s));
       addBtn.setTextSize(15);
@@ -731,8 +901,9 @@ final class CookAssistant {
     } else {
       long endVal = timed ? timers.get(s) : 0L;
       boolean running = timed && endVal > 0, overdue = timed && endVal <= 0;
+      int totalSec = Math.max(1, timerTotal(s));
       long shownSec = running ? Math.max(0, (endVal - System.currentTimeMillis() + 999) / 1000)
-          : overdue ? 0 : paused ? pausedTimers.get(s) : s.seconds;
+          : overdue ? 0 : paused ? Math.max(1, (pausedTimers.get(s) + 999) / 1000) : timerTotal(s);
       LinearLayout timerCard = m.box(body, true);
       timerCard.setBackground(m.theme.shape(timed || paused ? m.theme.warmSoft : m.theme.surface,
           m.dp(14), m.theme.border, m.dp(1)));
@@ -742,7 +913,7 @@ final class CookAssistant {
         RingTimerView ring = new RingTimerView(m, m.dp(4), m.theme.warmSoft,
             overdue || (running && shownSec <= 10) ? m.theme.danger : m.theme.warm);
         activeRing = ring;
-        float ratio = overdue ? 0f : s.seconds > 0 ? (float) shownSec / s.seconds : 1f;
+        float ratio = overdue ? 0f : (float) shownSec / totalSec;
         ring.setState(ratio, overdue || (running && shownSec <= 10) ? m.theme.danger : m.theme.warm);
         timerCard.addView(ring, new LinearLayout.LayoutParams(m.dp(34), m.dp(34)));
         timerCard.addView(new Space(m), m.dp(8), 1);
@@ -758,7 +929,7 @@ final class CookAssistant {
       countdown.setText(clock(shownSec));
       countdown.setTextColor(overdue || (running && shownSec <= 10) ? m.theme.danger : m.theme.warm);
       timeCol.addView(countdown, -1, -2);
-      String stText = overdue ? "时间到" : running ? "计时中" : paused ? "已暂停" : (s.estimated ? "预估 · 待开始" : "待开始");
+      String stText = overdue ? "时间到" : running ? "计时中" : paused ? "已暂停" : (s.estimated && !timerTotals.containsKey(s) ? "预估 · 待开始" : "待开始");
       TextView stateLabel = m.label(timeCol, stText, 11, overdue ? m.theme.danger : m.theme.muted);
       activeTimerState = stateLabel;
       TextView minus30 = m.action(timerCard, "-30s", false, () -> adjustTimer(s, -30));
@@ -767,7 +938,7 @@ final class CookAssistant {
       minus30.setTextSize(13); minus30.setTypeface(Typeface.DEFAULT_BOLD);
       minus30.setMinWidth(m.dp(48)); minus30.setMinHeight(m.dp(40)); m.pad(minus30, 8, 4);
       minus30.setBackground(m.theme.ripple(m.theme.surfaceAlt, m.dp(18), m.theme.border, m.dp(1)));
-      boolean canMinus = !overdue && (running || (paused && shownSec > 5) || (!timed && !paused && s.seconds > 30));
+      boolean canMinus = !overdue && (running || (paused && shownSec > 5) || (!timed && !paused && timerTotal(s) > 30));
       minus30.setEnabled(canMinus);
       if (!canMinus) minus30.setAlpha(.4f);
       timerCard.addView(new Space(m), m.dp(6), 1);
@@ -842,6 +1013,7 @@ final class CookAssistant {
     cancelAlarm(s);
     timers.remove(s);
     pausedTimers.remove(s);
+    timerTotals.remove(s);
     done.add(s);
     int idx = owner.get(s);
     if (done.containsAll(dishes.get(idx))) { checkDone(idx); m.say("「" + s.dish + "」完成啦！"); }
@@ -944,6 +1116,7 @@ final class CookAssistant {
             if (done.remove(s)) done.add(dish.get(index));
             if (expandedTips.remove(s)) expandedTips.add(dish.get(index));
             if (expandedFoods.remove(s)) expandedFoods.add(dish.get(index));
+            timerTotals.remove(s);
             if (current == s) current = dish.get(index);
           }
           edited();

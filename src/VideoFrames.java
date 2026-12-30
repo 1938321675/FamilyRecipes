@@ -25,18 +25,19 @@ final class VideoFrames {
     MediaMetadataRetriever video = new MediaMetadataRetriever();
     List<int[]> pictures = new ArrayList<>();
     Map<String, String> lines = new LinkedHashMap<>();
-    boolean failed = false, sparse;
-    int decoded = 0;
+    boolean initFailed = false, sparse;
+    int decoded = 0, ocrAttempts = 0, ocrFails = 0;
+    String ocrErr = null;
     try {
       video.setDataSource(file.getAbsolutePath());
-      long duration = Long.parseLong(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+      long duration = parseLong(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
       if (duration <= 0) throw new IOException("无法读取视频时长");
       sparse = duration > MAX_FRAMES * 500L;
       int count = sparse ? MAX_FRAMES : (int) ((duration + 499) / 500);
       if (Build.VERSION.SDK_INT < 27) {
-        int w = Integer.parseInt(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
-        int h = Integer.parseInt(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
-        if (w <= 0 || h <= 0 || (long) w * h > 2560 * 1440)
+        long w = parseLong(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+        long h = parseLong(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+        if (w <= 0 || h <= 0 || w * h > 2560L * 1440L)
           throw new IOException("Android 8.0 请先将视频缩小到 1080p");
       }
       LocalOcr engine = null;
@@ -46,14 +47,15 @@ final class VideoFrames {
         } catch (CancellationException e) {
           throw e;
         } catch (Exception | LinkageError e) {
-          failed = true;
+          initFailed = true;
+          ocrErr = briefErr(e);
         }
       }
       try (LocalOcr reader = engine) {
         int savedBucket = -1, captionBucket = -1;
         for (int i = 0; i < count; i++) {
           check(cancelled);
-          if (failed && !screenshots) break;
+          if (initFailed && !screenshots) break;
           if (i % 5 == 0) progress.accept("本地抽帧 " + (i + 1) + "/" + count);
           long ms = sparse ? duration * i / count : i * 500L;
           Bitmap frame = decode(video, ms * 1000);
@@ -63,13 +65,15 @@ final class VideoFrames {
             decoded++;
             int before = lines.size();
             boolean caption = false;
-            if (reader != null && !failed) {
+            if (reader != null) {
+              ocrAttempts++;
               try {
                 caption = collect(lines, reader.read(frame));
               } catch (CancellationException e) {
                 throw e;
               } catch (Exception | LinkageError e) {
-                failed = true;
+                ocrFails++;
+                if (ocrErr == null) ocrErr = briefErr(e);
               }
             }
             // 每段先留代表图；首次出现新字幕时替换无字图，重复字幕不再截图。
@@ -100,13 +104,26 @@ final class VideoFrames {
       video.release();
     }
     check(cancelled);
-    if (decoded == 0 && (screenshots || !failed)) throw new IOException("未解码出视频画面");
+    if (decoded == 0 && (screenshots || !initFailed)) throw new IOException("未解码出视频画面");
     r.text = merge(r.text, lines);
-    String result = !ocr ? "未开启字幕识别" : failed ? "字幕识别失败" : lines.isEmpty()
-        ? "未识别到有效字幕" : "识别到" + lines.size() + "行字幕，请核对用量";
-    if (failed && !lines.isEmpty()) result += "，已保留部分字幕";
+    boolean ocrFailed = ocr && (initFailed || (ocrFails > 0 && (ocrFails == ocrAttempts || lines.isEmpty())));
+    String result = !ocr ? "未开启字幕识别"
+        : ocrFailed ? ("字幕识别失败" + (ocrErr == null || ocrErr.isEmpty() ? "" : "（" + ocrErr + "）"))
+        : lines.isEmpty() ? "未识别到有效字幕" : "识别到" + lines.size() + "行字幕，请核对用量";
     if (screenshots) result += "，保留" + pictures.size() + "张截图";
     return result + (sparse ? "（长视频已间隔采样）" : "");
+  }
+
+  private static long parseLong(String s) {
+    if (s == null) return 0L;
+    try { return Long.parseLong(s.trim()); } catch (NumberFormatException e) { return 0L; }
+  }
+
+  private static String briefErr(Throwable e) {
+    String m = e == null ? null : e.getMessage();
+    if (m != null) m = m.replaceAll("\\s+", " ").trim();
+    if (m == null || m.isEmpty()) m = e == null ? "未知错误" : e.getClass().getSimpleName();
+    return m.length() > 40 ? m.substring(0, 40) + "…" : m;
   }
 
   private static void check(BooleanSupplier cancelled) {
@@ -327,11 +344,13 @@ final class VideoFrames {
       String nk = normKey(line);
       String matched = null;
       if (nk.length() >= 4) {
+        String dk = digitKey(line);
         List<String> keys = new ArrayList<>(lines.keySet());
         for (int i = Math.max(0, keys.size() - 6); i < keys.size(); i++) {
           String ok = keys.get(i);
-          String onk = normKey(lines.get(ok));
-          if (onk.length() < 4) continue;
+          String old = lines.get(ok);
+          String onk = normKey(old);
+          if (onk.length() < 4 || !dk.equals(digitKey(old))) continue;
           int maxLen = Math.max(nk.length(), onk.length());
           int minLen = Math.min(nk.length(), onk.length());
           int dist = editDistance(nk, onk);

@@ -114,7 +114,7 @@ final class Shopping {
     String u = raw.toLowerCase(Locale.ROOT);
     if (u.equals("kg") || u.equals("千克") || u.equals("公斤")) return "克";
     if (u.equals("l") || u.equals("升") || u.equals("ml")) return "毫升";
-    if (u.equals("g") || u.equals("两")) return "克";
+    if (u.equals("g") || u.equals("两") || u.equals("斤")) return "克";
     if (u.contains("汤勺") || u.equals("汤匙") || u.equals("大勺")) return "勺";
     if (u.equals("茶勺")) return "茶匙";
     return u;
@@ -164,9 +164,52 @@ final class Shopping {
     String unit = m.group(2).toLowerCase(Locale.ROOT);
     double base = v;
     if (unit.equals("千克") || unit.equals("公斤") || unit.equals("kg") || unit.equals("升") || unit.equals("l")) base = v * 1000;
+    else if (unit.equals("斤")) base = v * 500;
     else if (unit.equals("两")) base = v * 50;
     String k = unitKey(unit);
     nums.get(name).put(k, nums.get(name).getOrDefault(k, 0.0) + base);
+  }
+
+  private static void parseAmount(String text, Map<String, Double> nums, Set<String> loose) {
+    if (text == null || text.trim().isEmpty()) return;
+    for (String raw : text.split("、")) {
+      String part = raw.trim();
+      if (part.isEmpty()) continue;
+      Matcher m = QTY.matcher(part);
+      if (!m.matches() || m.group(3) != null || m.group(1).matches("[大小多]半|十?几|.*[-~～至—].*")) {
+        loose.add(part);
+        continue;
+      }
+      double v = number(m.group(1));
+      if (v < 0) { loose.add(part); continue; }
+      String unit = m.group(2).toLowerCase(Locale.ROOT);
+      double base = v;
+      if (unit.equals("千克") || unit.equals("公斤") || unit.equals("kg") || unit.equals("升") || unit.equals("l")) base = v * 1000;
+      else if (unit.equals("斤")) base = v * 500;
+      else if (unit.equals("两")) base = v * 50;
+      String k = unitKey(unit);
+      nums.put(k, nums.getOrDefault(k, 0.0) + base);
+    }
+  }
+
+  /** 比较买菜清单已勾选快照与当前合并用量：仅在数值增大或新增分量描述时返回 true。 */
+  static boolean amountIncreased(String boughtAmt, String currentAmt) {
+    String oldS = boughtAmt == null ? "" : boughtAmt.trim();
+    String curS = currentAmt == null ? "" : currentAmt.trim();
+    if (oldS.isEmpty() || curS.isEmpty() || oldS.equals(curS)) return false;
+    Map<String, Double> oldNums = new LinkedHashMap<>(), curNums = new LinkedHashMap<>();
+    Set<String> oldLoose = new LinkedHashSet<>(), curLoose = new LinkedHashSet<>();
+    parseAmount(oldS, oldNums, oldLoose);
+    parseAmount(curS, curNums, curLoose);
+    for (Map.Entry<String, Double> e : curNums.entrySet()) {
+      Double prev = oldNums.get(e.getKey());
+      if (prev == null || e.getValue() > prev + 1e-6) return true;
+    }
+    for (String s : curLoose) {
+      if (s.equals("适量") && (!oldNums.isEmpty() || !oldLoose.isEmpty())) continue;
+      if (!oldLoose.contains(s)) return true;
+    }
+    return false;
   }
 
   private static void record(Map<String, List<String>> items, String raw, String amount) {

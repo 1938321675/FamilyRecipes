@@ -5,6 +5,7 @@ $java="$Tools\jdk\bin"
 $bt="$Tools\tools"
 $android="$Tools\platform\android.jar"
 $out=Join-Path $Tools ([guid]::NewGuid().ToString())
+try {
 New-Item -Type Directory "$out\classes"|Out-Null
 function run($exe){ & $exe @args; if($LASTEXITCODE){throw "$exe : $LASTEXITCODE"} }
 $cache="$Tools\ocr"
@@ -55,3 +56,8 @@ if(!(Test-Path $key)){New-Item -ItemType Directory -Force "$env:USERPROFILE\.and
 run "$java\java.exe" -jar "$bt\lib\apksigner.jar" sign --ks $key --ks-pass pass:android --out "$out\FamilyRecipes.apk" "$out\aligned.apk"
 run "$java\java.exe" -jar "$bt\lib\apksigner.jar" verify --verbose "$out\FamilyRecipes.apk"
 Copy-Item "$out\FamilyRecipes.apk" "$PSScriptRoot\FamilyRecipes.apk" -Force
+} finally {
+    if (Test-Path -LiteralPath $out) {
+        Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}

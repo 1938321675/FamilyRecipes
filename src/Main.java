@@ -232,6 +232,16 @@ public class Main extends Activity {
     inForeground = true;
     checkClipboard();
     updater.resume();
+    CookAssistant.onActivityResume();
+  }
+
+  @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); handleTimerIntent(intent); }
+
+  @Override public void onRequestPermissionsResult(int req, String[] perms, int[] grants) {
+    super.onRequestPermissionsResult(req, perms, grants);
+    if (req == CookTimerReceiver.REQ_NOTIFY && grants.length > 0 && grants[0] != android.content.pm.PackageManager.PERMISSION_GRANTED
+        && Build.VERSION.SDK_INT >= 33 && !shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS"))
+      CookAssistant.onNotifyPermissionDenied();
   }
 
   @Override protected void onPause() {
@@ -315,6 +325,7 @@ public class Main extends Activity {
     updater = new Updater(this);
     updater.cleanCache(null);
     worker.execute(() -> {
+      try { CookAssistant.pruneExpiredPrefs(this); } catch (Exception ignored) {}
       try { loadFoodModel(); } catch (Exception ignored) {}
       GitHubAuth.AuthResult a = GitHubAuth.loadEncrypted(this);
       if (a != null) { authToken = a.token; authAccount = a.login; }
@@ -323,6 +334,7 @@ public class Main extends Activity {
     Intent i = getIntent();
     if (i == null) return;
     String action = i.getAction(), type = i.getType();
+    if (CookTimerReceiver.ACTION_OPEN_TIMER.equals(action)) { if (state == null) handleTimerIntent(i); return; }
     if (Intent.ACTION_MAIN.equals(action)) {
       guidePending = Guide.pending(this);
       clipboardPending = state == null || guidePending;
@@ -1993,6 +2005,7 @@ public class Main extends Activity {
     }
     if (toTip) {
       String id = r.dir.getName();
+      CookAssistant.cancelTimers(this, id);
       boolean changed = picked.removeIf(k -> k.equals(id) || k.startsWith(id + "#"));
       if (changed) savePlan();
     }
@@ -2030,16 +2043,42 @@ public class Main extends Activity {
     say("已复制文字菜谱，可直接发到微信");
   }
 
-  private void startSingleCooking(Recipe r, String[] child, String title, String text, String servingKey, Runnable back) {
+  private void startSingleCooking(Recipe r, String[] child, String title, String text, String servingKey, Runnable back) { startSingleCooking(r, child, title, text, servingKey, back, -1, null); }
+
+  private void startSingleCooking(Recipe r, String[] child, String title, String text, String servingKey, Runnable back,
+      int focusDish, String focusText) {
     boolean whole = child == null;
     int img = whole ? finishedPhoto(r) : Integer.parseInt(child[2]);
     String[] item = whole ? new String[] {title, text, r.dir.getName()} : new String[] {title, text, r.dir.getName(), title, child[2], child[4]};
     List<Step> steps = CookPlan.parse(title, text, whole ? r.photoText() : "", r.adjusted(item));
-    new CookAssistant(this, Collections.singletonList(steps), Collections.singletonList(title),
+    CookAssistant ca = new CookAssistant(this, Collections.singletonList(steps), Collections.singletonList(title),
         Collections.singletonList(whole ? r : r.singleImage(img)),
         Collections.singletonList(img < 0 || r.images.isEmpty() ? -1 : whole ? img : 0),
-        "single:" + (whole ? r.dir.getName() : child[3]),
-        Collections.singletonList(r), Collections.singletonList(servingKey), back).show();
+        "single:" + (whole ? r.dir.getName() : child[3]), Collections.singletonList(r), Collections.singletonList(servingKey), back);
+    if (focusDish >= 0 || focusText != null) ca.focusStep(focusDish, focusText);
+    ca.show();
+  }
+
+  private void handleTimerIntent(Intent i) {
+    if (i == null || !CookTimerReceiver.ACTION_OPEN_TIMER.equals(i.getAction())) return;
+    String planKey = i.getStringExtra(CookTimerReceiver.EXTRA_PLAN_KEY), stepText = i.getStringExtra(CookTimerReceiver.EXTRA_STEP_TEXT);
+    int dishIdx = i.getIntExtra(CookTimerReceiver.EXTRA_DISH_INDEX, -1);
+    i.setAction(null);
+    if (bookDirty || book.isEmpty()) home();
+    if (planKey != null && planKey.startsWith("single:")) {
+      String target = planKey.substring(7);
+      int hash = target.indexOf('#');
+      Recipe r = recipesById().get(hash >= 0 ? target.substring(0, hash) : target);
+      if (r == null) { say("该菜谱已删除"); return; }
+      if (hash >= 0) for (String[] c : r.children()) if (target.equals(c[3])) {
+        startSingleCooking(r, c, c[0], c[1], c[4], () -> detail(r, c, this::home, false, ""), dishIdx, stepText); return;
+      }
+      startSingleCooking(r, null, r.name(), r.text, "", () -> detail(r), dishIdx, stepText);
+      return;
+    }
+    loadPlan();
+    if (picked.isEmpty()) { say("今日菜单已清空"); planDay(); return; }
+    startCooking(choices(), dishIdx, stepText);
   }
 
   private void autoMenuDialog(Runnable prev) {
@@ -2785,7 +2824,10 @@ public class Main extends Activity {
               + (localVideo(r).isFile() ? "和原视频" : "") + "？")
               .setNegativeButton("取消", null)
               .setPositiveButton("删除", (d, w) -> {
+                String rid = r.dir.getName();
                 r.clean(true);
+                CookAssistant.cancelTimers(this, rid);
+                if (picked.removeIf(k -> k.equals(rid) || k.startsWith(rid + "#"))) savePlan();
                 markBookDirty();
                 home();
               }).show();
@@ -5516,6 +5558,8 @@ public class Main extends Activity {
   private static final String PREF_BUY = "today_shopping";
   final java.util.LinkedHashSet<String> picked = new java.util.LinkedHashSet<>();
   final java.util.LinkedHashSet<String> checkedItems = new java.util.LinkedHashSet<>();
+  final Map<String, String> checkedAmounts = new LinkedHashMap<>();
+  private String stalePlanDate = "";
 
   private android.content.SharedPreferences buyPrefs() {
     return getSharedPreferences(PREF_BUY, MODE_PRIVATE);
@@ -5525,31 +5569,120 @@ public class Main extends Activity {
     return new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
   }
 
+  private boolean hasManualItems() {
+    return !buyPrefs().getString("manual", "").trim().isEmpty();
+  }
+
   private void loadPlan() {
     android.content.SharedPreferences sp = buyPrefs();
     picked.clear();
     checkedItems.clear();
-    if (!todayKey().equals(sp.getString("date", ""))) {
-      sp.edit().remove("manual").apply();
-      savePlan();
-      return;
-    }
+    checkedAmounts.clear();
+    stalePlanDate = "";
+    String savedDate = sp.getString("date", "");
     String saved = sp.getString("keys", "");
     if (!saved.isEmpty()) for (String k : saved.split("\\n")) if (!k.isEmpty()) picked.add(k);
+    String manualStr = sp.getString("manual", "");
+    if (!todayKey().equals(savedDate)) {
+      if (picked.isEmpty() && manualStr.trim().isEmpty()) {
+        sp.edit().remove("manual").remove("removed").remove("checked_amounts").apply();
+        savePlan();
+        return;
+      }
+      stalePlanDate = savedDate.isEmpty() ? "之前" : savedDate;
+    }
+    String amtsJson = sp.getString("checked_amounts", "");
+    if (!amtsJson.isEmpty()) {
+      try {
+        org.json.JSONObject obj = new org.json.JSONObject(amtsJson);
+        for (Iterator<String> it = obj.keys(); it.hasNext();) {
+          String key = it.next();
+          checkedAmounts.put(key, obj.optString(key, ""));
+        }
+      } catch (Exception ignored) {}
+    }
+    Set<String> manualPairs = new HashSet<>();
+    for (String line : manualStr.split("\n")) if (line.contains("=")) manualPairs.add(line);
     String done = sp.getString("checked", "");
-    if (!done.isEmpty()) for (String k : done.split("\\n")) if (!k.isEmpty()) checkedItems.add(k);
+    if (!done.isEmpty()) {
+      for (String raw : done.split("\\n")) {
+        if (raw.isEmpty()) continue;
+        if (raw.startsWith("i:")) {
+          int eq = raw.indexOf('=');
+          if (eq > 2) {
+            String pair = raw.substring(2);
+            if (manualPairs.contains(pair)) {
+              checkedItems.add("m:" + pair);
+            } else {
+              String ck = "i:" + Shopping.canonicalName(raw.substring(2, eq));
+              checkedItems.add(ck);
+              String oldAmt = raw.substring(eq + 1);
+              if (!checkedAmounts.containsKey(ck) && !oldAmt.isEmpty()) checkedAmounts.put(ck, oldAmt);
+            }
+          } else {
+            checkedItems.add("i:" + Shopping.canonicalName(raw.substring(2)));
+          }
+        } else {
+          checkedItems.add(raw);
+        }
+      }
+    }
   }
 
   private void savePlan() {
     StringBuilder k = new StringBuilder(), c = new StringBuilder();
     for (String s : picked) { if (k.length() > 0) k.append('\n'); k.append(s); }
-    for (String s : checkedItems) { if (c.length() > 0) c.append('\n'); c.append(s); }
+    org.json.JSONObject amts = new org.json.JSONObject();
+    for (String s : checkedItems) {
+      if (c.length() > 0) c.append('\n');
+      c.append(s);
+      String a = checkedAmounts.get(s);
+      if (a != null) try { amts.put(s, a); } catch (Exception ignored) {}
+    }
     SharedPreferences prefs = buyPrefs();
+    String prevKeys = prefs.getString("keys", ""), prevDate = prefs.getString("date", "");
+    boolean dateChanged = !todayKey().equals(prevDate), removedAny = false;
+    if (!prevKeys.isEmpty()) for (String old : prevKeys.split("\\n")) if (!old.isEmpty() && !picked.contains(old)) { removedAny = true; break; }
     SharedPreferences.Editor edit = prefs.edit();
-    if (!todayKey().equals(prefs.getString("date", "")) || !k.toString().equals(prefs.getString("keys", "")))
-      edit.remove("removed");
-    edit.putString("date", todayKey()).putString("keys", k.toString())
-        .putString("checked", c.toString()).apply();
+    if (!k.toString().equals(prevKeys)) edit.remove("removed");
+    edit.putString("date", todayKey()).putString("keys", k.toString()).putString("checked", c.toString())
+        .putString("checked_amounts", amts.length() == 0 ? "" : amts.toString()).apply();
+    stalePlanDate = "";
+    if (dateChanged || picked.isEmpty() || removedAny) CookAssistant.cancelTimers(this, null);
+  }
+
+  private void clearPlan(Runnable refresh) {
+    picked.clear();
+    checkedItems.clear();
+    checkedAmounts.clear();
+    stalePlanDate = "";
+    buyPrefs().edit().remove("manual").remove("removed").remove("checked_amounts")
+        .putString("date", todayKey()).putString("keys", "").putString("checked", "").apply();
+    CookAssistant.cancelTimers(this, null);
+    refresh.run();
+  }
+
+  private View stalePlanBanner(LinearLayout parent, Runnable refresh) {
+    if (stalePlanDate.isEmpty()) return null;
+    LinearLayout bar = box(parent, false);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+    lp.bottomMargin = dp(6);
+    bar.setLayoutParams(lp);
+    bar.setBackground(theme.shape(theme.warmSoft, dp(10), theme.warm, dp(1)));
+    pad(bar, 12, 8);
+    label(bar, "这是 " + stalePlanDate + " 的菜单清单", 14, theme.warmInk).setTypeface(Typeface.DEFAULT_BOLD);
+    gap(bar, 6);
+    LinearLayout acts = box(bar, true);
+    TextView keep = action(acts, "沿用到今天", true, () -> {
+      savePlan();
+      say("已沿用到今天");
+      refresh.run();
+    });
+    keep.setTextSize(13); keep.setMinHeight(dp(34)); pad(keep, 12, 4);
+    acts.addView(new Space(this), dp(8), 1);
+    TextView reset = action(acts, "清空重选", false, () -> clearPlan(refresh));
+    reset.setTextSize(13); reset.setMinHeight(dp(34)); pad(reset, 12, 4);
+    return bar;
   }
 
   private java.util.LinkedHashMap<String, String[]> choices() {
@@ -5681,6 +5814,7 @@ public class Main extends Activity {
     LinearLayout head = kitchen(1, "今日菜单", prev);
     glyph(head, 1, theme.accent, 22, "日期");
     label(head, "  " + new java.text.SimpleDateFormat("M月d日 E", Locale.CHINA).format(new Date()), 15, theme.ink);
+    stalePlanBanner(page, () -> today(prev));
     if (picked.isEmpty()) { emptyDay(); return; }
     LinkedHashMap<String, String[]> all = choices();
     Map<String, Recipe> recipes = recipesById();
@@ -5759,9 +5893,27 @@ public class Main extends Activity {
       bg(tag, theme.warmSoft, 8);
       List<List<Step>> parts = times.get(child ? item[2] + ":" + dish : item[2] + "#all");
       if (parts != null) label(meta, "  ·  " + elapsed(parts) + " 分钟", 14, theme.muted);
+      if (!key.endsWith("#all")) {
+        String servingKey = child ? item[5] : "";
+        int[] servCounts = r.servings.get(servingKey);
+        List<String> dishPages = r.pages(servingKey, child ? Integer.parseInt(item[4]) : -1);
+        Import.Detail dishDetail = r.detail(servingKey, child ? dish : r.title, item[1], dishPages);
+        if (!dishDetail.empty()) {
+          String hint = dishDetail.original(dish, item[1] + "\n" + TextUtils.join("\n", dishPages));
+          String servText = servCounts != null ? servCounts[1] + "人" : (hint.matches("[1-9][0-9]?") ? hint + "人" : "调人数");
+          meta.addView(new Space(this), dp(6), 1);
+          TextView servBtn = label(meta, servText, 12, servCounts != null ? theme.accent : theme.muted);
+          if (servCounts != null) servBtn.setTypeface(Typeface.DEFAULT_BOLD);
+          pad(servBtn, 8, 2);
+          servBtn.setBackground(theme.shape(servCounts != null ? theme.accentSoft : theme.surface, dp(8),
+              servCounts != null ? 0 : theme.border, servCounts != null ? 0 : dp(1)));
+          servBtn.setContentDescription("调整人数");
+          servBtn.setOnClickListener(v -> servingDialog(r, servingKey, hint, () -> today(prev)));
+        }
+      }
       Runnable detail = () -> {
-        if (!child) detail(r, null, () -> today(prev), true, "");
-        else for (String[] d : r.children()) if (key.equals(d[3])) detail(r, d, () -> today(prev), true, "");
+        if (!child) detail(r, null, () -> today(prev), false, "");
+        else for (String[] d : r.children()) if (key.equals(d[3])) detail(r, d, () -> today(prev), false, "");
       };
       row.setOnClickListener(v -> detail.run());
       TextView more = icon(row, "⋯", "更多操作");
@@ -5805,7 +5957,9 @@ public class Main extends Activity {
     cook.setTextSize(17);
   }
 
-  private void startCooking(Map<String, String[]> all) {
+  private void startCooking(Map<String, String[]> all) { startCooking(all, -1, null); }
+
+  private void startCooking(Map<String, String[]> all, int focusDish, String focusText) {
     if (picked.isEmpty()) {
       kitchen(3, "做菜顺序", this::planDay);
       emptyDay();
@@ -5826,7 +5980,9 @@ public class Main extends Activity {
     }
     String planKey = todayKey() + ":" + UUID.nameUUIDFromBytes(
         signature.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-    new CookAssistant(this, dishes, names, sources, images, planKey, owners, itemKeys, null).show();
+    CookAssistant ca = new CookAssistant(this, dishes, names, sources, images, planKey, owners, itemKeys, null);
+    if (focusDish >= 0 || focusText != null) ca.focusStep(focusDish, focusText);
+    ca.show();
   }
 
   private static final String[] STEP_KINDS = {"动手", "汤锅动手", "汤锅慢炖", "离锅等待"};
@@ -5939,7 +6095,29 @@ public class Main extends Activity {
   }
 
   private String itemKey(String[] item) {
-    return "i:" + item[0] + "=" + item[1];
+    return item.length == 3 ? "m:" + item[0] + "=" + item[1] : "i:" + Shopping.canonicalName(item[0]);
+  }
+
+  private boolean isRemoved(Set<String> removed, String[] it) {
+    String k = itemKey(it);
+    if (removed.contains(k)) return true;
+    if (it.length == 2) {
+      String p1 = "i:" + it[0] + "=", p2 = k + "=";
+      for (String r : removed) if (r.startsWith(p1) || r.startsWith(p2)) return true;
+    }
+    return false;
+  }
+
+  private String topUpFrom(String[] item) {
+    if (item.length != 2) return null;
+    String k = itemKey(item);
+    if (!checkedItems.contains(k)) return null;
+    String bought = checkedAmounts.get(k);
+    return bought != null && Shopping.amountIncreased(bought, item[1]) ? bought : null;
+  }
+
+  private boolean isBought(String[] item) {
+    return checkedItems.contains(itemKey(item)) && topUpFrom(item) == null;
   }
 
   private List<String[]> shoppingItems(LinkedHashMap<String, String[]> all) {
@@ -5960,7 +6138,7 @@ public class Main extends Activity {
     }
     List<String[]> items = Shopping.build(texts, adjusted);
     Set<String> removed = buyPrefs().getStringSet("removed", Collections.emptySet());
-    items.removeIf(it -> removed.contains(itemKey(it)));
+    items.removeIf(it -> isRemoved(removed, it));
     for (String line : buyPrefs().getString("manual", "").split("\n")) {
       String[] pair = line.split("=", 2);
       if (pair.length == 2) items.add(new String[]{pair[0], pair[1], "手动添加"});
@@ -5992,6 +6170,7 @@ public class Main extends Activity {
       for (String[] item : items) if (itemKey(food).equals(itemKey(item))) { field.setError("清单中已有这项食材"); return; }
       items.add(food);
       checkedItems.remove(itemKey(food));
+      checkedAmounts.remove(itemKey(food));
       savePlan();
       saveManual(items);
       changed.run();
@@ -6043,6 +6222,10 @@ public class Main extends Activity {
     name.setTypeface(Typeface.DEFAULT_BOLD);
     if (done) name.setPaintFlags(name.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
     if (!item[1].isEmpty()) label(detail, item[1], 13, theme.muted);
+    String prevBought = done ? null : topUpFrom(item);
+    if (prevBought != null) {
+      label(detail, "需补买（原已买 " + prevBought + "）", 12, theme.warm).setTypeface(Typeface.DEFAULT_BOLD);
+    }
     View mark = done ? drawing(8, theme.accent) : new View(this);
     if (!done) {
       bg(mark, theme.surface, 10);
@@ -6051,7 +6234,14 @@ public class Main extends Activity {
     row.addView(mark, dp(18), dp(18));
     row.setOnClickListener(v -> {
       v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-      if (done) checkedItems.remove(itemKey(item)); else checkedItems.add(itemKey(item));
+      String k = itemKey(item);
+      if (done) {
+        checkedItems.remove(k);
+        checkedAmounts.remove(k);
+      } else {
+        checkedItems.add(k);
+        if (item.length == 2) checkedAmounts.put(k, item[1]);
+      }
       savePlan();
       redraw.run();
     });
@@ -6060,7 +6250,8 @@ public class Main extends Activity {
 
   void shoppingPage() {
     LinearLayout head = kitchen(2, "买菜清单", this::planDay);
-    if (picked.isEmpty()) { emptyDay(); return; }
+    if (picked.isEmpty() && !hasManualItems()) { emptyDay(); return; }
+    View staleBanner = stalePlanBanner(page, this::shoppingPage);
     final java.util.LinkedHashMap<String, String[]> all = choices();
     final Map<String, Recipe> recipes = recipesById();
     final List<String[]> items = shoppingItems(all);
@@ -6161,13 +6352,15 @@ public class Main extends Activity {
             theme.dialog(this).setTitle(item[0] + (item[1].isEmpty() ? "" : "  " + item[1])).setMessage(message)
                 .setNegativeButton("取消", null).setPositiveButton("从清单移除", (d, which) -> {
                   items.remove(item);
+                  String k = itemKey(item);
                   if (manual) saveManual(items);
                   else {
                     Set<String> removed = new HashSet<>(buyPrefs().getStringSet("removed", Collections.emptySet()));
-                    removed.add(itemKey(item));
+                    removed.add(k);
                     buyPrefs().edit().putStringSet("removed", removed).apply();
                   }
-                  checkedItems.remove(itemKey(item));
+                  checkedItems.remove(k);
+                  checkedAmounts.remove(k);
                   savePlan();
                   redraw[0].run();
                 }).show();
@@ -6178,12 +6371,13 @@ public class Main extends Activity {
       }
     };
     redraw[0] = () -> {
+      if (staleBanner != null && stalePlanDate.isEmpty()) staleBanner.setVisibility(View.GONE);
       listBox.removeAllViews();
       List<String[]> bought = new ArrayList<>();
       List<List<String[]>> groups = new ArrayList<>();
       for (String title : GROUPS) groups.add(new ArrayList<>());
       for (String[] item : items) {
-        if (checkedItems.contains(itemKey(item))) bought.add(item);
+        if (isBought(item)) bought.add(item);
         else groups.get(group(item[0])).add(item);
       }
       count.setText("已买 " + bought.size() + " / " + items.size());
@@ -6229,7 +6423,11 @@ public class Main extends Activity {
             redraw[0].run();
           });
           TextView markAll = action(fold, "调料已有", false, () -> {
-            for (String[] s : seasItems) checkedItems.add(itemKey(s));
+            for (String[] s : seasItems) {
+              String k = itemKey(s);
+              checkedItems.add(k);
+              if (s.length == 2) checkedAmounts.put(k, s[1]);
+            }
             savePlan();
             say("已将 " + seasItems.size() + " 项调料标为已有，可在「已买」撤销");
             redraw[0].run();
@@ -6248,11 +6446,11 @@ public class Main extends Activity {
     add.setGravity(Gravity.CENTER);
     add.setMinimumHeight(dp(44));
     pad(add, 16, 6);
-    add.setBackground(theme.ripple(Theme.WARM.accent, dp(50), 0, 0));
+    add.setBackground(theme.ripple(theme.accent, dp(50), 0, 0));
     add.setElevation(dp(3));
-    label(add, "+", 21, Color.WHITE);
+    label(add, "+", 21, theme.onAccent);
     add.addView(new Space(this), dp(6), 1);
-    label(add, "添加食材", 15, Color.WHITE).setSingleLine();
+    label(add, "添加食材", 15, theme.onAccent).setSingleLine();
     FrameLayout.LayoutParams addLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
     addLp.setMarginEnd(dp(16) - page.getPaddingEnd());
     addLp.bottomMargin = dp(theme.floatingNav ? 12 : 16);
@@ -6283,7 +6481,7 @@ public class Main extends Activity {
       for (int i = 0; i < GROUPS.length; i++) grouped.add(new ArrayList<>());
       int n = 0;
       for (String[] it : items) {
-        if (checkedItems.contains(itemKey(it))) continue;
+        if (isBought(it)) continue;
         grouped.get(group(it[0])).add(it);
         n++;
       }
@@ -6293,8 +6491,11 @@ public class Main extends Activity {
         List<String[]> list = grouped.get(g);
         if (list.isEmpty()) continue;
         sb.append("\n\n【").append(GROUPS[g]).append("】");
-        for (String[] it : list)
-          sb.append("\n□ ").append(it[0]).append(it[1].isEmpty() ? "" : "  ").append(it[1]);
+        for (String[] it : list) {
+          String prev = topUpFrom(it);
+          sb.append("\n□ ").append(it[0]).append(it[1].isEmpty() ? "" : "  ").append(it[1])
+              .append(prev == null ? "" : "（需补买，原已买 " + prev + "）");
+        }
       }
       if (!unknown.isEmpty()) {
         sb.append("\n\n注：以下菜谱需另核对图片食材：");

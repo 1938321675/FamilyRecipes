@@ -26,6 +26,9 @@ final class Updater {
   private static final String PREFS = "app_updater", KEY_LAST = "last_check_at", KEY_SKIP = "skip_version_code";
   private static final long DAY_MS = 86_400_000L, INTERVAL_MS = 7_200_000L, RETRY_MS = 900_000L;
   private static final String KEY_FAILED = "check_failed", KEY_LATER = "later_code", KEY_LATER_AT = "later_at";
+  private static final String KEY_PENDING_CODE = "pending_apk_code", KEY_PENDING_SHA = "pending_apk_sha";
+  private static final String INSTALL_CHANNEL = "app_update_install";
+  private static final int INSTALL_NOTIFY_ID = 4901;
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final Runnable tick = this::checkSilent, prompt = this::showPending;
   private volatile boolean resumed;
@@ -35,6 +38,7 @@ final class Updater {
   private final Main act;
   private final SharedPreferences prefs;
   private volatile boolean checking, downloading;
+  private final AtomicBoolean installing = new AtomicBoolean(false);
   private volatile AtomicBoolean activeCancel;
   private volatile HttpURLConnection activeConn;
   private volatile Thread activeThread;
@@ -126,30 +130,42 @@ final class Updater {
   }
 
   void checkManual() {
-    if (checking || downloading) { act.say("正在检查或下载更新，请稍候"); return; }
-    show(act.theme.dialog(act).setMessage("正在检查更新…").setCancelable(false));
+    if (checking || downloading || installing.get()) { act.say("正在检查、下载或安装更新，请稍候"); return; }
+    show(act.theme.dialog(act).setMessage("正在检查更新…").setCancelable(true)
+        .setNegativeButton("取消", (d, w) -> cancel())
+        .setOnCancelListener(d -> cancel()));
     startCheck(false);
   }
 
   private void startCheck(boolean silent) {
     checking = true;
+    AtomicBoolean cancelled = new AtomicBoolean(false);
+    activeCancel = cancelled;
     handler.removeCallbacks(tick);
     Thread t = new Thread(() -> {
+      Info info = null; int local = 0; Exception err = null;
       try {
-        Info info = fetchManifest(silent); int local = localCode();
-        act.runOnUiThread(() -> finishCheck(silent, info, local, null));
+        info = fetchManifest(silent, cancelled); local = localCode();
       } catch (Exception e) {
-        act.runOnUiThread(() -> finishCheck(silent, null, 0, e));
+        err = e;
+      } finally {
+        activeConn = null;
+        if (activeCancel == cancelled) activeCancel = null;
+        if (activeThread == Thread.currentThread()) { activeThread = null; checking = false; }
       }
+      final Info fi = info; final int fl = local; final Exception fe = err;
+      act.runOnUiThread(() -> finishCheck(silent, cancelled.get(), fi, fl, fe));
     }, "updater-check");
     activeThread = t;
     t.start();
   }
 
-  private void finishCheck(boolean silent, Info info, int local, Exception error) {
-    checking = false;
-    activeThread = null;
+  private void finishCheck(boolean silent, boolean wasCancelled, Info info, int local, Exception error) {
     if (!alive()) return;
+    if (wasCancelled) {
+      if (!silent && !checking && !downloading) act.say("已取消检查更新");
+      return;
+    }
     prefs.edit().putLong(KEY_LAST, System.currentTimeMillis()).putBoolean(KEY_FAILED, error != null).apply();
     checkSilent();
     if (!silent) dismiss();
@@ -185,7 +201,7 @@ final class Updater {
   }
 
   private void startDownload(Info info) {
-    if (downloading) return;
+    if (downloading || installing.get()) return;
     if (info.size > MAX_APK) { alert("无法更新", "安装包超过安全大小限制（120 MB）。"); return; }
     downloading = true; AtomicBoolean cancelled = new AtomicBoolean(false); activeCancel = cancelled;
     LinearLayout box = new LinearLayout(act); box.setOrientation(LinearLayout.VERTICAL);
@@ -200,16 +216,16 @@ final class Updater {
       Exception lastErr = null; boolean badHash = false;
       try {
         for (String url : info.urls) {
-          if (cancelled.get()) break;
+          if (isCancelled(cancelled)) break;
           part.delete(); apk.delete(); HttpURLConnection conn = null;
           try {
-            activeConn = conn = open(url); long len = conn.getContentLengthLong();
+            conn = open(url, cancelled); long len = conn.getContentLengthLong();
             if (len > MAX_APK) throw new IOException("安装包超过 120 MB 上限");
             long total = len > 0 ? len : info.size, read = 0, lastUi = 0; MessageDigest md = MessageDigest.getInstance("SHA-256");
             try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
               byte[] buf = new byte[16384]; int n;
               while ((n = in.read(buf)) != -1) {
-                if (cancelled.get() || Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                if (isCancelled(cancelled)) throw new InterruptedIOException();
                 if ((read += n) > MAX_APK) throw new IOException("安装包超过 120 MB 上限");
                 md.update(buf, 0, n); out.write(buf, 0, n); long now = System.currentTimeMillis();
                 if (now - lastUi >= 120 || (total > 0 && read == total)) {
@@ -219,12 +235,13 @@ final class Updater {
                 }
               }
             }
-            if (cancelled.get()) { part.delete(); return; }
+            if (isCancelled(cancelled)) { part.delete(); return; }
             if (!hex(md.digest()).equals(info.sha)) { part.delete(); badHash = true; throw new IOException("安装包 SHA-256 校验失败，已拒绝安装"); }
             if (!part.renameTo(apk)) throw new IOException("保存安装包失败");
+            prefs.edit().putInt(KEY_PENDING_CODE, info.code).putString(KEY_PENDING_SHA, info.sha).apply();
             pendingApk = apk; lastErr = null; break;
-          } catch (Exception e) { part.delete(); lastErr = e; if (cancelled.get() || badHash) break; }
-          finally { activeConn = null; if (conn != null) conn.disconnect(); }
+          } catch (Exception e) { part.delete(); lastErr = e; if (isCancelled(cancelled) || badHash) break; }
+          finally { if (activeConn == conn) activeConn = null; if (conn != null) conn.disconnect(); }
         }
         final boolean wasCancelled = cancelled.get(), hashFail = badHash; final Exception err = lastErr;
         act.runOnUiThread(() -> {
@@ -234,25 +251,52 @@ final class Updater {
           else if (err != null) alert(hashFail ? "校验失败" : "下载失败", errMsg(err) + (hashFail ? "" : "\n请检查网络或代理后重试。"));
           else triggerInstall(apk);
         });
-      } finally { if (cancelled.get()) part.delete(); activeConn = null; activeThread = null; activeCancel = null; downloading = false; }
+      } finally {
+        if (cancelled.get()) part.delete();
+        activeConn = null;
+        if (activeThread == Thread.currentThread()) activeThread = null;
+        if (activeCancel == cancelled) activeCancel = null;
+        downloading = false;
+      }
     }, "updater-download");
     activeThread = t; t.start();
   }
 
   void onUnknownSourcesResult() {
     if (!act.getPackageManager().canRequestPackageInstalls()) return;
-    File apk = pendingApk != null && pendingApk.isFile() ? pendingApk : findCachedApk();
-    if (apk != null && apk.isFile()) installApk(apk);
+    if (!installing.compareAndSet(false, true)) { act.say("正在准备安装，请稍候"); return; }
+    new Thread(() -> {
+      File apk = findCachedApk();
+      if (apk == null) { installing.set(false); return; }
+      commitApk(apk);
+    }, "updater-verify").start();
   }
 
   private File findCachedApk() {
-    File[] fs = cacheDir().listFiles(); if (fs == null) return null;
-    int bestVer = localCode(); File best = null;
-    for (File f : fs) { int v = apkVer(f.getName()); if (f.isFile() && v > bestVer) { bestVer = v; best = f; } }
+    File best = pendingApk != null && pendingApk.isFile() ? pendingApk : null;
+    if (best == null) {
+      File[] fs = cacheDir().listFiles(); if (fs == null) return null;
+      int bestVer = localCode();
+      for (File f : fs) { int v = apkVer(f.getName()); if (f.isFile() && v > bestVer) { bestVer = v; best = f; } }
+    }
+    if (best == null) return null;
+    int expCode = prefs.getInt(KEY_PENDING_CODE, 0);
+    String expSha = prefs.getString(KEY_PENDING_SHA, "");
+    boolean ok = expCode > localCode() && apkVer(best.getName()) == expCode
+        && expSha.matches("[0-9a-f]{64}") && expSha.equals(sha256File(best));
+    if (!ok) {
+      best.delete();
+      if (best.equals(pendingApk)) pendingApk = null;
+      prefs.edit().remove(KEY_PENDING_CODE).remove(KEY_PENDING_SHA).apply();
+      act.runOnUiThread(() -> { if (alive()) alert("校验失败", "本地缓存安装包校验未通过，已自动删除，请重新检查更新。"); });
+      return null;
+    }
+    pendingApk = best;
     return best;
   }
 
   private void triggerInstall(File apk) {
+    if (installing.get()) { act.say("正在准备安装，请稍候"); return; }
     cleanCache(apk);
     if (apk == null || !apk.isFile()) { act.say("安装包不存在，请重新下载"); return; }
     pendingApk = apk;
@@ -268,35 +312,56 @@ final class Updater {
   }
 
   private void installApk(File apk) {
-    cleanCache(apk); Context ctx = act.getApplicationContext();
-    new Thread(() -> {
-      PackageInstaller pi = ctx.getPackageManager().getPackageInstaller(); int sid = -1;
-      try {
-        PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-        p.setSize(apk.length()); sid = pi.createSession(p);
-        try (PackageInstaller.Session s = pi.openSession(sid)) {
-          try (InputStream in = new FileInputStream(apk); OutputStream out = s.openWrite("base.apk", 0, apk.length())) {
-            byte[] buf = new byte[65536]; int n; while ((n = in.read(buf)) != -1) out.write(buf, 0, n); s.fsync(out);
-          }
-          Intent r = new Intent(ctx, InstallReceiver.class).setAction(ACTION_INSTALL);
-          int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-          s.commit(PendingIntent.getBroadcast(ctx, sid, r, flags).getIntentSender());
-        }
-      } catch (Exception e) {
-        if (sid != -1) try { pi.abandonSession(sid); } catch (Exception ignored) {}
-        act.runOnUiThread(() -> { if (alive()) alert("安装启动失败", errMsg(e)); });
-      }
-    }, "updater-install").start();
+    if (!installing.compareAndSet(false, true)) { act.say("正在准备安装，请稍候"); return; }
+    new Thread(() -> commitApk(apk), "updater-install").start();
   }
 
-  private Info fetchManifest(boolean silent) throws Exception {
+  private void commitApk(File apk) {
+    cleanCache(apk); Context ctx = act.getApplicationContext();
+    PackageInstaller pi = ctx.getPackageManager().getPackageInstaller(); int sid = -1;
+    try {
+      PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+      p.setSize(apk.length()); sid = pi.createSession(p);
+      try (PackageInstaller.Session s = pi.openSession(sid)) {
+        try (InputStream in = new FileInputStream(apk); OutputStream out = s.openWrite("base.apk", 0, apk.length())) {
+          byte[] buf = new byte[65536]; int n; while ((n = in.read(buf)) != -1) out.write(buf, 0, n); s.fsync(out);
+        }
+        Intent r = new Intent(ctx, InstallReceiver.class).setAction(ACTION_INSTALL);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+        s.commit(PendingIntent.getBroadcast(ctx, sid, r, flags).getIntentSender());
+      }
+    } catch (Exception e) {
+      if (sid != -1) try { pi.abandonSession(sid); } catch (Exception ignored) {}
+      act.runOnUiThread(() -> { if (alive()) alert("安装启动失败", errMsg(e)); });
+    } finally {
+      installing.set(false);
+    }
+  }
+
+  private static boolean isCancelled(AtomicBoolean cancel) {
+    return (cancel != null && cancel.get()) || Thread.currentThread().isInterrupted();
+  }
+
+  private static String sha256File(File f) {
+    if (f == null || !f.isFile() || f.length() <= 0 || f.length() > MAX_APK) return "";
+    try (InputStream in = new FileInputStream(f)) {
+      MessageDigest md = MessageDigest.getInstance("SHA-256");
+      byte[] buf = new byte[16384]; int n;
+      while ((n = in.read(buf)) != -1) md.update(buf, 0, n);
+      return hex(md.digest());
+    } catch (Exception e) { return ""; }
+  }
+
+  private Info fetchManifest(boolean silent, AtomicBoolean cancel) throws Exception {
     Exception last = null;
     for (String url : MANIFEST_URLS) {
+      if (isCancelled(cancel)) throw new InterruptedIOException("已取消");
       if (silent && !resumed) break;
       HttpURLConnection c = null;
       try {
-        c = open(url + "?t=" + System.currentTimeMillis());
+        c = open(url + "?t=" + System.currentTimeMillis(), cancel);
         JSONObject root = new JSONObject(new String(Import.read(c.getInputStream(), MAX_MANIFEST), "UTF-8"));
+        if (isCancelled(cancel)) throw new InterruptedIOException("已取消");
         JSONObject j = root.optJSONObject("latest");
         if (j == null) { if (root.has("latest") && root.isNull("latest")) return null; throw new IOException("版本清单格式无效"); }
         int code = j.getInt("versionCode"); String name = j.optString("versionName", "").trim();
@@ -307,27 +372,34 @@ final class Updater {
         if (urls.isEmpty()) throw new IOException("版本清单缺少下载地址");
         return new Info(code, name.isEmpty() ? String.valueOf(code) : name, j.optString("date", "").trim(),
             j.optString("notes", "").trim(), j.optLong("size", 0L), sha, urls);
-      } catch (Exception e) { last = e; } finally { if (c != null) c.disconnect(); }
+      } catch (Exception e) {
+        last = e;
+        if (isCancelled(cancel)) throw e;
+      } finally { if (activeConn == c) activeConn = null; if (c != null) c.disconnect(); }
     }
     throw last != null ? last : new IOException("无法获取版本信息");
   }
 
-  private static HttpURLConnection open(String address) throws IOException {
+  private HttpURLConnection open(String address, AtomicBoolean cancel) throws IOException {
     URL u = new URL(address);
     for (int i = 0; i < 7; i++) {
+      if (isCancelled(cancel)) throw new InterruptedIOException("已取消");
       String h = u.getHost().toLowerCase(Locale.ROOT);
       if (!"https".equalsIgnoreCase(u.getProtocol()) || u.getUserInfo() != null || u.getPort() != -1
           || !h.matches("[a-zA-Z0-9.-]+") || !Import.domain(h, DOMAINS)) throw new IOException("不支持或不受信任的下载地址");
       HttpURLConnection c = (HttpURLConnection) u.openConnection();
+      activeConn = c;
+      if (isCancelled(cancel)) { c.disconnect(); activeConn = null; throw new InterruptedIOException("已取消"); }
       c.setConnectTimeout(8000); c.setReadTimeout(15000); c.setUseCaches(false);
       c.setInstanceFollowRedirects(false); c.setRequestProperty("User-Agent", "FamilyRecipes/1.0 (Android)");
       int code = c.getResponseCode();
+      if (isCancelled(cancel)) { c.disconnect(); activeConn = null; throw new InterruptedIOException("已取消"); }
       if (code >= 300 && code < 400) {
-        String loc = c.getHeaderField("Location"); c.disconnect();
+        String loc = c.getHeaderField("Location"); c.disconnect(); activeConn = null;
         if (loc == null || loc.isEmpty()) throw new IOException("无效的重定向地址");
         u = new URL(u, loc); continue;
       }
-      if (code != 200) { c.disconnect(); throw new IOException("服务器返回异常（HTTP " + code + "）"); }
+      if (code != 200) { c.disconnect(); activeConn = null; throw new IOException("服务器返回异常（HTTP " + code + "）"); }
       return c;
     }
     throw new IOException("重定向次数过多");
@@ -347,17 +419,41 @@ final class Updater {
 
   public static final class InstallReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context ctx, Intent intent) {
+      if (intent == null) return;
       int st = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
       if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
         Intent cf = intent.getParcelableExtra(Intent.EXTRA_INTENT);
         if (cf != null) {
           cf.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-          try { ctx.startActivity(cf); } catch (Exception e) { Toast.makeText(ctx.getApplicationContext(), "无法打开系统安装确认界面", Toast.LENGTH_LONG).show(); }
+          boolean started = false;
+          if (Main.inForeground) {
+            try { ctx.startActivity(cf); started = true; } catch (Exception ignored) {}
+          }
+          if (!started) notifyInstall(ctx, cf);
         }
       } else if (st != PackageInstaller.STATUS_SUCCESS && st != PackageInstaller.STATUS_FAILURE_ABORTED) {
         String m = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
         Toast.makeText(ctx.getApplicationContext(), "安装失败" + (m == null || m.isEmpty() ? "，请稍后重试" : "：" + m), Toast.LENGTH_LONG).show();
       }
+    }
+
+    private static void notifyInstall(Context ctx, Intent cf) {
+      try {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+          nm.createNotificationChannel(new NotificationChannel(INSTALL_CHANNEL, "应用更新安装", NotificationManager.IMPORTANCE_HIGH));
+          PendingIntent pi = PendingIntent.getActivity(ctx, INSTALL_NOTIFY_ID, cf,
+              PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+          nm.notify(INSTALL_NOTIFY_ID, new Notification.Builder(ctx, INSTALL_CHANNEL)
+              .setSmallIcon(ctx.getApplicationInfo().icon)
+              .setContentTitle("家常菜谱更新已就绪")
+              .setContentText("点击确认安装新版本")
+              .setContentIntent(pi)
+              .setAutoCancel(true).build());
+          return;
+        }
+      } catch (Exception ignored) {}
+      Toast.makeText(ctx.getApplicationContext(), "无法打开系统安装确认界面", Toast.LENGTH_LONG).show();
     }
   }
 }

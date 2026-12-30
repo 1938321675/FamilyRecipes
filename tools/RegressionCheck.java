@@ -139,7 +139,7 @@ public class RegressionCheck {
     assertHas(toMap(shopOf(byId.get(20))), "#20", "包菜", "适量", "陈醋", "1勺", "白糖", "0.5勺");
     assertHas(toMap(shopOf(byId.get(22))), "#22(readings)", "猪蹄", "适量", "八角", "适量", "冰糖", "适量");
     eq(toMap(shopOf(byId.get(24))).get("鱿鱼"), "2150克", "#24 鱿鱼汇总");
-    assertHas(toMap(shopOf(byId.get(25))), "#25", "小龙虾", "2斤", "啤酒", "1罐", "豆瓣酱", "2勺");
+    assertHas(toMap(shopOf(byId.get(25))), "#25", "小龙虾", "1000克", "啤酒", "1罐", "豆瓣酱", "2勺");
     assertHas(toMap(shopOf(byId.get(26))), "#26", "鸽子", "适量", "党参", "适量", "黄芪", "适量", "枸杞", "适量", "盐", "1勺");
 
     Map<String, String> merged = toMap(Shopping.build(Arrays.asList(
@@ -149,6 +149,17 @@ public class RegressionCheck {
         "食材：\n鱿鱼150克"
     )));
     assertHas(merged, "跨菜切配合并", "葱", "2根", "姜", "3片", "蒜", "5瓣", "土豆", "3个", "青椒", "2个", "鱿鱼", "500克");
+    Map<String, String> jinMerged = toMap(Shopping.build(Arrays.asList(
+        "食材：\n五花肉1斤\n排骨1斤\n牛肉半斤\n鸡肉一斤半\n虾仁0.5kg",
+        "食材：\n五花肉300克\n排骨5两\n牛肉250克\n鸡肉250克\n虾仁2两"
+    )));
+    assertHas(jinMerged, "质量单位斤换算合并", "五花肉", "800克", "排骨", "750克", "牛肉", "500克", "鸡肉", "1000克", "虾仁", "600克");
+    check(Shopping.amountIncreased("300克", "500克") && Shopping.amountIncreased("1斤", "800克")
+        && Shopping.amountIncreased("适量", "2根") && Shopping.amountIncreased("2个", "2个、200克")
+        && Shopping.amountIncreased("10粒", "10粒、20-30粒"), "买菜需补买判断: 增量触发", "");
+    check(!Shopping.amountIncreased("500克", "300克") && !Shopping.amountIncreased("1斤", "500克")
+        && !Shopping.amountIncreased("2根", "适量") && !Shopping.amountIncreased("2个", "2个")
+        && !Shopping.amountIncreased("", "200克"), "买菜需补买判断: 减量与等量不触发", "");
     for (String k : new String[]{"老豆腐", "嫩豆腐", "白糖", "冰糖", "鸡腿肉", "鸡翅", "鲜虾仁", "大虾", "大葱"}) {
       check(merged.containsKey(k), "品种不误并[" + k + "]", merged.keySet().toString());
     }
@@ -246,6 +257,11 @@ public class RegressionCheck {
     check(cap.contains("胡椒粉") && cap.contains("生抽") && cap.contains("食用油") && cap.contains("煮开"), "字幕 OCR 纠偏", cap);
     String guard = "1. 加入生抽翻炒均匀\n2. 加入老抽翻炒均匀\n鸡肉先炖15分钟\n鸡肉先炖20分钟\n- 土豆2个\n- 鸡蛋3个";
     eq(VideoFrames.cleanBody(guard), guard, "cleanBody 保留数字与列表行");
+    String diffNum = "小火炖15分钟\n小火炖20分钟\n加盐3克翻炒均匀\n加盐5克翻炒均匀";
+    eq(VideoFrames.captions(diffNum), diffNum, "collect 不同数字字幕不误合并");
+    String sameNum = VideoFrames.captions("盖盖中火烂3分钟\n盖盖中火灿3分钟\n小火炖15分钟左右\n小火炖15分钟左有");
+    String[] sameLines = sameNum.isEmpty() ? new String[0] : sameNum.split("\n");
+    check(sameLines.length == 2 && sameNum.contains("3分钟") && sameNum.contains("15分钟"), "collect 同数字近似字幕正常去重", sameNum);
   }
 
   static void checkMultiSearch(Map<Integer, Rec> byId) {

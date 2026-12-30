@@ -3,20 +3,23 @@
     [string]$Notes,
     [switch]$SkipBuild,
     [switch]$DryRun,
-    [switch]$SkipRelease
+    [switch]$SkipRelease,
+    [string]$Tools = 'C:\Windows\Temp\recipe-tools26'
 )
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$RepoSlug  = '1938321675/FamilyRecipes'
-$Root      = $PSScriptRoot
-$Manifest  = Join-Path $Root 'AndroidManifest.xml'
-$BuildPs1  = Join-Path $Root 'build.ps1'
-$ApkPath   = Join-Path $Root 'FamilyRecipes.apk'
-$DocsDir   = Join-Path $Root 'docs'
-$Versions  = Join-Path $DocsDir 'versions.json'
-$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$RepoSlug    = '1938321675/FamilyRecipes'
+$Root        = $PSScriptRoot
+$Manifest    = Join-Path $Root 'AndroidManifest.xml'
+$BuildPs1    = Join-Path $Root 'build.ps1'
+$ApkPath     = Join-Path $Root 'FamilyRecipes.apk'
+$DocsDir     = Join-Path $Root 'docs'
+$Versions    = Join-Path $DocsDir 'versions.json'
+$Aapt2       = Join-Path $Tools 'tools\aapt2.exe'
+$MaxApkBytes = 120 * 1024 * 1024
+$Utf8NoBom   = New-Object System.Text.UTF8Encoding($false)
 
 function Escape-Json([string]$Text) {
     if ($null -eq $Text) { return '' }
@@ -134,6 +137,29 @@ function Upload-Asset([string]$UploadUrl, [string]$LocalFile, [string]$Token) {
     return ($body | ConvertFrom-Json)
 }
 
+function Assert-ApkVersion([string]$File, [int]$ExpectedCode, [string]$ExpectedName) {
+    if (-not (Test-Path -LiteralPath $File)) { throw "未找到安装包：$File（请先运行 build.ps1 或去掉 -SkipBuild）" }
+    $size = [long](Get-Item -LiteralPath $File).Length
+    if ($size -le 0 -or $size -gt $MaxApkBytes) { throw "安装包大小异常：$size 字节（允许范围 1 字节 ~ 120 MB）" }
+    if (-not (Test-Path -LiteralPath $Aapt2)) { throw "未找到 aapt2.exe：$Aapt2，无法校验 APK 内部版本号。" }
+    $prev = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = $Utf8NoBom
+        $global:LASTEXITCODE = 0
+        $badging = (& $Aapt2 dump badging $File 2>&1 | Out-String)
+        $code = $LASTEXITCODE
+    } finally { [Console]::OutputEncoding = $prev }
+    if ($code -ne 0) { throw "aapt2 校验 APK 失败 (exit $code)：$badging" }
+    if ($badging -notmatch "package:[^\r\n]*?\sversionCode='(\d+)'") { throw "无法从 APK 解析内部 versionCode：$File" }
+    $apkCode = [int]$Matches[1]
+    if ($badging -notmatch "package:[^\r\n]*?\sversionName='([^']+)'") { throw "无法从 APK 解析内部 versionName：$File" }
+    $apkName = $Matches[1]
+    if ($apkCode -ne $ExpectedCode -or $apkName -ne $ExpectedName) {
+        throw "APK 内部版本号与目标不一致：APK 为 $apkName (versionCode=$apkCode)，目标为 $ExpectedName (versionCode=$ExpectedCode)。请重新构建后再发布。"
+    }
+    Write-Host "APK 内部版本校验通过：$apkName (versionCode=$apkCode，大小=$size 字节)"
+}
+
 if (-not (Test-Path -LiteralPath $Manifest)) { throw "未找到 AndroidManifest.xml：$Manifest" }
 $manifestText = [System.IO.File]::ReadAllText($Manifest, [System.Text.Encoding]::UTF8)
 if ($manifestText -notmatch 'android:versionCode="(\d+)"') { throw '无法读取 android:versionCode' }
@@ -151,17 +177,27 @@ $notesText = if ($PSBoundParameters.ContainsKey('Notes') -and $null -ne $Notes -
     $Notes.Trim()
 } else { Get-DefaultNotes $targetName }
 
+if ($SkipBuild -and -not $DryRun) {
+    Assert-ApkVersion $ApkPath $targetCode $targetName
+}
 if ($needUpdateManifest -and -not $DryRun) {
     $updated = ($manifestText -replace 'android:versionCode="\d+"', "android:versionCode=`"$targetCode`"") -replace 'android:versionName="[^"]+"', "android:versionName=`"$targetName`""
     [System.IO.File]::WriteAllText($Manifest, $updated, $Utf8NoBom)
     Write-Host "已更新 AndroidManifest.xml：versionCode $curCode -> $targetCode，versionName $curName -> $targetName"
-    if ($SkipBuild) { Write-Warning '已指定 -SkipBuild，请确认现有 FamilyRecipes.apk 内部版本号与新清单一致。' }
 }
 if (-not $SkipBuild -and -not $DryRun) {
     Write-Host '开始调用 build.ps1 构建 APK...'
     $global:LASTEXITCODE = 0
-    & $BuildPs1
+    & $BuildPs1 -Tools $Tools
     if ($LASTEXITCODE -ne 0) { throw "build.ps1 执行失败 (exit $LASTEXITCODE)" }
+    Assert-ApkVersion $ApkPath $targetCode $targetName
+}
+if ($DryRun) {
+    if ($SkipBuild -or -not $needUpdateManifest) {
+        Assert-ApkVersion $ApkPath $targetCode $targetName
+    } elseif (-not (Test-Path -LiteralPath $ApkPath)) {
+        throw "未找到安装包：$ApkPath（请先运行 build.ps1 或去掉 -SkipBuild）"
+    }
 }
 if (-not (Test-Path -LiteralPath $ApkPath)) { throw "未找到安装包：$ApkPath（请先运行 build.ps1 或去掉 -SkipBuild）" }
 
@@ -209,6 +245,9 @@ if (-not $SkipRelease) {
         if ($status -ne 404) { throw }
         Write-Host "正在创建 Release：$tag"
         $release = Invoke-GitHubApi 'POST' $relUrl $token ([ordered]@{ tag_name = $tag; name = "家常菜谱 $tag"; body = $notesText; draft = $false; prerelease = $false })
+    }
+    if (-not (Test-Path -LiteralPath $ApkPath) -or [long](Get-Item -LiteralPath $ApkPath).Length -ne $apkSize) {
+        throw "上传前校验失败：本地 APK 已缺失或大小发生变化（$ApkPath），已中止覆盖旧资产。"
     }
     foreach ($a in @($release.assets)) {
         if ($null -ne $a -and $a.name -eq $asset) {
