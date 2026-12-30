@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 55,
-    "versionName": "0.9.25",
-    "date": "2026-12-29",
-    "notes": "桌面图标换成了橙红饭碗与翻开的菜谱书，适配圆形、圆角方形等桌面图标样式。",
-    "size": 10681648,
-    "sha256": "fd2fdd247e8bf3d91697784128f1d01e6debde35e4fd8b1ea1f60ad747c42476",
+    "versionCode": 56,
+    "versionName": "0.9.26",
+    "date": "2026-12-30",
+    "notes": "菜谱封面缩为可放大的小图，食材、做法、原文可点选或左右滑动切换。做菜助手改为按需看图，突出步骤正文，折叠用料和技巧，计时支持暂停、继续和加减30秒。",
+    "size": 10681650,
+    "sha256": "07d574a0cd480f68b60a9f1a06ec4588b34090d60964e061e9e57d098a4e4f7a",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.25/FamilyRecipes-0.9.25.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.26/FamilyRecipes-0.9.26.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 55,
+      "versionName": "0.9.25",
+      "date": "2026-12-29",
+      "notes": "桌面图标换成了橙红饭碗与翻开的菜谱书，适配圆形、圆角方形等桌面图标样式。",
+      "size": 10681648,
+      "sha256": "fd2fdd247e8bf3d91697784128f1d01e6debde35e4fd8b1ea1f60ad747c42476",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.25/FamilyRecipes-0.9.25.apk"
+      ]
+    },
     {
       "versionCode": 54,
       "versionName": "0.9.24",
