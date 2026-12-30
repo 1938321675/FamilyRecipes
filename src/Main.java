@@ -2235,7 +2235,10 @@ public class Main extends Activity {
     // 底层为独立分页 ScrollView，顶层悬浮可随滚动收起的简介区与吸顶 Tab 栏。
     FrameLayout body = new FrameLayout(this);
     layout.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
-    body.addView(pages, -1, -1);
+    // 首次测量前限定分页宽度，避免隐藏页按整屏宽度排版后被右侧裁切。
+    FrameLayout.LayoutParams pageBounds = new FrameLayout.LayoutParams(-1, -1);
+    pageBounds.setMargins(dp(14), 0, dp(14), 0);
+    body.addView(pages, pageBounds);
 
     LinearLayout headerOverlay = box(null, false);
     headerOverlay.setBackgroundColor(theme.bg);
@@ -2426,7 +2429,7 @@ public class Main extends Activity {
       for (int i = 0; i < pages.getChildCount(); i++) {
         ScrollView sv = (ScrollView) pages.getChildAt(i);
         View childList = sv.getChildAt(0);
-        childList.setPadding(dp(14), hh + dp(6), dp(14), dp(12));
+        childList.setPadding(0, hh + dp(6), 0, dp(12));
       }
       if (pending[0] != null) {
         int[] restoreYs = pending[0];
