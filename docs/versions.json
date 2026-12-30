@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 56,
-    "versionName": "0.9.26",
+    "versionCode": 57,
+    "versionName": "0.9.27",
     "date": "2026-12-30",
-    "notes": "菜谱封面缩为可放大的小图，食材、做法、原文可点选或左右滑动切换。做菜助手改为按需看图，突出步骤正文，折叠用料和技巧，计时支持暂停、继续和加减30秒。",
+    "notes": "修复菜谱做法和原文页右侧文字、卡片被截断的问题，保留原有字号。",
     "size": 10681650,
-    "sha256": "07d574a0cd480f68b60a9f1a06ec4588b34090d60964e061e9e57d098a4e4f7a",
+    "sha256": "de33b898fe647607fa5dff1229947058492fa00f96e3144bdd67ec83192ecc3b",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.26/FamilyRecipes-0.9.26.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.27/FamilyRecipes-0.9.27.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 56,
+      "versionName": "0.9.26",
+      "date": "2026-12-30",
+      "notes": "菜谱封面缩为可放大的小图，食材、做法、原文可点选或左右滑动切换。做菜助手改为按需看图，突出步骤正文，折叠用料和技巧，计时支持暂停、继续和加减30秒。",
+      "size": 10681650,
+      "sha256": "07d574a0cd480f68b60a9f1a06ec4588b34090d60964e061e9e57d098a4e4f7a",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.26/FamilyRecipes-0.9.26.apk"
+      ]
+    },
     {
       "versionCode": 55,
       "versionName": "0.9.25",
