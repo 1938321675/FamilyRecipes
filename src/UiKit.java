@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -19,6 +20,14 @@ final class UiKit {
   static void gap(LinearLayout p, int n) { p.addView(new Space(p.getContext()), -1, dp(p.getContext(), n)); }
   static void noClip(ViewGroup v) { v.setClipChildren(false); v.setClipToPadding(false); }
   static void pulse(View v) { v.setScaleX(.8f); v.setScaleY(.8f); v.animate().scaleX(1).scaleY(1).setDuration(160).start(); }
+  private static void pressFeedback(View v, float scale) {
+    v.setOnTouchListener((t, e) -> {
+      int a = e.getActionMasked();
+      if (a == MotionEvent.ACTION_DOWN) t.animate().scaleX(scale).scaleY(scale).setDuration(80).start();
+      else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) t.animate().scaleX(1).scaleY(1).setDuration(120).start();
+      return false;
+    });
+  }
   static void bg(View v, int color, int r) { GradientDrawable g = new GradientDrawable(); g.setColor(color); g.setCornerRadius(dp(v.getContext(), r)); v.setBackground(g); }
 
   static LinearLayout box(Context c, LinearLayout p, boolean horizontal) {
@@ -54,7 +63,9 @@ final class UiKit {
     TextView v = label(p, s, 15, primary ? theme.onAccent : theme.accent);
     v.setGravity(Gravity.CENTER); v.setMinHeight(dp(c, 46)); pad(v, 12, 8);
     if (c instanceof Main && ((Main) c).simple) { v.setTextSize(17); v.setMinHeight(dp(c, 50)); }
+    v.setTypeface(Typeface.DEFAULT_BOLD);
     v.setBackground(theme.ripple(primary ? theme.accent : theme.accentSoft, dp(c, 15), 0, 0));
+    pressFeedback(v, 0.97f);
     v.setOnClickListener(x -> r.run());
     return v;
   }
@@ -70,7 +81,10 @@ final class UiKit {
     if (!multi) v.setSingleLine();
     else { v.setMinLines(3); v.setGravity(Gravity.TOP); v.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE); }
     pad(v, 14, 13);
-    v.setBackground(theme.shape(theme.surface, dp(c, 14), theme.framedCard ? theme.border : 0, theme.framedCard ? dp(c, 1) : 0));
+    StateListDrawable bg = new StateListDrawable();
+    bg.addState(new int[] {android.R.attr.state_focused}, theme.shape(theme.surface, dp(c, 14), theme.accent, dp(c, 1)));
+    bg.addState(new int[0], theme.shape(theme.surface, dp(c, 14), theme.framedCard ? theme.border : 0, theme.framedCard ? dp(c, 1) : 0));
+    v.setBackground(bg);
     p.addView(v, -1, -2); if (p.getOrientation() == LinearLayout.VERTICAL) gap(p, 10);
     return v;
   }
@@ -84,7 +98,7 @@ final class UiKit {
 
   static LinearLayout card(Theme theme, LinearLayout list) {
     Context c = list.getContext(); LinearLayout card = box(c, list, false);
-    theme.applyCard(card, dp(c, 16), dp(c, 1), dp(c, 2)); pad(card, 14, 12); gap(list, 10);
+    theme.applyCard(card, dp(c, 18), dp(c, 1), dp(c, 2)); pad(card, 14, 12); gap(list, 10);
     return card;
   }
 
@@ -101,14 +115,14 @@ final class UiKit {
   static void chipStyle(Theme theme, TextView v, boolean on) {
     Context c = v.getContext();
     v.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT); v.setTextColor(on ? theme.accent : theme.muted);
-    v.setBackground(theme.ripple(on ? theme.accentSoft : theme.surface, dp(c, 12), on ? theme.accent : theme.border, dp(c, 1)));
+    v.setBackground(theme.ripple(on ? theme.accentSoft : (theme.dark ? theme.surface : theme.surfaceAlt), dp(c, 14), theme.dark ? (on ? theme.accent : theme.border) : 0, theme.dark ? dp(c, 1) : 0));
   }
 
   static void tabStyle(Theme theme, TextView v, boolean on) {
     Context c = v.getContext(); v.setSelected(on); v.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
     if (theme.pillTabs) {
       v.setTextColor(on ? theme.onAccent : theme.muted); v.setCompoundDrawables(null, null, null, null);
-      v.setBackground(theme.ripple(on ? theme.accent : Color.TRANSPARENT, dp(c, 18), on ? 0 : theme.border, on ? 0 : dp(c, 1)));
+      v.setBackground(theme.ripple(on ? theme.accent : (theme.dark ? theme.surface : theme.surfaceAlt), dp(c, 18), theme.dark && !on ? theme.border : 0, theme.dark && !on ? dp(c, 1) : 0));
       return;
     }
     v.setBackground(null); v.setTextColor(on ? theme.accent : theme.ink);
@@ -141,7 +155,8 @@ final class UiKit {
 
   static void settingsRow(Theme theme, LinearLayout group, String title, String desc, Runnable click) {
     Context c = group.getContext(); LinearLayout row = box(c, group, true); pad(row, 4, 12);
-    row.setBackground(theme.ripple(Color.TRANSPARENT, dp(c, 10), 0, 0));
+    row.setBackground(theme.ripple(Color.TRANSPARENT, dp(c, 14), 0, 0));
+    pressFeedback(row, 0.985f);
     LinearLayout text = box(c, row, false); grow(text);
     label(text, title, 16, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
     label(text, desc, 13, theme.muted); label(row, "  ›", 20, theme.muted);
@@ -151,8 +166,9 @@ final class UiKit {
   static LinearLayout themeCard(Theme cur, LinearLayout row, Theme t, Runnable onSelect) {
     Context c = row.getContext(); boolean on = cur == t;
     LinearLayout card = box(c, row, false); grow(card); pad(card, 10, 10);
-    card.setBackground(cur.ripple(cur.surface, dp(c, 14), on ? cur.accent : cur.border, dp(c, on ? 2 : 1)));
-    card.setElevation(dp(c, on ? 3 : 1));
+    int cardStroke = on ? dp(c, 2) : (cur.dark ? dp(c, 1) : 0);
+    card.setBackground(cur.ripple(cur.surface, dp(c, 16), on ? cur.accent : cur.border, cardStroke));
+    card.setElevation(dp(c, on ? 3 : (cur.dark ? 1 : 2)));
     LinearLayout preview = box(c, card, false); preview.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(c, 74))); pad(preview, 8, 8);
     GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {t.bg, t.bgBottom});
     bg.setCornerRadius(dp(c, 9)); bg.setStroke(dp(c, 1), t.border); preview.setBackground(bg);
@@ -163,17 +179,18 @@ final class UiKit {
     LinearLayout cols = box(c, preview, true);
     for (int i = 0; i < 2; i++) {
       if (i > 0) cols.addView(new Space(c), dp(c, 5), 1);
-      View thumb = new View(c); thumb.setBackground(t.shape(i == 0 ? t.surfaceAlt : t.placeholderBg, dp(c, 5), t.border, dp(c, 1)));
+      View thumb = new View(c); thumb.setBackground(t.shape(i == 0 ? t.surfaceAlt : t.placeholderBg, dp(c, 5), t.border, t.dark ? dp(c, 1) : 0));
       cols.addView(thumb, new LinearLayout.LayoutParams(0, dp(c, 26), 1));
     }
     gap(preview, 7); LinearLayout btns = box(c, preview, true);
     View mainBtn = new View(c); mainBtn.setBackground(t.shape(t.accent, dp(c, 5), 0, 0)); btns.addView(mainBtn, dp(c, 44), dp(c, 9));
     btns.addView(new Space(c), dp(c, 5), 1);
-    View softBtn = new View(c); softBtn.setBackground(t.shape(t.accentSoft, dp(c, 5), t.border, dp(c, 1))); btns.addView(softBtn, dp(c, 28), dp(c, 9));
+    View softBtn = new View(c); softBtn.setBackground(t.shape(t.accentSoft, dp(c, 5), t.border, t.dark ? dp(c, 1) : 0)); btns.addView(softBtn, dp(c, 28), dp(c, 9));
     gap(card, 8); LinearLayout titleRow = box(c, card, true);
     TextView name = label(titleRow, t.name, 15, cur.ink); name.setTypeface(Typeface.DEFAULT_BOLD); grow(name);
     if (on) pill(titleRow, "当前", 11, cur.onAccent, cur.accent, 8, 6, 2).setTypeface(Typeface.DEFAULT_BOLD);
     TextView sub = label(card, t.desc, 12, cur.muted); sub.setSingleLine(); sub.setEllipsize(TextUtils.TruncateAt.END);
+    pressFeedback(card, 0.98f);
     card.setOnClickListener(v -> onSelect.run());
     return card;
   }
@@ -196,14 +213,32 @@ final class UiKit {
         int size = Math.min(getWidth(), getHeight());
         canvas.translate((getWidth() - size) / 2f, (getHeight() - size) / 2f); canvas.scale(size / 24f, size / 24f);
         pen.setStyle(Paint.Style.STROKE); pen.setStrokeCap(Paint.Cap.ROUND);
-        pen.setStrokeJoin(Paint.Join.ROUND); pen.setStrokeWidth(1.65f); pen.setColor(color);
+        pen.setStrokeJoin(Paint.Join.ROUND); pen.setStrokeWidth(1.85f); pen.setColor(color);
+        ViewParent par = getParent();
+        // Main 先设 link.setSelected 再 addView(icon)，且“今日”图标外包了一层 slot，因此向上查 2 层。
+        boolean sel = color == theme.accent && (isSelected()
+            || (par instanceof View && ((View) par).isSelected())
+            || (par instanceof FrameLayout && par.getParent() instanceof View && ((View) par.getParent()).isSelected()));
         Path path = new Path();
         switch (type) {
-          case 0: path.moveTo(12, 6); path.quadTo(7, 3, 2, 5); path.lineTo(2, 19); path.quadTo(7, 17, 12, 20); path.quadTo(17, 17, 22, 19); path.lineTo(22, 5); path.quadTo(17, 3, 12, 6); path.close(); canvas.drawLine(12, 6, 12, 20, pen); break;
-          case 1: canvas.drawRoundRect(4, 4, 20, 21, 3, 3, pen); canvas.drawLine(8, 2, 8, 6, pen); canvas.drawLine(16, 2, 16, 6, pen); canvas.drawLine(4, 9, 20, 9, pen); break;
-          case 2: path.moveTo(2, 9); path.lineTo(5, 20); path.lineTo(19, 20); path.lineTo(22, 9); path.close(); canvas.drawLine(6, 9, 10, 3, pen); canvas.drawLine(18, 9, 14, 3, pen); canvas.drawLine(9, 13, 9, 16, pen); canvas.drawLine(15, 13, 15, 16, pen); break;
-          case 3: canvas.drawRoundRect(4, 9, 20, 21, 5, 5, pen); canvas.drawLine(1, 9, 23, 9, pen); path.moveTo(3, 9); path.cubicTo(4, 2, 20, 2, 21, 9); canvas.drawLine(11, 2, 13, 2, pen); break;
-          case 4: canvas.drawCircle(10, 10, 7, pen); canvas.drawLine(15, 15, 21, 21, pen); break;
+          case 0:
+            path.moveTo(12, 6.2f); path.quadTo(7, 3.2f, 3, 5.2f); path.quadTo(2, 5.7f, 2, 7);
+            path.lineTo(2, 17.5f); path.quadTo(2, 18.8f, 3.3f, 18.5f); path.quadTo(7.5f, 17.2f, 12, 19.8f);
+            path.quadTo(16.5f, 17.2f, 20.7f, 18.5f); path.quadTo(22, 18.8f, 22, 17.5f);
+            path.lineTo(22, 7); path.quadTo(22, 5.7f, 21, 5.2f); path.quadTo(17, 3.2f, 12, 6.2f); path.close();
+            if (sel) { pen.setStyle(Paint.Style.FILL); pen.setColor(Theme.withAlpha(color, 0x30)); canvas.drawPath(path, pen); pen.setStyle(Paint.Style.STROKE); pen.setColor(color); pen.setStrokeWidth(2.0f); }
+            canvas.drawLine(12, 6.2f, 12, 19.8f, pen); break;
+          case 1:
+            if (sel) { pen.setStyle(Paint.Style.FILL); pen.setColor(Theme.withAlpha(color, 0x22)); canvas.drawRoundRect(3.5f, 5, 20.5f, 20.5f, 4, 4, pen); pen.setColor(color); canvas.drawRoundRect(3.5f, 5, 20.5f, 9.8f, 3.5f, 3.5f, pen); canvas.drawRect(3.5f, 7.5f, 20.5f, 9.8f, pen); canvas.drawCircle(12, 15, 2.0f, pen); pen.setStyle(Paint.Style.STROKE); pen.setStrokeWidth(2.0f); }
+            canvas.drawRoundRect(3.5f, 5, 20.5f, 20.5f, 4, 4, pen); canvas.drawLine(8, 3, 8, 6.5f, pen); canvas.drawLine(16, 3, 16, 6.5f, pen); canvas.drawLine(3.5f, 9.8f, 20.5f, 9.8f, pen); break;
+          case 2:
+            path.moveTo(3, 9.5f); path.lineTo(5.2f, 18.2f); path.quadTo(5.7f, 20, 7.6f, 20); path.lineTo(16.4f, 20); path.quadTo(18.3f, 20, 18.8f, 18.2f); path.lineTo(21, 9.5f); path.close();
+            if (sel) { pen.setStyle(Paint.Style.FILL); pen.setColor(Theme.withAlpha(color, 0x30)); canvas.drawPath(path, pen); pen.setStyle(Paint.Style.STROKE); pen.setColor(color); pen.setStrokeWidth(2.0f); }
+            canvas.drawLine(7, 9.5f, 10, 4, pen); canvas.drawLine(17, 9.5f, 14, 4, pen); canvas.drawLine(9.5f, 13, 9.8f, 16.5f, pen); canvas.drawLine(14.5f, 13, 14.2f, 16.5f, pen); break;
+          case 3:
+            if (sel) { pen.setStyle(Paint.Style.FILL); pen.setColor(Theme.withAlpha(color, 0x30)); canvas.drawRoundRect(4, 10.5f, 20, 20.5f, 5, 5, pen); pen.setStyle(Paint.Style.STROKE); pen.setColor(color); pen.setStrokeWidth(2.0f); }
+            canvas.drawRoundRect(4, 10.5f, 20, 20.5f, 5, 5, pen); canvas.drawLine(1.8f, 10.5f, 22.2f, 10.5f, pen); path.moveTo(4, 10.5f); path.cubicTo(5, 4, 19, 4, 20, 10.5f); canvas.drawCircle(12, 4.2f, 1.3f, pen); break;
+          case 4: canvas.drawCircle(10.5f, 10.5f, 6.5f, pen); canvas.drawLine(15.5f, 15.5f, 20.5f, 20.5f, pen); break;
           case 5: case 6:
             if (type == 6) pen.setStyle(Paint.Style.FILL_AND_STROKE);
             if (color == Color.WHITE) pen.setShadowLayer(3, 0, 1, 0xaa000000);
@@ -213,11 +248,16 @@ final class UiKit {
             else { pen.setStyle(Paint.Style.FILL); canvas.drawCircle(12, 12, 11, pen); pen.setStyle(Paint.Style.STROKE); pen.setColor(theme.onAccent); pen.setStrokeWidth(2); }
             if (type == 8) { path.moveTo(7, 12); path.lineTo(10, 15); path.lineTo(17, 9); }
             else { canvas.drawLine(7, 12, 17, 12, pen); canvas.drawLine(12, 7, 12, 17, pen); } break;
-          case 10: canvas.drawCircle(12, 12, 10, pen); path.moveTo(12, 6); path.lineTo(12, 12); path.lineTo(16, 12); break;
-          case 11: canvas.drawRoundRect(2, 7, 17, 22, 3, 3, pen); path.moveTo(8, 4); path.quadTo(8, 2, 11, 2); path.lineTo(19, 2); path.quadTo(22, 2, 22, 5); path.lineTo(22, 15); path.quadTo(22, 18, 20, 18); break;
+          case 10: canvas.drawCircle(12, 12, 9.5f, pen); path.moveTo(12, 6.5f); path.lineTo(12, 12); path.lineTo(15.8f, 12); break;
+          case 11: canvas.drawRoundRect(2.5f, 7, 17, 21.5f, 3.5f, 3.5f, pen); path.moveTo(8, 4.5f); path.quadTo(8, 2.5f, 11, 2.5f); path.lineTo(18.5f, 2.5f); path.quadTo(21.5f, 2.5f, 21.5f, 5.5f); path.lineTo(21.5f, 15); path.quadTo(21.5f, 17.5f, 19.5f, 17.5f); break;
           case 12:
-            canvas.drawCircle(12, 12, 3.5f, pen); canvas.drawCircle(12, 12, 7.2f, pen);
-            for (int k = 0; k < 8; k++) { double a = k * Math.PI / 4; canvas.drawLine((float) (12 + 7.2 * Math.cos(a)), (float) (12 + 7.2 * Math.sin(a)), (float) (12 + 10.2 * Math.cos(a)), (float) (12 + 10.2 * Math.sin(a)), pen); } break;
+            canvas.drawCircle(12, 12, 3.2f, pen);
+            for (int k = 0; k < 6; k++) {
+              double ac = k * Math.PI / 3 - Math.PI / 2, ap = ac - Math.PI / 6, an = ac + Math.PI / 6;
+              if (k == 0) path.moveTo((float) (12 + 8.6 * Math.cos(ap)), (float) (12 + 8.6 * Math.sin(ap)));
+              path.quadTo((float) (12 + 11.4 * Math.cos(ac)), (float) (12 + 11.4 * Math.sin(ac)), (float) (12 + 8.6 * Math.cos(an)), (float) (12 + 8.6 * Math.sin(an)));
+            }
+            path.close(); break;
           case 13: path.moveTo(4, 20); path.lineTo(8.5f, 19); path.lineTo(19, 8.5f); path.lineTo(15.5f, 5); path.lineTo(5, 15.5f); path.close(); canvas.drawLine(13.5f, 7, 17, 10.5f, pen); canvas.drawLine(4, 21.5f, 20, 21.5f, pen); break;
         }
         canvas.drawPath(path, pen);

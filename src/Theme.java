@@ -67,11 +67,11 @@ final class Theme {
 
   static final Theme WARM = new Theme(
       "warm", "暖厨手账", "温暖杂志 · 食欲暖陶红",
-      0xffFAF4EB, 0xffF6EEE2, 0xffFFFDF9, 0xffF8E7D8, 0xffFFFDF9, 0xffE8DBCC, 0xffEAE0D5,
-      0xff2B211C, 0xff3D3028, 0xff8B776B,
-      0xffC84B31, 0xffFBE7DF, 0xffFFFFFF,
-      0xffD97724, 0xffFCEBD7, 0xff9A4C10, 0xffC83D26,
-      0xffF3E5D6, 0xffC59B7B, 0xffEAE0D5,
+      0xffFAF7F2, 0xffF5F0E8, 0xffFFFFFF, 0xffF3ECE2, 0xffFFFDFB, 0xffE6DDD2, 0xffECE5DC,
+      0xff302922, 0xff443A31, 0xff786C62,
+      0xffC34930, 0xffFBE8E1, 0xffFFFFFF,
+      0xffCC6D22, 0xffFCECD9, 0xff94480E, 0xffC63D27,
+      0xffF2EAE0, 0xffBFA995, 0xffEAE2D7,
       false, true, true, true, true, true, true);
 
   static final Theme MIDNIGHT = new Theme(
@@ -174,7 +174,7 @@ final class Theme {
   }
 
   Drawable ripple(int fillColor, float radiusPx, int strokeColor, int strokePx) {
-    int press = dark ? 0x33ffffff : 0x1a000000;
+    int press = dark ? 0x30ffffff : withAlpha(ink, 0x16);
     Drawable content = shape(fillColor, radiusPx, strokeColor, strokePx);
     Drawable mask = shape(Color.WHITE, radiusPx, 0, 0);
     return new RippleDrawable(ColorStateList.valueOf(press), content, mask);
@@ -182,7 +182,8 @@ final class Theme {
 
   void applyCard(View v, float radiusPx, int strokePx, float elevationPx) {
     if (framedCard) {
-      v.setBackground(shape(surface, radiusPx, border, strokePx));
+      // 亮色带弱影的卡片去掉多余硬描边；暗色与无影扁平行保留细边维持边界可读。
+      v.setBackground(shape(surface, radiusPx, border, !dark && elevationPx > 0 ? 0 : strokePx));
       v.setElevation(elevationPx);
     } else {
       v.setBackground(shape(surface, radiusPx, 0, 0));
