@@ -67,7 +67,7 @@ public class Main extends Activity {
   String query = "", homeType = "全部", homeTag = "", homeTipType = "全部";
   int homeSort, heroIndex, importMode;
   boolean favorites, busy, homeTips, homeFridge;
-  boolean simple;
+  volatile boolean simple;
   TextView todayBadge;
   Recipe draft, importPreview, exporting;
   LinearLayout backupListBox;
@@ -333,6 +333,7 @@ public class Main extends Activity {
       try { Backup.cleanStaleCache(getCacheDir()); } catch (Exception ignored) {}
       try { CookAssistant.pruneExpiredPrefs(this); } catch (Exception ignored) {}
       try { loadFoodModel(); } catch (Exception ignored) {}
+      try { loadOfficialModel(); } catch (Exception ignored) {}
       GitHubAuth.AuthResult a = GitHubAuth.loadEncrypted(this);
       if (a != null) { authToken = a.token; authAccount = a.login; }
     });
@@ -3248,7 +3249,7 @@ public class Main extends Activity {
       sample.pages = draft.pages(key, child == null ? -1 : Integer.parseInt(child[2]));
     }
     String sourceTitle = child != null ? child[0] : draft.url.isEmpty() ? name.getText().toString() : draft.title;
-    Import.Detail d = manual ? null : Import.detail(sourceTitle, sample.body, sample.pages);
+    Import.Detail d = manual ? null : Recipe.applyOfficial(Import.detail(sourceTitle, sample.body, sample.pages));
     List<String[]> rows = new ArrayList<>(manual ? edits.get(key) : food ? d.foods : d.steps);
     if (!manual || sample.before == null) sample.start(rows, manual);
     Runnable redraw = () -> correctionRows(controls, list, listScroll, key, food, edits, child, sample, onEdit);
@@ -4332,6 +4333,11 @@ public class Main extends Activity {
       else say("已取消导出训练数据");
     } else if (req == 48 && result == RESULT_OK && data != null && data.getData() != null) {
       previewFoodModel(data.getData());
+    } else if (req == 49 && result == RESULT_OK && data != null && data.getData() != null) {
+      evaluateOfficialModel(data.getData());
+    } else if (req == 50) {
+      if (result == RESULT_OK && data != null && data.getData() != null) runExportOfficial(data.getData());
+      else say("已取消导出正式模型包");
     } else if (req == Updater.REQ_UNKNOWN_SOURCES && updater != null) {
       updater.onUnknownSourcesResult();
     }
@@ -4735,7 +4741,7 @@ public class Main extends Activity {
   private void foodModelCard() {
     LinearLayout panel = card(page);
     LinearLayout head = box(panel, true);
-    TextView title = label(head, "模型与纠错规则", 16, theme.ink);
+    TextView title = label(head, "训练版模型与纠错规则", 16, theme.ink);
     title.setTypeface(Typeface.DEFAULT_BOLD);
     grow(title);
     Switch toggle = new Switch(theme.wrap(this));
@@ -4837,6 +4843,274 @@ public class Main extends Activity {
     });
   }
 
+  private static final String OFFICIAL_PREFS = "official_model", KEY_OFFICIAL_ROLLBACK = "rollback_from_version";
+  private volatile OfficialModel currentOfficial;
+  private boolean officialLoaded;
+  private File officialModelFile() { return new File(getFilesDir(), "official-model.json"); }
+  private File officialModelPrevFile() { return new File(getFilesDir(), "official-model.prev.json"); }
+  private SharedPreferences officialPrefs() { return getSharedPreferences(OFFICIAL_PREFS, MODE_PRIVATE); }
+  private void syncOfficialTarget() { Recipe.officialModel = simple ? currentOfficial : null; }
+
+  private String formatModelTime(long ver) {
+    return ver > 0 ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(new Date(ver)) : "未知";
+  }
+
+  private JSONObject parseStrictJson(byte[] bytes) throws Exception {
+    try {
+      JSONTokener json = new JSONTokener(new String(bytes, "UTF-8"));
+      JSONObject raw = new JSONObject(json);
+      if (json.nextClean() != 0) throw new IOException();
+      return raw;
+    } catch (Exception | StackOverflowError e) {
+      throw new IOException("JSON 损坏或格式无效");
+    }
+  }
+
+  private OfficialModel readAssetOfficial(String name) {
+    try (InputStream in = getAssets().open(name)) {
+      return OfficialModel.parse(parseStrictJson(Import.read(in, FoodModel.MAX_PKG)));
+    } catch (Exception ignored) { return null; }
+  }
+
+  private OfficialModel readLocalOfficial(File file) {
+    if (!file.isFile()) return null;
+    try (InputStream in = new FileInputStream(file)) {
+      return OfficialModel.parse(parseStrictJson(Import.read(in, FoodModel.MAX_PKG)));
+    } catch (Exception ignored) { return null; }
+  }
+
+  private OfficialModel loadOfficialModel() {
+    if (!officialLoaded) {
+      OfficialModel assetCur = readAssetOfficial("official-model.json");
+      OfficialModel localCur = readLocalOfficial(officialModelFile());
+      long assetVer = assetCur != null ? assetCur.version : 0L;
+      long rollbackFrom = officialPrefs().getLong(KEY_OFFICIAL_ROLLBACK, 0L);
+      boolean suppressed = rollbackFrom > 0 && assetVer <= rollbackFrom;
+      if (suppressed) currentOfficial = localCur;
+      else if (localCur != null && (assetCur == null || localCur.version > assetCur.version)) currentOfficial = localCur;
+      else currentOfficial = assetCur;
+      if (!suppressed && rollbackFrom > 0) officialPrefs().edit().remove(KEY_OFFICIAL_ROLLBACK).commit();
+      officialLoaded = true;
+      syncOfficialTarget();
+    }
+    return currentOfficial;
+  }
+
+  private OfficialModel findPreviousOfficial(OfficialModel cur) {
+    if (cur == null) return null;
+    OfficialModel[] candidates = {
+        readLocalOfficial(officialModelFile()),
+        readLocalOfficial(officialModelPrevFile()),
+        readAssetOfficial("official-model.json"),
+        readAssetOfficial("official-previous.json")
+    };
+    OfficialModel best = null;
+    for (OfficialModel c : candidates)
+      if (c != null && c.version < cur.version && (best == null || c.version > best.version)) best = c;
+    return best;
+  }
+
+  private String officialSourceLabel(OfficialModel cur, OfficialModel assetCur) {
+    long rollbackFrom = officialPrefs().getLong(KEY_OFFICIAL_ROLLBACK, 0L);
+    if (rollbackFrom > 0 && assetCur != null && cur.version < assetCur.version) return "已回退至本机正式版";
+    if (assetCur != null && cur.version == assetCur.version) return "内置正式版";
+    return "本机正式版";
+  }
+
+  private void showValidationHelp() {
+    theme.dialog(this).setTitle("独立验证集 JSON 格式")
+        .setMessage(OfficialModel.validationHelp())
+        .setPositiveButton("知道了", null).show();
+  }
+
+  private void openValidationPicker() {
+    if (busy) { say("正在处理，请稍候"); return; }
+    theme.dialog(this).setTitle("选择独立验证集 JSON")
+        .setMessage("选择外部独立标注的验证集 JSON（不与训练数据混用），将同集比较当前正式版与训练版；确认后可发布为本机正式版。")
+        .setNeutralButton("格式示例", (d, w) -> showValidationHelp())
+        .setNegativeButton("取消", null)
+        .setPositiveButton("选择文件", (d, w) -> {
+          Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+              .putExtra(Intent.EXTRA_LOCAL_ONLY, true).setType("*/*");
+          try { startActivityForResult(pick, 49); }
+          catch (Exception e) { say("没有可用的文件选择器"); }
+        }).show();
+  }
+
+  private void evaluateOfficialModel(Uri uri) {
+    runBusy("正在评测独立验证集…", "验证评测失败，正式版未变", true, p -> {
+      if (!"content".equals(uri.getScheme())) throw new IOException("请用文件选择器选择本机 JSON 文件");
+      byte[] bytes;
+      try (InputStream in = getContentResolver().openInputStream(uri)) {
+        bytes = Import.read(in, FoodModel.MAX_PKG);
+      } catch (Exception e) { throw new IOException("无法读取验证集，请选择不超过 4 MB 的有效 JSON 文件"); }
+      JSONObject validation = parseStrictJson(bytes);
+      OfficialModel cur = loadOfficialModel();
+      JSONObject trained = null;
+      try { trained = loadFoodModel(); } catch (Exception ignored) {}
+      if (cur == null && trained == null) throw new IOException("当前没有训练版或正式版模型，请先训练或导入模型");
+      String curReport = cur == null ? "当前暂无正式版" : cur.report(validation);
+      if (trained == null) {
+        String info = curReport + "\n\n" + cur.summary() + "\n\n当前没有训练版模型，仅完成当前正式版测试。";
+        return () -> theme.dialog(this).setTitle("当前正式版评测结果").setMessage(info)
+            .setPositiveButton("知道了", null).show();
+      }
+      OfficialModel assetCur = readAssetOfficial("official-model.json");
+      long baseVer = Math.max(cur != null ? cur.version : 0L, assetCur != null ? assetCur.version : 0L);
+      OfficialModel candidate = OfficialModel.evaluate(trained, validation, Math.max(System.currentTimeMillis(), baseVer + 1));
+      boolean canPublish = candidate.usable();
+      String msg = "【当前正式版】\n" + curReport
+          + "\n\n【候选训练版】\n" + candidate.report(validation)
+          + "\n\n" + candidate.summary()
+          + (canPublish
+              ? "\n\n确认发布后仅更新本机正式版（简洁模式离线自动生效），不影响训练版与完整模式。需导出并用电脑打包后才会分发。"
+              : "\n\n未通过任何发布门槛，当前仅可查看评测报告，不可发布为本机正式版。");
+      return () -> {
+        AlertDialog.Builder d = theme.dialog(this).setTitle("验证集测试与同集比较").setMessage(msg);
+        if (canPublish) d.setNegativeButton("取消", null)
+            .setPositiveButton("发布为本机正式版", (dlg, w) -> publishOfficialModel(candidate));
+        else d.setPositiveButton("知道了", null);
+        d.show();
+      };
+    });
+  }
+
+  private void publishOfficialModel(OfficialModel candidate) {
+    runBusy("正在发布本机正式版…", "发布失败，原正式版未变", true, p -> {
+      if (candidate == null || !candidate.usable()) throw new IOException("候选模型未通过发布门槛，不可发布");
+      OfficialModel cur = loadOfficialModel();
+      if (cur != null) atomicWriteJson(officialModelPrevFile(), cur.json);
+      atomicWriteJson(officialModelFile(), candidate.json);
+      officialPrefs().edit().remove(KEY_OFFICIAL_ROLLBACK).commit();
+      currentOfficial = candidate;
+      officialLoaded = true;
+      syncOfficialTarget();
+      return () -> { say("已发布为本机正式版"); learningCenter(); };
+    });
+  }
+
+  private void rollbackOfficialModel() {
+    runBusy("正在回退上一正式版…", "回退失败，原正式版未变", true, p -> {
+      OfficialModel cur = loadOfficialModel();
+      OfficialModel assetCur = readAssetOfficial("official-model.json");
+      OfficialModel prev = findPreviousOfficial(cur);
+      if (prev == null) throw new IOException("没有可回退的上一正式版");
+      long assetVer = assetCur != null ? assetCur.version : 0L;
+      long prevFrom = cur != null ? cur.version : 0L;
+      if (cur != null) atomicWriteJson(officialModelPrevFile(), cur.json);
+      else Files.deleteIfExists(officialModelPrevFile().toPath());
+      atomicWriteJson(officialModelFile(), prev.json);
+      if (prev.version < assetVer)
+        officialPrefs().edit().putLong(KEY_OFFICIAL_ROLLBACK, Math.max(prevFrom, assetVer)).commit();
+      else if (prevFrom > 0 && prev.version < prevFrom)
+        officialPrefs().edit().putLong(KEY_OFFICIAL_ROLLBACK, prevFrom).commit();
+      else
+        officialPrefs().edit().remove(KEY_OFFICIAL_ROLLBACK).commit();
+      currentOfficial = prev;
+      officialLoaded = true;
+      syncOfficialTarget();
+      return () -> { say("已回退到上一正式版"); learningCenter(); };
+    });
+  }
+
+  private void exportOfficialModel() {
+    if (busy) { say("正在处理，请稍候"); return; }
+    theme.dialog(this).setTitle("导出正式模型包")
+        .setMessage("导出前请确认：\n1. 已审核规则与模型内容，不含个人菜谱、链接或隐私。\n2. 已通过独立验证集评测。\n3. 导出文件不会直接分发，需放入项目 models/official-model.json 并用电脑重新打包 APK 才会随升级分发。")
+        .setNegativeButton("取消", null)
+        .setPositiveButton("选择保存位置", (d, w) -> {
+          Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+              .setType("application/json").putExtra(Intent.EXTRA_TITLE, "official-model.json")
+              .putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOADS_URI);
+          try { startActivityForResult(i, 50); }
+          catch (Exception e) { say("没有可用的文件保存器"); }
+        }).show();
+  }
+
+  private void runExportOfficial(Uri uri) {
+    runBusy("正在导出正式模型包…", "正式模型包导出失败", true, p -> {
+      OfficialModel cur = loadOfficialModel();
+      if (cur == null) throw new IOException("当前没有可导出的正式版模型");
+      byte[] bytes = cur.json.toString().getBytes("UTF-8");
+      try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+        if (out == null) throw new IOException("无法写入所选文件");
+        out.write(bytes);
+      }
+      long ver = cur.version;
+      return () -> theme.dialog(this).setTitle("正式模型包已导出")
+          .setMessage("版本 " + formatModelTime(ver) + "\n\n请先审核规则与隐私；放入项目 models/official-model.json 并用电脑打包 APK 后，新正式版才会分发。")
+          .setPositiveButton("知道了", null).show();
+    });
+  }
+
+  private void officialModelCard() {
+    LinearLayout panel = card(page);
+    LinearLayout head = box(panel, true);
+    TextView title = label(head, "正式版模型（简洁模式生效）", 16, theme.ink);
+    title.setTypeface(Typeface.DEFAULT_BOLD);
+    grow(title);
+    final OfficialModel[] holder = new OfficialModel[2];
+    final String[] srcLabel = {""};
+    headerLink(head, "管理 ▾", null).setOnClickListener(anchor -> {
+      OfficialModel cur = holder[0], prev = holder[1];
+      PopupMenu popup = theme.popup(this, anchor);
+      if (cur != null) popup.getMenu().add(0, 1, 0, "查看正式版详情");
+      popup.getMenu().add(0, 2, 1, "选择验证集测试并发布");
+      if (cur != null) popup.getMenu().add(0, 3, 2, "导出正式包（供打包）");
+      if (cur != null && prev != null) popup.getMenu().add(0, 4, 3, "回退上一正式版");
+      popup.getMenu().add(0, 5, 4, "验证集格式示例");
+      popup.setOnMenuItemClickListener(item -> {
+        switch (item.getItemId()) {
+          case 1:
+            theme.dialog(this).setTitle("正式版详情")
+                .setMessage(srcLabel[0] + " · " + formatModelTime(cur.version) + "\n\n" + cur.summary())
+                .setPositiveButton("知道了", null).show();
+            break;
+          case 2: openValidationPicker(); break;
+          case 3: exportOfficialModel(); break;
+          case 4:
+            theme.dialog(this).setTitle("回退上一正式版")
+                .setMessage("回退到版本 " + formatModelTime(prev.version) + "？当前版本将在同一 APK 版本重启后保持回退状态；若随新版 APK 带来更新的正式版将自动升级。\n\n" + prev.summary())
+                .setNegativeButton("取消", null).setPositiveButton("确认回退", (d, w) -> rollbackOfficialModel()).show();
+            break;
+          case 5: showValidationHelp(); break;
+        }
+        return true;
+      });
+      popup.show();
+    });
+    gap(panel, 4);
+    TextView status = label(panel, "正在读取正式版…", 13, theme.muted);
+    TextView meta = label(panel, "", 12, theme.muted);
+    meta.setVisibility(View.GONE);
+    gap(panel, 10);
+    action(panel, "选择验证集测试 / 发布", true, this::openValidationPicker);
+    worker.execute(() -> {
+      OfficialModel cur = loadOfficialModel();
+      OfficialModel assetCur = readAssetOfficial("official-model.json");
+      OfficialModel prev = findPreviousOfficial(cur);
+      String src = cur == null ? "" : officialSourceLabel(cur, assetCur);
+      runOnUiThread(() -> {
+        if (isDestroyed() || !panel.isAttachedToWindow()) return;
+        holder[0] = cur;
+        holder[1] = prev;
+        srcLabel[0] = src;
+        if (cur == null) {
+          status.setText("暂无正式版（简洁模式按默认规则离线运行）");
+          status.setTextSize(13);
+          status.setTextColor(theme.muted);
+          meta.setVisibility(View.GONE);
+          return;
+        }
+        status.setText(src + " · 版本 " + formatModelTime(cur.version));
+        status.setTextSize(14);
+        status.setTextColor(theme.ink);
+        meta.setText(prev == null ? "仅简洁模式离线自动应用，独立于训练版" : "可回退上一正式版：" + formatModelTime(prev.version) + " · 仅简洁模式离线生效");
+        meta.setVisibility(View.VISIBLE);
+      });
+    });
+  }
+
   private void foodWarnings(LinearLayout list, List<String[]> foods) {
     List<String> names = new ArrayList<>();
     for (String[] row : foods) names.add(row[1]);
@@ -4881,6 +5155,7 @@ public class Main extends Activity {
     label(page, "建议已采纳 " + used + " 条 · 已忽略 " + ignored + " 条", 15, theme.accent);
     addCloudSyncCard(samples);
     foodModelCard();
+    officialModelCard();
     gap(page, 6);
     TextView recHead = label(page, "学习记录（" + samples + "）", 15, theme.ink);
     recHead.setTypeface(Typeface.DEFAULT_BOLD);
@@ -4966,6 +5241,7 @@ public class Main extends Activity {
       TextView choice = action(rowModes, basic ? "简洁模式" : "完整模式", simple == basic, () -> {
         if (simple == basic) return;
         simple = basic;
+        syncOfficialTarget();
         getPreferences(MODE_PRIVATE).edit().putBoolean("simple_mode", simple).apply();
         homeTips = favorites = homeFridge = false;
         homeTag = query = "";

@@ -60,12 +60,30 @@ if($Abi -eq 'all'){
 }
 $kept=@(Get-ChildItem "$out\lib" -Directory | Where-Object {@(Get-ChildItem $_.FullName -File).Count -gt 0})
 if($kept.Count -lt 1){throw "No matching non-empty ABI directory under lib/ for -Abi '$Abi'"}
+$officialModel="$PSScriptRoot\models\official-model.json"
+$officialPrev="$PSScriptRoot\models\official-previous.json"
+$hasOfficial=Test-Path -LiteralPath $officialModel
+$hasPrev=Test-Path -LiteralPath $officialPrev
+if($hasOfficial -and !(Test-Path -LiteralPath $officialModel -PathType Leaf)){throw "Not a file: $officialModel"}
+if($hasPrev -and !(Test-Path -LiteralPath $officialPrev -PathType Leaf)){throw "Not a file: $officialPrev"}
+if($hasPrev -and !$hasOfficial){throw "Found models/official-previous.json without models/official-model.json"}
+$sources=(Get-ChildItem "$PSScriptRoot\src\*.java").FullName
+run "$java\javac.exe" -encoding UTF-8 --release 8 -cp "$android;$ocrCache\classes.jar" -d "$out\classes" @sources
+if($hasOfficial){
+    fetch json-20240303.jar 'https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar' '3CF6CD6892E32E2B4C1C39E0F52F5248A2F5B37646FDFBB79A66B46B618414ED'
+    $jsonJar="$cache\json-20240303.jar"
+    New-Item -Type Directory "$out\check-classes"|Out-Null
+    run "$java\javac.exe" -encoding UTF-8 --release 8 -cp "$jsonJar;$android;$ocrCache\classes.jar;$out\classes" -d "$out\check-classes" "$PSScriptRoot\tools\CheckOfficial.java"
+    $checkArgs=@($officialModel)
+    if($hasPrev){ $checkArgs+=$officialPrev }
+    run "$java\java.exe" "-Dfile.encoding=UTF-8" -cp "$out\check-classes;$out\classes;$jsonJar;$android;$ocrCache\classes.jar" cn.family.cookbook.CheckOfficial @checkArgs
+    Copy-Item -LiteralPath $officialModel "$out\assets\official-model.json" -Force
+    if($hasPrev){ Copy-Item -LiteralPath $officialPrev "$out\assets\official-previous.json" -Force }
+}
 Copy-Item "$PSScriptRoot\res" "$out\res" -Recurse
 Copy-Item "$PSScriptRoot\AndroidManifest.xml" $out
 run "$bt\aapt2.exe" compile --dir "$out\res" -o "$out\res.zip"
 run "$bt\aapt2.exe" link -I $android -A "$out\assets" --manifest "$out\AndroidManifest.xml" -o "$out\base.apk" "$out\res.zip"
-$sources=(Get-ChildItem "$PSScriptRoot\src\*.java").FullName
-run "$java\javac.exe" -encoding UTF-8 --release 8 -cp "$android;$ocrCache\classes.jar" -d "$out\classes" @sources
 run "$java\jar.exe" cf "$out\app.jar" -C "$out\classes" .
 run "$java\java.exe" -cp "$bt\lib\d8.jar" com.android.tools.r8.D8 --lib $android --min-api 26 --output $out "$out\app.jar" "$ocrCache\ocr-dex.zip"
 run "$java\jar.exe" uf "$out\base.apk" -C $out classes.dex

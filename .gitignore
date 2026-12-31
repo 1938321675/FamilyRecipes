@@ -3,3 +3,4 @@
 *.keystore
 *.idsig
 archive-apks/
+models/

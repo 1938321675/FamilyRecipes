@@ -160,7 +160,28 @@ final class Recipe {
   // 没有键表示自动识别；空列表表示用户已清空。人数换算会修改数组，必须使用副本。
   Map<String, List<String[]>> foods = new HashMap<>(), steps = new HashMap<>();
 
-  Import.Detail detail(String key, String sourceTitle, String body, List<String> pages) {
+  static volatile OfficialModel officialModel;
+
+  static Import.Detail applyOfficial(Import.Detail d) {
+    OfficialModel m = officialModel;
+    if (m != null && d != null) m.apply(d);
+    return d;
+  }
+
+  private static boolean rowsEqual(List<String[]> a, List<String[]> b) {
+    if (a == b) return true;
+    if (a == null || b == null || a.size() != b.size()) return false;
+    for (int i = 0; i < a.size(); i++) if (!Arrays.equals(a.get(i), b.get(i))) return false;
+    return true;
+  }
+
+  private static List<String[]> copyRows(List<String[]> rows) {
+    List<String[]> copy = new ArrayList<>(rows.size());
+    for (String[] row : rows) copy.add(row.clone());
+    return copy;
+  }
+
+  private Import.Detail baseDetail(String key, String sourceTitle, String body, List<String> pages) {
     Import.Detail d = Import.detail(sourceTitle, body, pages);
     d.manualFoods = foods.containsKey(key);
     d.manualSteps = steps.containsKey(key);
@@ -173,6 +194,10 @@ final class Recipe {
       for (String[] row : steps.get(key)) d.steps.add(row.clone());
     }
     return d;
+  }
+
+  Import.Detail detail(String key, String sourceTitle, String body, List<String> pages) {
+    return applyOfficial(baseDetail(key, sourceTitle, body, pages));
   }
 
   private static void loadRows(JSONObject data, Map<String, List<String[]>> target, int width) {
@@ -208,9 +233,17 @@ final class Recipe {
     boolean child = item.length > 3;
     String key = child ? item[5] : "";
     int[] counts = servings.get(key);
-    if (counts == null && !foods.containsKey(key) && !steps.containsKey(key)) return null;
-    Import.Detail detail = detail(key, child ? item[3] : title, item[1],
+    OfficialModel model = officialModel;
+    if (model == null && counts == null && !foods.containsKey(key) && !steps.containsKey(key)) return null;
+    Import.Detail detail = baseDetail(key, child ? item[3] : title, item[1],
         pages(key, child ? Integer.parseInt(item[4]) : -1));
+    if (model != null) {
+      List<String[]> prevFoods = detail.manualFoods ? null : copyRows(detail.foods);
+      List<String[]> prevSteps = detail.manualSteps ? null : copyRows(detail.steps);
+      model.apply(detail);
+      if (prevFoods != null && !rowsEqual(prevFoods, detail.foods)) detail.manualFoods = true;
+      if (prevSteps != null && !rowsEqual(prevSteps, detail.steps)) detail.manualSteps = true;
+    }
     if (detail.empty()) return null;
     if (counts != null) detail.adjust(counts);
     return detail;
