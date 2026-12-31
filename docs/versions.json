@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 62,
-    "versionName": "0.9.32",
+    "versionCode": 63,
+    "versionName": "0.9.33",
     "date": "2026-12-31",
-    "notes": "新增简洁模式，只保留日常菜谱、买菜和做菜入口，放大常用按钮与做菜步骤。新安装默认简洁模式，已有用户升级保留完整模式，可在设置顶部随时切换。",
-    "size": 10730879,
-    "sha256": "ea7c2ffc1c290cdcca5796bb8c554acf76977225c81e485919244ffd14b39ab9",
+    "notes": "简洁模式支持按分类和收藏查找菜谱，可修改分类、食材用量、做法顺序与计时。合集里的每道菜也能单独修改食材和做法，保存后买菜和做菜使用新内容。",
+    "size": 10730880,
+    "sha256": "ba1a5d3eda4fb8ee87acfef3afdcb3d610db4bbb06a693a265af08d576eb9562",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.32/FamilyRecipes-0.9.32.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.33/FamilyRecipes-0.9.33.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 62,
+      "versionName": "0.9.32",
+      "date": "2026-12-31",
+      "notes": "新增简洁模式，只保留日常菜谱、买菜和做菜入口，放大常用按钮与做菜步骤。新安装默认简洁模式，已有用户升级保留完整模式，可在设置顶部随时切换。",
+      "size": 10730879,
+      "sha256": "ea7c2ffc1c290cdcca5796bb8c554acf76977225c81e485919244ffd14b39ab9",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.32/FamilyRecipes-0.9.32.apk"
+      ]
+    },
     {
       "versionCode": 61,
       "versionName": "0.9.31",
