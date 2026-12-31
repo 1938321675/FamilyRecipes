@@ -2042,12 +2042,17 @@ public class Main extends Activity {
       gap(intro, 6);
     }
     Swipe pages = new Swipe();
+    // 浮层高度在布局后才确定，隐藏页等到显示时再按实际顶部留白测量。
+    pages.setMeasureAllChildren(false);
     LinearLayout tabs = box(null, true);
     tabs.setBackgroundColor(theme.bg);
     Runnable rebuild = () -> {
       int curTab = pages.getChildCount() > 0 ? pages.getDisplayedChild() : initTab;
       int[] ys = new int[pages.getChildCount()];
-      for (int i = 0; i < ys.length; i++) ys[i] = pages.getChildAt(i).getScrollY();
+      for (int i = 0; i < ys.length; i++) {
+        ys[i] = savedScrolls != null && i < savedScrolls.length && savedScrolls[i] > 0
+            ? savedScrolls[i] : pages.getChildAt(i).getScrollY();
+      }
       detail(r, child, prev, readOnly, "", curTab, ys);
     };
 
@@ -2201,6 +2206,15 @@ public class Main extends Activity {
       LinearLayout list = section(tabs, pages, tabTitle);
       tabs.getChildAt(idx).setOnClickListener(v -> switchTab.accept(idx));
       ScrollView sv = (ScrollView) pages.getChildAt(idx);
+      // 未显示页没有可滚动高度；等该页带着浮层留白完成布局，再恢复一次。
+      if (savedScrolls != null && idx < savedScrolls.length && savedScrolls[idx] > 0) {
+        sv.addOnLayoutChangeListener((v, l, t, rt, b, ol, ot, or, ob) -> {
+          if (heights[1] == 0 || savedScrolls[idx] == 0) return;
+          sv.scrollTo(0, savedScrolls[idx]);
+          savedScrolls[idx] = 0;
+          if (pages.getCurrentView() == sv) syncHeader.run();
+        });
+      }
       sv.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
         if (pages.getCurrentView() == sv) syncHeader.run();
       });
@@ -2355,7 +2369,6 @@ public class Main extends Activity {
       }
     }
 
-    int[][] pending = {savedScrolls};
     headerOverlay.addOnLayoutChangeListener((v, l, t, rt, b, ol, ot, or, ob) -> {
       int ih = intro.getHeight(), hh = headerOverlay.getHeight();
       if (ih == heights[0] && hh == heights[1]) return;
@@ -2366,18 +2379,7 @@ public class Main extends Activity {
         View childList = sv.getChildAt(0);
         childList.setPadding(0, hh + dp(6), 0, dp(12));
       }
-      if (pending[0] != null) {
-        int[] restoreYs = pending[0];
-        pending[0] = null;
-        for (int i = 0; i < pages.getChildCount() && i < restoreYs.length; i++) {
-          ScrollView sv = (ScrollView) pages.getChildAt(i);
-          int y = restoreYs[i];
-          if (y > 0) sv.post(() -> {
-            sv.scrollTo(0, y);
-            if (pages.getCurrentView() == sv) syncHeader.run();
-          });
-        }
-      } else syncHeader.run();
+      syncHeader.run();
     });
 
     pages.swipe = delta -> switchTab.accept(pages.getDisplayedChild() + delta);
