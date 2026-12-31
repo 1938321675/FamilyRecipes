@@ -101,7 +101,7 @@ final class Guide extends FrameLayout {
     bubble.addView(body, -1, -2);
     a.pad(body, 16, 14);
     LinearLayout heading = a.box(body, true);
-    String stepTitle = a.simple && step == 2 ? "查找菜谱" : TITLES[step];
+    String stepTitle = TITLES[step];
     TextView title = a.label(heading, stepTitle, 19, t.ink);
     title.setTypeface(t.titleTypeface());
     a.grow(title);
@@ -110,14 +110,14 @@ final class Guide extends FrameLayout {
     String hint = HINTS[step];
     if (a.simple) {
       if (step == 1) hint = "点「导入」，粘贴链接或文字、选择图片，也可以手动记录。";
-      if (step == 2) hint = "输入菜名或食材，点图片或菜名查看食材和做法。";
+      if (step == 2) hint = "输入菜名或食材，横滑选择分类。点图片右上角的爱心，再选「♡收藏」就能找到收藏的菜。";
       if (step == 3) hint = "点「今天吃」选菜，再点「查看调整」检查已选的菜。";
       if (step == 6) hint = "点「设置」切换简洁或完整模式、备份菜谱、查看帮助。";
     }
     a.label(body, hint, 15, t.body);
     if (!SAMPLES[step].isEmpty()) {
       a.gap(body, 10);
-      TextView sample = a.label(body, a.simple && step == 2 ? "示例搜索　番茄\n番茄炒蛋" : SAMPLES[step], 14, t.ink);
+      TextView sample = a.label(body, SAMPLES[step], 14, t.ink);
       sample.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
       a.bg(sample, t.accentSoft, 12);
       a.pad(sample, 12, 8);

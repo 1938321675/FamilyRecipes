@@ -126,6 +126,7 @@ final class UiKit {
       TextView b = label(row, type, theme.pillTabs ? 14 : 16, theme.ink); b.setGravity(Gravity.CENTER);
       if (theme.pillTabs) { pad(b, 13, 6); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.rightMargin = dp(c, 6); b.setLayoutParams(lp); }
       else { b.setMinWidth(dp(c, (c.getResources().getConfiguration().screenWidthDp - 22) / 6)); pad(b, 8, 10); }
+      if (c instanceof Main && ((Main) c).simple) { b.setTextSize(16); b.setMinHeight(dp(c, 48)); }
       b.setOnClickListener(x -> { for (int i = 0; i < row.getChildCount(); i++) tabStyle(theme, (TextView) row.getChildAt(i), row.getChildAt(i) == x); change.accept(type); });
       tabStyle(theme, b, type.equals(selected));
       if (b.isSelected()) scroll.post(() -> scroll.scrollTo(b.getLeft() - scroll.getWidth() / 2, 0));
