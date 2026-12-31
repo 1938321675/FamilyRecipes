@@ -460,7 +460,7 @@ final class CookAssistant {
         LinearLayout item = m.box(bar, true);
         item.setLayoutParams(new LinearLayout.LayoutParams(count == 1 ? -1 : -2, -2));
         int fill = paused ? m.theme.surfaceAlt : m.theme.accentSoft;
-        if (m.theme.ringTimer) { item.setBackground(m.theme.shape(fill, m.dp(12), m.theme.border, m.dp(1))); item.setElevation(m.dp(2)); }
+        if (m.theme.ringTimer) { item.setBackground(m.theme.shape(fill, m.dp(12), Theme.withAlpha(m.theme.border, m.theme.dark ? 0x66 : 0x52), m.dp(1))); item.setElevation(0); }
         else m.bg(item, fill, 12);
         m.pad(item, 10, 6); item.setMinimumHeight(m.dp(42));
         TextView name = m.label(item, (paused ? "⏸  " : "♨  ") + s.dish + " · " + (s.waitOnly ? kind(s) : heading(s)), 15, m.theme.ink);
@@ -886,6 +886,10 @@ final class CookAssistant {
 
   private static final Pattern ACTION = Pattern.compile("快炒|翻炒|煸炒|爆炒|慢炖|焯水|煮沸|烧开|热锅|下锅|收汁|调味|出锅|装盘|腌制|静置|浸泡|搅拌|拌匀|切[片丝块段丁]|洗净|备料|打散|去皮|沥干|盛出");
   private static final Pattern SEASONING = Pattern.compile("生抽|老抽|酱油|蚝油|料酒|香醋|陈醋|白醋|食?盐|白糖|冰糖|白砂糖|鸡精|味精|胡椒粉|花椒粉|辣椒粉|豆瓣酱|香油");
+  private static final Pattern SAUCE_HINT = Pattern.compile("(?s)(?:料汁|酱汁|碗汁|调汁|蘸汁)|(?:加[^，,。；;]{0,6}(?:清?水|温水))|淀粉");
+  private static final Pattern NOT_SAUCE = Pattern.compile("腌|抓拌|肉|猪|牛|羊|排骨|鸡(?:胸|腿|翅|块|丝|丁|排|肉)|鸭|鹅|鱼|虾|蟹|贝|蛋|豆腐|豆干|豆芽|土豆|番茄|西红柿|瓜|菇|木耳|粉丝|粉条|面条|米饭|白菜|菠菜|油菜|生菜|青菜|包菜|芹菜|韭菜|萝卜|藕|笋|焯|煎|炸|炒|炖|蒸|烤|焖|切");
+  private static final Pattern NON_AMOUNT = Pattern.compile("(?:火|分钟|小时|秒钟?|分|度|℃)$");
+  private static final String STOP_FOOD = "和与及再后并倒放加下淋撒拌炒翻煸爆煮炖蒸煎炸烤焖切抓腌调盖转关开出盛起备沥去打洗入至即勾";
 
   // 拆分 CookPlan.parse 写入首步的全菜用料首行（若存在），供标题提取与正文渲染复用。
   private String[] extractIngredients(Step s) {
@@ -905,7 +909,57 @@ final class CookAssistant {
     String first = src.trim().split("[，,。；;：:\\n]", 2)[0];
     if (!first.isEmpty() && first.length() <= 7 && !Main.HIGHLIGHT.matcher(first).find()) return first;
     Matcher action = ACTION.matcher(src);
-    return !src.matches("(?s).*(不要|不用|无需|避免|切勿|不能).*") && action.find() ? action.group() : kind(s);
+    if (src.matches("(?s).*(不要|不用|无需|避免|切勿|不能).*") || !action.find()) return kind(s);
+    String act = action.group();
+    if (("拌匀".equals(act) || "搅拌".equals(act)) && isSauceMix(src)) return "调制酱汁";
+    return act;
+  }
+
+  private boolean isSauceMix(String src) {
+    if (!SAUCE_HINT.matcher(src).find() || NOT_SAUCE.matcher(src).find()) return false;
+    Matcher m = SEASONING.matcher(src);
+    int count = 0;
+    while (m.find()) if (++count >= 2) return true;
+    return src.matches("(?s).*(?:料汁|酱汁|碗汁|调汁|蘸汁).*");
+  }
+
+  // 复用 Main.HIGHLIGHT 与 SEASONING 渲染暖橙粗体，并在显示副本中用 Word Joiner 尽量保持短量词+食材不断行。
+  private SpannableString formatStepBody(String bodyText) {
+    int len = bodyText.length();
+    if (len == 0) return new SpannableString("");
+    List<int[]> hl = new ArrayList<>(), spans = new ArrayList<>();
+    Matcher hm = Main.HIGHLIGHT.matcher(bodyText);
+    while (hm.find()) { int[] r = {hm.start(), hm.end()}; hl.add(r); spans.add(r); }
+    Matcher sm = SEASONING.matcher(bodyText);
+    while (sm.find()) spans.add(new int[] {sm.start(), sm.end()});
+    boolean[] joinAfter = new boolean[len];
+    for (int i = 0; i < hl.size(); i++) {
+      int ks = hl.get(i)[0], ke = hl.get(i)[1], next = i + 1 < hl.size() ? hl.get(i + 1)[0] : len;
+      if (!NON_AMOUNT.matcher(bodyText.substring(ks, ke)).find()) {
+        int foodEnd = ke;
+        while (foodEnd < len && foodEnd < next && foodEnd - ks < 7 && foodEnd - ke < 4) {
+          char ch = bodyText.charAt(foodEnd);
+          if (ch < '\u4e00' || ch > '\u9fa5' || STOP_FOOD.indexOf(ch) >= 0) break;
+          foodEnd++;
+        }
+        ke = foodEnd;
+      }
+      if (ke - ks <= 7) for (int j = ks; j < ke - 1; j++) joinAfter[j] = true;
+    }
+    int[] pos = new int[len];
+    StringBuilder out = new StringBuilder(len + 16);
+    for (int i = 0; i < len; i++) {
+      pos[i] = out.length();
+      out.append(bodyText.charAt(i));
+      if (joinAfter[i] && i + 1 < len) out.append('\u2060');
+    }
+    SpannableString styled = new SpannableString(out);
+    for (int[] r : spans) if (r[0] < r[1]) {
+      int st = pos[r[0]], en = pos[r[1] - 1] + 1;
+      styled.setSpan(new ForegroundColorSpan(m.theme.warm), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+      styled.setSpan(new StyleSpan(Typeface.BOLD), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+    return styled;
   }
 
   // 排除首行用料头后，去掉正文开头与主标题完全重复的短词（保留全部信息）。
@@ -949,20 +1003,10 @@ final class CookAssistant {
     String[] parts = splitStepText(s, emptyHead ? "" : headText);
     String ingredients = parts[0], bodyText = parts[1];
     m.gap(body, emptyHead ? 2 : 10);
-    SpannableString text = m.highlight(bodyText);
-    Matcher seasoning = SEASONING.matcher(bodyText);
-    while (seasoning.find()) text.setSpan(new ForegroundColorSpan(m.theme.warm), seasoning.start(), seasoning.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-    int hlBg = Theme.withAlpha(m.theme.warm, m.theme.dark ? 0x36 : 0x20);
-    for (ForegroundColorSpan span : text.getSpans(0, text.length(), ForegroundColorSpan.class)) {
-      int st = text.getSpanStart(span), en = text.getSpanEnd(span);
-      text.removeSpan(span);
-      text.setSpan(new ForegroundColorSpan(m.theme.warmInk), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-      text.setSpan(new BackgroundColorSpan(hlBg), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-      text.setSpan(new StyleSpan(Typeface.BOLD), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-    }
-    TextView prose = m.label(body, "", m.simple ? 26 : 23, m.theme.ink);
-    prose.setText(text);
-    prose.setLineSpacing(m.dp(10), 1.24f);
+    TextView prose = m.label(body, "", m.simple ? 26 : 23, m.theme.body);
+    prose.setTypeface(Typeface.DEFAULT);
+    prose.setText(formatStepBody(bodyText));
+    prose.setLineSpacing(m.dp(6), 1.12f);
     // CookPlan.parse 写入首步的是整道菜全部食材，默认折叠置于正文下方以免误导首步全放或挤走正文。
     if (!ingredients.isEmpty()) {
       m.gap(body, 14);
@@ -1059,8 +1103,11 @@ final class CookAssistant {
       LinearLayout timerCard = m.box(body, false);
       int cardBg = timed || paused ? m.theme.warmSoft : m.theme.surface;
       int cardStroke = timed || paused || m.theme.framedCard ? m.dp(1) : 0;
-      timerCard.setBackground(m.theme.shape(cardBg, m.dp(16), m.theme.border, cardStroke));
-      if (m.theme.framedCard || timed || paused) timerCard.setElevation(m.dp(1));
+      int strokeColor = timed || paused
+          ? Theme.withAlpha(m.theme.warm, m.theme.dark ? 0x42 : 0x26)
+          : Theme.withAlpha(m.theme.border, m.theme.dark ? 0x66 : 0x52);
+      timerCard.setBackground(m.theme.shape(cardBg, m.dp(16), strokeColor, cardStroke));
+      timerCard.setElevation(0);
       m.pad(timerCard, 14, 12);
       LinearLayout topRow = m.box(timerCard, true);
       int arcColor = overdue || (running && shownSec <= 10) ? m.theme.danger : m.theme.warm;
