@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 61,
-    "versionName": "0.9.31",
-    "date": "2026-12-30",
-    "notes": "修复做菜时点击“看图”及打开菜谱原图时闪退的问题。",
-    "size": 10730880,
-    "sha256": "6bea9e89f1a4f7f9821e2230d23838eb181c6a0fbdecf1497939e3b9939a2001",
+    "versionCode": 62,
+    "versionName": "0.9.32",
+    "date": "2026-12-31",
+    "notes": "新增简洁模式，只保留日常菜谱、买菜和做菜入口，放大常用按钮与做菜步骤。新安装默认简洁模式，已有用户升级保留完整模式，可在设置顶部随时切换。",
+    "size": 10730879,
+    "sha256": "ea7c2ffc1c290cdcca5796bb8c554acf76977225c81e485919244ffd14b39ab9",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.31/FamilyRecipes-0.9.31.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.32/FamilyRecipes-0.9.32.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 61,
+      "versionName": "0.9.31",
+      "date": "2026-12-30",
+      "notes": "修复做菜时点击“看图”及打开菜谱原图时闪退的问题。",
+      "size": 10730880,
+      "sha256": "6bea9e89f1a4f7f9821e2230d23838eb181c6a0fbdecf1497939e3b9939a2001",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.31/FamilyRecipes-0.9.31.apk"
+      ]
+    },
     {
       "versionCode": 60,
       "versionName": "0.9.30",
