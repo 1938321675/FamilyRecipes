@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 63,
-    "versionName": "0.9.33",
+    "versionCode": 64,
+    "versionName": "0.9.34",
     "date": "2026-12-31",
-    "notes": "简洁模式支持按分类和收藏查找菜谱，可修改分类、食材用量、做法顺序与计时。合集里的每道菜也能单独修改食材和做法，保存后买菜和做菜使用新内容。",
+    "notes": "修复打开合集里的菜谱后，切换到「做法」或「原文」时文字显示不全、下方大片空白的问题。",
     "size": 10730880,
-    "sha256": "ba1a5d3eda4fb8ee87acfef3afdcb3d610db4bbb06a693a265af08d576eb9562",
+    "sha256": "a284fe28b8a48b9cfda30f76db61c4189c01abd475f6791d7d967297f85f1b6d",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.33/FamilyRecipes-0.9.33.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.34/FamilyRecipes-0.9.34.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 63,
+      "versionName": "0.9.33",
+      "date": "2026-12-31",
+      "notes": "简洁模式支持按分类和收藏查找菜谱，可修改分类、食材用量、做法顺序与计时。合集里的每道菜也能单独修改食材和做法，保存后买菜和做菜使用新内容。",
+      "size": 10730880,
+      "sha256": "ba1a5d3eda4fb8ee87acfef3afdcb3d610db4bbb06a693a265af08d576eb9562",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.33/FamilyRecipes-0.9.33.apk"
+      ]
+    },
     {
       "versionCode": 62,
       "versionName": "0.9.32",
