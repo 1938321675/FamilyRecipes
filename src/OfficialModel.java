@@ -7,8 +7,10 @@ import org.json.*;
 // 独立于 Android 的正式模型评估、包校验与安全推理；不改动手动行、用量火候、原图文及技巧。
 final class OfficialModel {
   static final String FORMAT = "recipe-official-v1";
+  static final String MANUAL_FORMAT = "recipe-official-manual-v1";
   static final String EVAL_FORMAT = "recipe-eval-v1";
   static final double FOOD_THRESHOLD = 0.95;
+  static final double MANUAL_FOOD_THRESHOLD = 0.99;
   static final int MIN_FOOD_HITS = 5;
   static final int MIN_GOOD_FOODS = 5;
   static final double MIN_FOOD_PRECISION = 0.95;
@@ -20,6 +22,7 @@ final class OfficialModel {
   final long version;
   final JSONObject json;
 
+  private final boolean manual;
   private final double foodThreshold;
   private final JSONObject foodModel;
   private final Map<String, String> foodRules;
@@ -27,10 +30,11 @@ final class OfficialModel {
   private final Set<String> protectedFoods;
   private final int tipRules;
 
-  private OfficialModel(long version, JSONObject json, double foodThreshold, JSONObject foodModel,
+  private OfficialModel(long version, JSONObject json, boolean manual, double foodThreshold, JSONObject foodModel,
       Map<String, String> foodRules, Map<String, String> stepRules, int tipRules) {
     this.version = version;
     this.json = json;
+    this.manual = manual;
     this.foodThreshold = foodThreshold;
     this.foodModel = foodModel;
     this.foodRules = foodRules;
@@ -252,9 +256,17 @@ final class OfficialModel {
     }
   }
 
-  static OfficialModel evaluate(JSONObject saved, JSONObject validation, long version) throws Exception {
+  private static final class Saved {
+    final JSONObject foodModel;
+    final Map<String, Candidate> candidates;
+    Saved(JSONObject foodModel, Map<String, Candidate> candidates) {
+      this.foodModel = foodModel;
+      this.candidates = candidates;
+    }
+  }
+
+  private static Saved loadSaved(JSONObject saved, long version) throws Exception {
     check(saved != null && version > 0, "训练模型或版本号无效");
-    List<EvalItem> items = parseValidation(validation);
     JSONObject foodModel = null;
     JSONArray rawRules = new JSONArray();
     if (saved.has("rules") || FoodModel.PKG_FORMAT.equals(saved.opt("format"))) {
@@ -285,6 +297,19 @@ final class OfficialModel {
       JSONArray srcs = o.optJSONArray("sources");
       if (srcs != null) for (int j = 0; j < srcs.length(); j++) c.sources.add(srcs.getString(j));
     }
+    return new Saved(foodModel, candidates);
+  }
+
+  private static JSONObject ruleJson(Candidate c, boolean active) throws JSONException {
+    return new JSONObject().put("kind", c.kind).put("heading", c.heading).put("from", c.from)
+        .put("toHeading", c.toHeading).put("to", c.to).put("active", active);
+  }
+
+  static OfficialModel evaluate(JSONObject saved, JSONObject validation, long version) throws Exception {
+    Saved s = loadSaved(saved, version);
+    List<EvalItem> items = parseValidation(validation);
+    JSONObject foodModel = s.foodModel;
+    Map<String, Candidate> candidates = s.candidates;
 
     Map<String, String> eligibleFood = new HashMap<>(), eligibleStep = new HashMap<>();
     for (Candidate c : candidates.values()) {
@@ -305,15 +330,13 @@ final class OfficialModel {
     JSONArray outRules = new JSONArray();
     for (Candidate c : candidates.values()) {
       if ("tip".equals(c.kind)) {
-        outRules.put(new JSONObject().put("kind", c.kind).put("heading", c.heading).put("from", c.from)
-            .put("toHeading", c.toHeading).put("to", c.to).put("active", false));
+        outRules.put(ruleJson(c, false));
         continue;
       }
       if (c.conflict || c.sources.size() < MIN_RULE_SOURCES) continue;
       boolean keep = ("food".equals(c.kind) && passFoodRule && foodRuleStat.verifiedKeys.contains(c.from))
           || ("step".equals(c.kind) && passStepRule && stepRuleStat.verifiedKeys.contains(stepKey(c.heading, c.from)));
-      if (keep) outRules.put(new JSONObject().put("kind", c.kind).put("heading", c.heading).put("from", c.from)
-          .put("toHeading", c.toHeading).put("to", c.to).put("active", true));
+      if (keep) outRules.put(ruleJson(c, true));
     }
     JSONObject gates = new JSONObject().put("foodThreshold", FOOD_THRESHOLD).put("minFoodHits", MIN_FOOD_HITS)
         .put("minGoodFoods", MIN_GOOD_FOODS).put("minFoodPrecision", MIN_FOOD_PRECISION)
@@ -328,31 +351,65 @@ final class OfficialModel {
     return parse(pkg);
   }
 
+  static OfficialModel promote(JSONObject saved, long version) throws Exception {
+    Saved s = loadSaved(saved, version);
+    JSONArray outRules = new JSONArray();
+    for (Candidate c : s.candidates.values()) {
+      if ("tip".equals(c.kind)) outRules.put(ruleJson(c, false));
+      else if (!c.conflict && c.sources.size() >= MIN_RULE_SOURCES) outRules.put(ruleJson(c, true));
+    }
+    JSONObject gates = new JSONObject().put("foodThreshold", MANUAL_FOOD_THRESHOLD)
+        .put("minRuleSources", MIN_RULE_SOURCES);
+    JSONObject pkg = new JSONObject().put("format", MANUAL_FORMAT).put("version", version)
+        .put("gates", gates).put("rules", outRules);
+    if (s.foodModel != null) pkg.put("food", new JSONObject(s.foodModel.toString()).put("validation", JSONObject.NULL));
+    return parse(pkg);
+  }
+
   static OfficialModel parse(JSONObject pkg) throws Exception {
-    check(pkg != null && FORMAT.equals(pkg.opt("format")), "正式模型包格式标识须为 " + FORMAT);
+    Object fmt = pkg == null ? null : pkg.opt("format");
+    boolean manual = MANUAL_FORMAT.equals(fmt);
+    check(manual || FORMAT.equals(fmt), "正式模型包格式标识须为 " + FORMAT + " 或 " + MANUAL_FORMAT);
     check(pkg.toString().getBytes(StandardCharsets.UTF_8).length <= FoodModel.MAX_PKG, "正式模型包超过 4 MB 上限");
-    checkKeys(pkg, "正式模型包包含无效或冗余字段", "format", "version", "gates", "food", "rules", "metrics");
+    if (manual) checkKeys(pkg, "手动发布模型包包含无效或冗余字段", "format", "version", "gates", "food", "rules");
+    else checkKeys(pkg, "正式模型包包含无效或冗余字段", "format", "version", "gates", "food", "rules", "metrics");
     long ver = posLong(pkg.opt("version"), "正式模型包版本号须为正整数");
     JSONObject gates = pkg.optJSONObject("gates");
-    checkKeys(gates, "门槛配置包含无效字段", "foodThreshold", "minFoodHits", "minGoodFoods", "minFoodPrecision",
-        "minRuleSources", "minRuleHits", "minRulePrecision");
-    double threshold = numIn(gates, "foodThreshold", FOOD_THRESHOLD, 1.0 - 1e-6);
-    int minFoodHits = intIn(gates, "minFoodHits", MIN_FOOD_HITS, MAX_EVAL_ITEMS);
-    int minGoodFoods = intIn(gates, "minGoodFoods", MIN_GOOD_FOODS, MAX_EVAL_ITEMS);
-    double minFoodPrec = numIn(gates, "minFoodPrecision", MIN_FOOD_PRECISION, 1.0);
-    intIn(gates, "minRuleSources", MIN_RULE_SOURCES, 1000);
-    int minRuleHits = intIn(gates, "minRuleHits", MIN_RULE_HITS, MAX_EVAL_ITEMS);
-    double minRulePrec = numIn(gates, "minRulePrecision", MIN_RULE_PRECISION, 1.0);
+    double threshold;
+    boolean foodOn, foodRuleOn, stepRuleOn;
+    int maxFoodRules = FoodModel.MAX_RULES, maxStepRules = FoodModel.MAX_RULES;
+    if (manual) {
+      checkKeys(gates, "门槛配置包含无效字段", "foodThreshold", "minRuleSources");
+      threshold = numIn(gates, "foodThreshold", MANUAL_FOOD_THRESHOLD, 1.0 - 1e-6);
+      intIn(gates, "minRuleSources", MIN_RULE_SOURCES, 1000);
+      foodOn = pkg.has("food") && !pkg.isNull("food");
+      foodRuleOn = true;
+      stepRuleOn = true;
+    } else {
+      checkKeys(gates, "门槛配置包含无效字段", "foodThreshold", "minFoodHits", "minGoodFoods", "minFoodPrecision",
+          "minRuleSources", "minRuleHits", "minRulePrecision");
+      threshold = numIn(gates, "foodThreshold", FOOD_THRESHOLD, 1.0 - 1e-6);
+      int minFoodHits = intIn(gates, "minFoodHits", MIN_FOOD_HITS, MAX_EVAL_ITEMS);
+      int minGoodFoods = intIn(gates, "minGoodFoods", MIN_GOOD_FOODS, MAX_EVAL_ITEMS);
+      double minFoodPrec = numIn(gates, "minFoodPrecision", MIN_FOOD_PRECISION, 1.0);
+      intIn(gates, "minRuleSources", MIN_RULE_SOURCES, 1000);
+      int minRuleHits = intIn(gates, "minRuleHits", MIN_RULE_HITS, MAX_EVAL_ITEMS);
+      double minRulePrec = numIn(gates, "minRulePrecision", MIN_RULE_PRECISION, 1.0);
 
-    JSONObject metrics = pkg.optJSONObject("metrics");
-    checkKeys(metrics, "指标集合包含无效字段", "food", "foodRule", "stepRule");
-    JSONObject fm = metrics.optJSONObject("food"), fr = metrics.optJSONObject("foodRule"), sr = metrics.optJSONObject("stepRule");
-    check(fm != null && fr != null && sr != null, "指标集合须包含 food、foodRule、stepRule");
-    verifyMetric(fm, "food", minFoodHits, minFoodPrec, minGoodFoods);
-    verifyMetric(fr, "foodRule", minRuleHits, minRulePrec, -1);
-    verifyMetric(sr, "stepRule", minRuleHits, minRulePrec, -1);
+      JSONObject metrics = pkg.optJSONObject("metrics");
+      checkKeys(metrics, "指标集合包含无效字段", "food", "foodRule", "stepRule");
+      JSONObject fm = metrics.optJSONObject("food"), fr = metrics.optJSONObject("foodRule"), sr = metrics.optJSONObject("stepRule");
+      check(fm != null && fr != null && sr != null, "指标集合须包含 food、foodRule、stepRule");
+      verifyMetric(fm, "food", minFoodHits, minFoodPrec, minGoodFoods);
+      verifyMetric(fr, "foodRule", minRuleHits, minRulePrec, -1);
+      verifyMetric(sr, "stepRule", minRuleHits, minRulePrec, -1);
+      foodOn = fm.getBoolean("enabled");
+      foodRuleOn = fr.getBoolean("enabled");
+      stepRuleOn = sr.getBoolean("enabled");
+      maxFoodRules = fr.getInt("correct");
+      maxStepRules = sr.getInt("correct");
+    }
 
-    boolean foodOn = fm.getBoolean("enabled"), foodRuleOn = fr.getBoolean("enabled"), stepRuleOn = sr.getBoolean("enabled");
     JSONObject foodModel = null;
     if (foodOn) {
       foodModel = pkg.optJSONObject("food");
@@ -384,9 +441,9 @@ final class OfficialModel {
       Map<String, String> act = isFood ? activeFood : activeStep;
       check(act.put(isFood ? f : stepKey(h, f), t) == null, "启用规则存在重复或冲突键");
     }
-    check(activeFood.size() <= fr.getInt("correct") && activeStep.size() <= sr.getInt("correct"),
+    if (!manual) check(activeFood.size() <= maxFoodRules && activeStep.size() <= maxStepRules,
         "启用规则数量超过直接验证通过条数");
-    return new OfficialModel(ver, new JSONObject(pkg.toString()), threshold, foodModel,
+    return new OfficialModel(ver, new JSONObject(pkg.toString()), manual, threshold, foodModel,
         activeFood, activeStep, tips);
   }
 
@@ -412,7 +469,8 @@ final class OfficialModel {
         List<String[]> kept = new ArrayList<>(nextRows.size());
         for (String[] row : nextRows) {
           String name = row != null && row.length >= 2 && row[1] != null ? row[1].trim() : "";
-          if (!name.isEmpty() && !protectedFoods.contains(name)
+          boolean hasAmount = manual && row != null && row.length >= 3 && row[2] != null && !row[2].trim().isEmpty();
+          if (!name.isEmpty() && !protectedFoods.contains(name) && !hasAmount
               && FoodModel.score(foodModel, name) >= foodThreshold) continue;
           kept.add(row);
         }
@@ -439,7 +497,8 @@ final class OfficialModel {
 
   String report(JSONObject validation) throws Exception {
     List<EvalItem> items = parseValidation(validation);
-    StringBuilder s = new StringBuilder("正式包生效策略验证（版本 ").append(version).append("）\n");
+    StringBuilder s = new StringBuilder(manual ? "手动发布包验证（未独立验证，版本 " : "正式包生效策略验证（版本 ")
+        .append(version).append("）\n");
     if (foodModel != null) {
       Stat fs = evalFood(foodModel, foodThreshold, items);
       s.append(fs.line("食材误提(≥" + foodThreshold + ")")).append(" · 真食材样本 ").append(fs.goodTotal).append('\n');
@@ -462,6 +521,16 @@ final class OfficialModel {
 
   String summary() {
     JSONObject g = json.optJSONObject("gates"), m = json.optJSONObject("metrics");
+    if (manual) {
+      return "手动发布模型包 " + MANUAL_FORMAT + " · 版本 " + version + (usable() ? "" : "（空策略，不可发布）") + "\n"
+          + "验证状态：未独立验证（不含独立验证指标，请人工审核并谨慎启用）\n"
+          + "保守门槛：食材误提 ≥" + g.optDouble("foodThreshold")
+          + "；替换规则来源≥" + g.optInt("minRuleSources") + "、无冲突\n"
+          + "规则：已放行食材 " + foodRules.size() + " · 已放行步骤 " + stepRules.size()
+          + " · 保留技巧 " + tipRules + "\n"
+          + "食材误提模型：" + (foodModel != null ? "已启用" : "未包含") + "\n"
+          + "说明：手动发布未经过独立验证集校验，不碰手动行、用量计时、原图文，禁止剔除有明确用量食材，不删光食材，已确认替换食材不再被评分剔除；技巧规则不自动应用。";
+    }
     return "正式模型包 " + FORMAT + " · 版本 " + version + (usable() ? "" : "（空策略，不可发布）") + "\n"
         + "门槛：食材误提 ≥" + g.optDouble("foodThreshold") + "（命中≥" + g.optInt("minFoodHits")
         + "，真食材≥" + g.optInt("minGoodFoods")

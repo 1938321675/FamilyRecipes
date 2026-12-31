@@ -4937,6 +4937,12 @@ public class Main extends Activity {
         }).show();
   }
 
+  private long nextOfficialVersion(OfficialModel cur) {
+    OfficialModel assetCur = readAssetOfficial("official-model.json");
+    long baseVer = Math.max(cur != null ? cur.version : 0L, assetCur != null ? assetCur.version : 0L);
+    return Math.max(System.currentTimeMillis(), baseVer + 1);
+  }
+
   private void evaluateOfficialModel(Uri uri) {
     runBusy("正在评测独立验证集…", "验证评测失败，正式版未变", true, p -> {
       if (!"content".equals(uri.getScheme())) throw new IOException("请用文件选择器选择本机 JSON 文件");
@@ -4955,9 +4961,7 @@ public class Main extends Activity {
         return () -> theme.dialog(this).setTitle("当前正式版评测结果").setMessage(info)
             .setPositiveButton("知道了", null).show();
       }
-      OfficialModel assetCur = readAssetOfficial("official-model.json");
-      long baseVer = Math.max(cur != null ? cur.version : 0L, assetCur != null ? assetCur.version : 0L);
-      OfficialModel candidate = OfficialModel.evaluate(trained, validation, Math.max(System.currentTimeMillis(), baseVer + 1));
+      OfficialModel candidate = OfficialModel.evaluate(trained, validation, nextOfficialVersion(cur));
       boolean canPublish = candidate.usable();
       String msg = "【当前正式版】\n" + curReport
           + "\n\n【候选训练版】\n" + candidate.report(validation)
@@ -4972,6 +4976,25 @@ public class Main extends Activity {
         else d.setPositiveButton("知道了", null);
         d.show();
       };
+    });
+  }
+
+  private void promoteCurrentModel() {
+    if (busy) { say("正在处理，请稍候"); return; }
+    runBusy("正在读取当前训练版…", "发布正式版失败，原正式版未变", true, p -> {
+      JSONObject saved;
+      try { saved = loadFoodModel(); }
+      catch (Exception e) { throw new IOException("当前训练版无法读取，请重新训练或导入"); }
+      if (saved == null) throw new IOException("暂无本机训练版模型，请先训练或导入模型");
+      if (!saved.optBoolean("enabled")) throw new IOException("当前训练版模型已关闭，请先开启后再发布");
+      OfficialModel cur = loadOfficialModel();
+      OfficialModel candidate = OfficialModel.promote(saved, nextOfficialVersion(cur));
+      if (candidate == null || !candidate.usable())
+        throw new IOException("当前训练版没有可发布的正式策略（食材模型或无冲突替换规则为空）");
+      String msg = "确认后，本机简洁模式将使用当前训练版自动纠错，保留手动修改。\n\n此模型未经独立验证。家人将在模型随软件发布后收到更新。";
+      return () -> theme.dialog(this).setTitle("将当前模型发布为正式版").setMessage(msg)
+          .setNegativeButton("取消", null)
+          .setPositiveButton("确认发布", (dlg, w) -> publishOfficialModel(candidate)).show();
     });
   }
 
@@ -5016,7 +5039,7 @@ public class Main extends Activity {
   private void exportOfficialModel() {
     if (busy) { say("正在处理，请稍候"); return; }
     theme.dialog(this).setTitle("导出正式模型包")
-        .setMessage("导出前请确认：\n1. 已审核规则与模型内容，不含个人菜谱、链接或隐私。\n2. 已通过独立验证集评测。\n3. 导出文件不会直接分发，需放入项目 models/official-model.json 并用电脑重新打包 APK 才会随升级分发。")
+        .setMessage("导出前请确认：\n1. 已审核规则与模型内容，不含个人菜谱、链接或隐私。\n2. 已核对模型规则与效果（可选独立验证集评测）。\n3. 导出文件不会直接分发，需放入项目 models/official-model.json 并用电脑重新打包 APK 才会随升级分发。")
         .setNegativeButton("取消", null)
         .setPositiveButton("选择保存位置", (d, w) -> {
           Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -5055,7 +5078,7 @@ public class Main extends Activity {
       OfficialModel cur = holder[0], prev = holder[1];
       PopupMenu popup = theme.popup(this, anchor);
       if (cur != null) popup.getMenu().add(0, 1, 0, "查看正式版详情");
-      popup.getMenu().add(0, 2, 1, "选择验证集测试并发布");
+      popup.getMenu().add(0, 2, 1, "选择验证集测试并发布（可选）");
       if (cur != null) popup.getMenu().add(0, 3, 2, "导出正式包（供打包）");
       if (cur != null && prev != null) popup.getMenu().add(0, 4, 3, "回退上一正式版");
       popup.getMenu().add(0, 5, 4, "验证集格式示例");
@@ -5084,7 +5107,7 @@ public class Main extends Activity {
     TextView meta = label(panel, "", 12, theme.muted);
     meta.setVisibility(View.GONE);
     gap(panel, 10);
-    action(panel, "选择验证集测试 / 发布", true, this::openValidationPicker);
+    action(panel, "将当前模型发布为正式版", true, this::promoteCurrentModel);
     worker.execute(() -> {
       OfficialModel cur = loadOfficialModel();
       OfficialModel assetCur = readAssetOfficial("official-model.json");
