@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 68,
-    "versionName": "0.9.38",
+    "versionCode": 69,
+    "versionName": "0.9.39",
     "date": "2026-12-31",
-    "notes": "回看已完成的做菜步骤时，下一步和预告按顺序前进，不再跳到未完成步骤。优化做菜页排版，清晰列出可识别的调料用量，简化进度和计时操作。",
+    "notes": "精简首页顶部布局，将菜谱与技巧切换合并到顶栏，首屏可查看更多菜谱。排序、看冰箱做菜与标签收进筛选面板，今日灵感精简为单行轻条并避免与首排重复。",
     "size": 10763648,
-    "sha256": "5d52578866c0a1ceb243dffdadb078d04f261b465001ace1fbe9a44a668c3bab",
+    "sha256": "edc073b7a05d0f9bf72a6a7ec0d1bc716dee4c5eba9e5664a6ae9a89afec9b0b",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.38/FamilyRecipes-0.9.38.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.39/FamilyRecipes-0.9.39.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 68,
+      "versionName": "0.9.38",
+      "date": "2026-12-31",
+      "notes": "回看已完成的做菜步骤时，下一步和预告按顺序前进，不再跳到未完成步骤。优化做菜页排版，清晰列出可识别的调料用量，简化进度和计时操作。",
+      "size": 10763648,
+      "sha256": "5d52578866c0a1ceb243dffdadb078d04f261b465001ace1fbe9a44a668c3bab",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.38/FamilyRecipes-0.9.38.apk"
+      ]
+    },
     {
       "versionCode": 67,
       "versionName": "0.9.37",
