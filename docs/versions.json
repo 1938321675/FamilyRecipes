@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 64,
-    "versionName": "0.9.34",
+    "versionCode": 65,
+    "versionName": "0.9.35",
     "date": "2026-12-31",
-    "notes": "修复打开合集里的菜谱后，切换到「做法」或「原文」时文字显示不全、下方大片空白的问题。",
-    "size": 10730880,
-    "sha256": "a284fe28b8a48b9cfda30f76db61c4189c01abd475f6791d7d967297f85f1b6d",
+    "notes": "学习中心支持对比验证、发布本机正式模型、导出和回退。简洁模式支持随软件更新正式模型并离线纠错，保留手动修改。本次未内置正式模型。",
+    "size": 10747264,
+    "sha256": "81ad85168cae5b1bb49b54df4e69571a09bca0fba2d8948eb8215ba569873a77",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.34/FamilyRecipes-0.9.34.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.35/FamilyRecipes-0.9.35.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 64,
+      "versionName": "0.9.34",
+      "date": "2026-12-31",
+      "notes": "修复打开合集里的菜谱后，切换到「做法」或「原文」时文字显示不全、下方大片空白的问题。",
+      "size": 10730880,
+      "sha256": "a284fe28b8a48b9cfda30f76db61c4189c01abd475f6791d7d967297f85f1b6d",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.34/FamilyRecipes-0.9.34.apk"
+      ]
+    },
     {
       "versionCode": 63,
       "versionName": "0.9.33",
