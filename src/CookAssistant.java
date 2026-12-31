@@ -1430,7 +1430,7 @@ final class CookAssistant {
     }
     m.gap(body, 16);
     body.addView(new View(m), new LinearLayout.LayoutParams(1, 0, 1f));
-    Step following = next(s);
+    Step following = completed ? (at >= 0 && at + 1 < plan.size() ? plan.get(at + 1) : null) : next(s);
     if (following != null) {
       boolean sameDish = owner.get(following).equals(i);
       LinearLayout nextRow = m.box(body, true);
@@ -1469,14 +1469,21 @@ final class CookAssistant {
     prev.setEnabled(at > 0);
     if (at == 0) prev.setAlpha(.4f);
     nav.addView(new Space(m), m.dp(8), 1);
-    String button = completed ? "下一步" : s.waitOnly ? "确认等待完成" : "完成，下一步";
-    TextView forward = m.action(nav, (m.simple && !completed ? (done.size() + 1 == plan.size() ? "完成做菜" : "下一步") : button) + "  →", true, () -> {
-      if (completed) advance(s);
+    boolean reviewEnd = completed && following == null;
+    String button = completed ? (following != null ? "下一步  →" : m.simple ? "已是最后一步" : "返回总览")
+        : (m.simple ? (done.size() + 1 == plan.size() ? "完成做菜" : "下一步")
+            : s.waitOnly ? "确认等待完成" : "完成，下一步") + "  →";
+    TextView forward = m.action(nav, button, true, () -> {
+      if (completed) {
+        if (following != null) jump(following);
+        else if (!m.simple) { overview = true; filter = -1; show(); }
+      }
       else if (timers.getOrDefault(s, 0L) > System.currentTimeMillis())
         m.theme.dialog(m).setTitle("计时未结束，确认提前完成？")
             .setNegativeButton("继续计时", null).setPositiveButton("确认完成", (d, n) -> complete(s)).show();
       else complete(s);
     });
+    if (reviewEnd && m.simple) { forward.setEnabled(false); forward.setAlpha(.4f); }
     m.grow(forward);
     forward.setBackground(m.theme.ripple(m.theme.accent, m.dp(14), 0, 0));
     forward.setTextColor(m.theme.onAccent);
