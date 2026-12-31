@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 65,
-    "versionName": "0.9.35",
+    "versionCode": 66,
+    "versionName": "0.9.36",
     "date": "2026-12-31",
-    "notes": "学习中心支持对比验证、发布本机正式模型、导出和回退。简洁模式支持随软件更新正式模型并离线纠错，保留手动修改。本次未内置正式模型。",
+    "notes": "学习中心可直接将当前启用的训练模型发布为本机正式版，无需选择文件。独立验证已移至管理菜单，保留导出和回退。",
     "size": 10747264,
-    "sha256": "81ad85168cae5b1bb49b54df4e69571a09bca0fba2d8948eb8215ba569873a77",
+    "sha256": "a60c6b7c7389e3b792119528ee36cf18e2d3523bf32228f7e58c3af53f5aad00",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.35/FamilyRecipes-0.9.35.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.36/FamilyRecipes-0.9.36.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 65,
+      "versionName": "0.9.35",
+      "date": "2026-12-31",
+      "notes": "学习中心支持对比验证、发布本机正式模型、导出和回退。简洁模式支持随软件更新正式模型并离线纠错，保留手动修改。本次未内置正式模型。",
+      "size": 10747264,
+      "sha256": "81ad85168cae5b1bb49b54df4e69571a09bca0fba2d8948eb8215ba569873a77",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.35/FamilyRecipes-0.9.35.apk"
+      ]
+    },
     {
       "versionCode": 64,
       "versionName": "0.9.34",
