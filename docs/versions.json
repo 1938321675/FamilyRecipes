@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 67,
-    "versionName": "0.9.37",
+    "versionCode": 68,
+    "versionName": "0.9.38",
     "date": "2026-12-31",
-    "notes": "修复导入菜谱后多步做法被合并成一步、调料用量丢失的问题。做菜时按详情分步计时，兼容未开始的旧单步计划。优化首页、选菜栏和做菜页面布局。",
-    "size": 10763647,
-    "sha256": "ebf37919c4193d5ad99002193da27fc0395e4db4b88fc73e5a3b8fd2aca5edca",
+    "notes": "回看已完成的做菜步骤时，下一步和预告按顺序前进，不再跳到未完成步骤。优化做菜页排版，清晰列出可识别的调料用量，简化进度和计时操作。",
+    "size": 10763648,
+    "sha256": "5d52578866c0a1ceb243dffdadb078d04f261b465001ace1fbe9a44a668c3bab",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.37/FamilyRecipes-0.9.37.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.38/FamilyRecipes-0.9.38.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 67,
+      "versionName": "0.9.37",
+      "date": "2026-12-31",
+      "notes": "修复导入菜谱后多步做法被合并成一步、调料用量丢失的问题。做菜时按详情分步计时，兼容未开始的旧单步计划。优化首页、选菜栏和做菜页面布局。",
+      "size": 10763647,
+      "sha256": "ebf37919c4193d5ad99002193da27fc0395e4db4b88fc73e5a3b8fd2aca5edca",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.37/FamilyRecipes-0.9.37.apk"
+      ]
+    },
     {
       "versionCode": 66,
       "versionName": "0.9.36",
