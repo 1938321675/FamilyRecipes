@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 69,
-    "versionName": "0.9.39",
+    "versionCode": 70,
+    "versionName": "0.9.40",
     "date": "2026-12-31",
-    "notes": "精简首页顶部布局，将菜谱与技巧切换合并到顶栏，首屏可查看更多菜谱。排序、看冰箱做菜与标签收进筛选面板，今日灵感精简为单行轻条并避免与首排重复。",
+    "notes": "优化简洁模式首页界面，统一顶栏图标、搜索、分类、双列菜谱卡片、底部已选缩略图栏与导航字号，界面更清爽耐看。",
     "size": 10763648,
-    "sha256": "edc073b7a05d0f9bf72a6a7ec0d1bc716dee4c5eba9e5664a6ae9a89afec9b0b",
+    "sha256": "e7b20c885f9584f172c02fa0464ece0942b6dbcf94f356d6b94eefe871b890a2",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.39/FamilyRecipes-0.9.39.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.40/FamilyRecipes-0.9.40.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 69,
+      "versionName": "0.9.39",
+      "date": "2026-12-31",
+      "notes": "精简首页顶部布局，将菜谱与技巧切换合并到顶栏，首屏可查看更多菜谱。排序、看冰箱做菜与标签收进筛选面板，今日灵感精简为单行轻条并避免与首排重复。",
+      "size": 10763648,
+      "sha256": "edc073b7a05d0f9bf72a6a7ec0d1bc716dee4c5eba9e5664a6ae9a89afec9b0b",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.39/FamilyRecipes-0.9.39.apk"
+      ]
+    },
     {
       "versionCode": 68,
       "versionName": "0.9.38",
