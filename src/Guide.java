@@ -66,6 +66,7 @@ final class Guide extends FrameLayout {
     a.label(dish, "示例菜谱", 13, a.theme.accent);
     a.label(dish, "番茄炒蛋", 19, a.theme.ink);
     a.label(dish, "番茄 · 鸡蛋 · 盐", 14, a.theme.muted);
+    if (a.simple) targets[3] = a.action(dish, "今天吃", false, () -> {});
     LinearLayout home = (LinearLayout) a.page.getParent();
     home.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
     home.setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
@@ -100,15 +101,23 @@ final class Guide extends FrameLayout {
     bubble.addView(body, -1, -2);
     a.pad(body, 16, 14);
     LinearLayout heading = a.box(body, true);
-    TextView title = a.label(heading, TITLES[step], 19, t.ink);
+    String stepTitle = a.simple && step == 2 ? "查找菜谱" : TITLES[step];
+    TextView title = a.label(heading, stepTitle, 19, t.ink);
     title.setTypeface(t.titleTypeface());
     a.grow(title);
     if (step > 0) a.label(heading, step + " / 6", 14, t.accent);
     a.gap(body, 6);
-    a.label(body, HINTS[step], 15, t.body);
+    String hint = HINTS[step];
+    if (a.simple) {
+      if (step == 1) hint = "点「导入」，粘贴链接或文字、选择图片，也可以手动记录。";
+      if (step == 2) hint = "输入菜名或食材，点图片或菜名查看食材和做法。";
+      if (step == 3) hint = "点「今天吃」选菜，再点「查看调整」检查已选的菜。";
+      if (step == 6) hint = "点「设置」切换简洁或完整模式、备份菜谱、查看帮助。";
+    }
+    a.label(body, hint, 15, t.body);
     if (!SAMPLES[step].isEmpty()) {
       a.gap(body, 10);
-      TextView sample = a.label(body, SAMPLES[step], 14, t.ink);
+      TextView sample = a.label(body, a.simple && step == 2 ? "示例搜索　番茄\n番茄炒蛋" : SAMPLES[step], 14, t.ink);
       sample.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
       a.bg(sample, t.accentSoft, 12);
       a.pad(sample, 12, 8);
@@ -122,7 +131,7 @@ final class Guide extends FrameLayout {
       else { step++; render(); }
     });
     bubble.scrollTo(0, 0);
-    if (android.os.Build.VERSION.SDK_INT >= 28) bubble.setAccessibilityPaneTitle(TITLES[step]);
+    if (android.os.Build.VERSION.SDK_INT >= 28) bubble.setAccessibilityPaneTitle(stepTitle);
     requestLayout();
     invalidate();
   }
@@ -154,7 +163,7 @@ final class Guide extends FrameLayout {
     holes.rewind();
     Rect bounds = new Rect();
     if (step > 0) spotlight(targets[step], bounds);
-    if (step == 2) spotlight(favorite, bounds);
+    if (step == 2 && favorite != null) spotlight(favorite, bounds);
     if (!bounds.isEmpty()) {
       if (bounds.top - top > bottom - bounds.bottom) bottom = bounds.top - gap;
       else top = bounds.bottom + gap;

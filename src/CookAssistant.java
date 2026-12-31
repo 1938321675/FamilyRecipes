@@ -109,7 +109,7 @@ final class CookAssistant {
     this.images = images;
     key = planKey;
     prefs = m.getSharedPreferences(PREFS, 0);
-    voiceOn = prefs.getBoolean(KEY_VOICE, false);
+    voiceOn = !m.simple && prefs.getBoolean(KEY_VOICE, false);
     String saved = prefs.getString(key, null);
     if (saved != null) try {
       restore(new JSONArray(saved));
@@ -120,7 +120,7 @@ final class CookAssistant {
 
   private Recipe ownerRecipe(int i) { return owners != null && i < owners.size() ? owners.get(i) : null; }
   private String itemKey(int i) { return itemKeys != null && i < itemKeys.size() ? itemKeys.get(i) : ""; }
-  private Runnable exitAction() { return exit == null ? m::planDay : exit; }
+  private Runnable exitAction() { return exit == null ? (m.simple ? m::home : m::planDay) : exit; }
 
   private void checkDone(int i) {
     Recipe r = recorded.contains(i) || dishes.get(i).isEmpty() || !done.containsAll(dishes.get(i)) ? null : ownerRecipe(i);
@@ -615,7 +615,7 @@ final class CookAssistant {
     LinearLayout page = m.page;
     page.setKeepScreenOn(true);
     boolean guiding = finished == 0 && current != null && !overview;
-    TextView back = m.icon(head, "←", exit == null ? "返回今日菜单" : "返回菜谱");
+    TextView back = m.icon(head, "←", !m.simple && exit == null ? "返回今日菜单" : "返回菜谱");
     back.setTextColor(m.theme.ink);
     back.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
     back.setOnClickListener(v -> backAction.run());
@@ -624,7 +624,7 @@ final class CookAssistant {
     topTitle.setSingleLine();
     topTitle.setEllipsize(TextUtils.TruncateAt.END);
     m.grow(topTitle);
-    if (finished == 0) {
+    if (!m.simple && finished == 0) {
       TextView vb = m.label(head, voiceOn ? "语音开" : "语音", 13, voiceOn ? m.theme.accent : m.theme.ink);
       vb.setTypeface(Typeface.DEFAULT_BOLD); vb.setSingleLine(); vb.setGravity(Gravity.CENTER);
       vb.setMinHeight(m.dp(36)); m.pad(vb, 9, 4);
@@ -664,7 +664,7 @@ final class CookAssistant {
         head.addView(new Space(m), m.dp(6), 1);
       }
     }
-    if (finished == 0 && current != null) {
+    if (!m.simple && finished == 0 && current != null) {
       TextView toggle = m.label(head, overview ? "跟着做" : "全部步骤", 14, m.theme.accent);
       toggle.setTypeface(Typeface.DEFAULT_BOLD);
       toggle.setSingleLine();
@@ -692,14 +692,14 @@ final class CookAssistant {
     if (finished == 0) {
       timerBar(page, countdown);
       permBanner(page);
-      if (overview) filters(page);
+      if (!m.simple && overview) filters(page);
     }
     ScrollView scroll = overview || finished != 0 ? new ScrollView(m) : guideScroll();
     page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     LinearLayout body = m.box(null, false);
     scroll.addView(body);
     if (finished != 0) { stopSpeech(); summary(body); }
-    else if (overview) timeline(body, page);
+    else if (overview && m.simple) { m.label(body, "暂无可用步骤，请返回菜谱补充做法。", 18, m.theme.ink); m.action(body, "返回菜谱", true, backAction); } else if (overview) timeline(body, page);
     else {
       guide(body, page, current, countdown);
       if (voiceOn && current != lastSpoken) {
@@ -869,7 +869,7 @@ final class CookAssistant {
     stepTitle.setTypeface(m.theme.titleTypeface());
     stepTitle.setLineSpacing(m.dp(3), 1f);
     m.grow(stepTitle);
-    menu(head, s);
+    if (!m.simple) menu(head, s);
     String[] parts = splitStepText(s, headText);
     String ingredients = parts[0], bodyText = parts[1];
     m.gap(body, 10);
@@ -878,7 +878,7 @@ final class CookAssistant {
     while (seasoning.find()) text.setSpan(new ForegroundColorSpan(m.theme.warm), seasoning.start(), seasoning.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     for (ForegroundColorSpan span : text.getSpans(0, text.length(), ForegroundColorSpan.class))
       text.setSpan(new StyleSpan(Typeface.BOLD), text.getSpanStart(span), text.getSpanEnd(span), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-    TextView prose = m.label(body, "", 21, m.theme.ink);
+    TextView prose = m.label(body, "", m.simple ? 24 : 21, m.theme.ink);
     prose.setText(text);
     prose.setLineSpacing(m.dp(8), 1.12f);
     // CookPlan.parse 写入首步的是整道菜全部食材，默认折叠置于正文下方以免误导首步全放或挤走正文。
@@ -906,7 +906,7 @@ final class CookAssistant {
       });
     }
     // 当前 Step/Recipe.steps 无步骤专图字段，images 为整菜成品图，仅通过顶栏“看图”按需全屏查看。
-    List<String[]> stepTips = Import.matchTips(m.book, s.text, 3);
+    List<String[]> stepTips = m.simple ? Collections.emptyList() : Import.matchTips(m.book, s.text, 3);
     if (!stepTips.isEmpty()) {
       m.gap(body, 12);
       boolean tipOpen = expandedTips.contains(s);
@@ -1048,7 +1048,7 @@ final class CookAssistant {
     }
     m.gap(body, 12);
     Step following = next(s);
-    if (following != null) {
+    if (!m.simple && following != null) {
       String name = owner.get(following).equals(i) ? "" : following.dish + "  ";
       TextView preview = m.label(body, "下一步 · " + name + following.text.replace('\n', ' '), 13, m.theme.muted);
       preview.setSingleLine();
@@ -1064,7 +1064,7 @@ final class CookAssistant {
     if (at == 0) prev.setAlpha(.45f);
     nav.addView(new Space(m), m.dp(8), 1);
     String button = completed ? "下一步" : s.waitOnly ? "确认等待完成" : "完成，下一步";
-    TextView forward = m.action(nav, button + "  →", true, () -> {
+    TextView forward = m.action(nav, (m.simple && !completed ? (done.size() + 1 == plan.size() ? "完成做菜" : "下一步") : button) + "  →", true, () -> {
       if (completed) advance(s);
       else if (timers.getOrDefault(s, 0L) > System.currentTimeMillis())
         m.theme.dialog(m).setTitle("计时未结束，确认提前完成？")
@@ -1208,7 +1208,7 @@ final class CookAssistant {
     cheer.setScaleY(.86f);
     cheer.animate().scaleX(1).scaleY(1).setDuration(420)
         .setInterpolator(new android.view.animation.OvershootInterpolator()).start();
-    m.label(card, "实际用时 " + clock(Math.max(0, finished - started) / 1000) + "（分:秒）", 17, m.theme.ink);
+    if (!m.simple) m.label(card, "实际用时 " + clock(Math.max(0, finished - started) / 1000) + "（分:秒）", 17, m.theme.ink);
     for (int i = 0; i < names.size(); i++) {
       LinearLayout row = m.box(card, true);
       m.pad(row, 0, 3);
@@ -1217,19 +1217,19 @@ final class CookAssistant {
       dishLabel.setSingleLine();
       dishLabel.setEllipsize(TextUtils.TruncateAt.END);
       Recipe r = ownerRecipe(i);
-      if (r != null) {
+      if (!m.simple && r != null) {
         String k = itemKey(i), dishName = names.get(i);
         TextView btn = m.action(row, r.note(k).isEmpty() ? "记复盘" : "编辑复盘", false, () -> m.noteDialog(r, k, dishName, this::show));
         btn.setTextSize(13); btn.setMinHeight(m.dp(34)); m.pad(btn, 12, 4);
       }
     }
     m.gap(body, 12);
-    if (current != null) m.action(body, "撤销完成 · " + title(current), false, () -> {
+    if (!m.simple && current != null) m.action(body, "撤销完成 · " + title(current), false, () -> {
       done.remove(current);
       finished = 0;
       jump(current);
     });
     m.action(body, "重新开始", true, () -> { reset(); show(); });
-    m.action(body, exit == null ? "返回今日菜单" : "返回菜谱", false, exitAction());
+    m.action(body, !m.simple && exit == null ? "返回今日菜单" : "返回菜谱", false, exitAction());
   }
 }
