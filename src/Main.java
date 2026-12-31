@@ -2047,7 +2047,9 @@ public class Main extends Activity {
     boolean whole = child == null;
     int img = whole ? finishedPhoto(r) : Integer.parseInt(child[2]);
     String[] item = whole ? new String[] {title, text, r.dir.getName()} : new String[] {title, text, r.dir.getName(), title, child[2], child[4]};
-    List<Step> steps = CookPlan.parse(title, text, whole ? r.photoText() : "", r.adjusted(item));
+    Import.Detail detail = r.adjusted(item);
+    if (detail == null) detail = r.detail(servingKey, whole ? r.title : title, text, r.pages(servingKey, whole ? -1 : img));
+    List<Step> steps = CookPlan.parse(title, text, whole ? r.photoText() : "", detail);
     CookAssistant ca = new CookAssistant(this, Collections.singletonList(steps), Collections.singletonList(title),
         Collections.singletonList(whole ? r : r.singleImage(img)),
         Collections.singletonList(img < 0 || r.images.isEmpty() ? -1 : whole ? img : 0),
@@ -6456,7 +6458,13 @@ public class Main extends Activity {
         if (owners != null) owners.add(recipe);
         if (itemKeys != null) itemKeys.add(child ? item[5] : "");
         images.add(image < 0 || recipe.images.isEmpty() ? -1 : child ? 0 : image);
-        dishes.add(CookPlan.parse(dish, item[1], photos, recipe.adjusted(item)));
+        Import.Detail detail = recipe.adjusted(item);
+        if (detail == null) {
+          String key = child ? item[5] : "";
+          detail = recipe.detail(key, child ? dish : recipe.title, item[1],
+              recipe.pages(key, child ? Integer.parseInt(item[4]) : -1));
+        }
+        dishes.add(CookPlan.parse(dish, item[1], photos, detail));
       } else {
         for (int i = 0; i < parts.size(); i++) {
           String[] part = parts.get(i);

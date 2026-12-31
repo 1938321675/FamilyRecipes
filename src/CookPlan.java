@@ -126,15 +126,99 @@ final class CookPlan {
       }
       finishSteps(steps, dish);
     } else {
-      steps = parse(dish, text, photoText);
-      if (adjusted.counts != null) for (Step step : steps) step.text = adjusted.scaleStep(step.text);
+      steps = parseDetailSteps(dish, adjusted.steps);
+      if (steps.isEmpty()) {
+        steps = parse(dish, text, photoText);
+        if (adjusted.counts != null) for (Step step : steps) step.text = adjusted.scaleStep(step.text);
+      }
     }
-    if (adjusted.foods.isEmpty() && adjusted.portion.isEmpty()) return steps;
+    if ((adjusted.counts == null && !adjusted.manualFoods && !adjusted.manualSteps)
+        || (adjusted.foods.isEmpty() && adjusted.portion.isEmpty())) return steps;
     StringBuilder prep = new StringBuilder(adjusted.portion);
     for (String[] food : adjusted.foods) prep.append("  ").append(food[1]).append(food[2]);
     Step first = steps.get(0);
     first.text = prep + "（调味料酌量）\n" + first.text;
     return steps;
+  }
+
+  private static final Pattern BOIL_SIMMER = Pattern.compile("(?<=烧开|煮开|煮沸|沸腾|水开)后?[，,\\s]*(?=[转改]?小火(?:炖|熬|煮|煲)|慢煮|炖煮)");
+
+  private static List<Step> parseDetailSteps(String dish, List<String[]> rows) {
+    if (rows == null || rows.isEmpty()) return Collections.emptyList();
+    List<String[]> kept = new ArrayList<>();
+    boolean hasValid = false;
+    for (String[] row : rows) {
+      if (row == null || row.length < 2) continue;
+      String head = row[0] == null ? "" : row[0].trim();
+      String body = row[1] == null ? "" : row[1].trim();
+      String line = head.isEmpty() ? body : body.isEmpty() ? head : head + "：" + body;
+      if (line.isEmpty() || Import.METHOD.matcher(line).matches() || Import.FOOD.matcher(line).matches()
+          || Import.END.matcher(line).matches() || Import.EMOJI_LINE.matcher(line).matches()
+          || line.matches(".*[？?].*")) continue;
+      int sec = durationSeconds(line);
+      hasValid |= isWait(line) || sec > 0 || ACTION.matcher(line).find() || HOT.matcher(line).find();
+      kept.add(new String[] {head, body, line});
+    }
+    if (!hasValid) return Collections.emptyList();
+    List<Step> steps = new ArrayList<>();
+    for (String[] item : kept) {
+      String head = item[0], body = item[1], line = item[2];
+      int sec = durationSeconds(line);
+      boolean wait = isWait(line);
+      if (wait && !HOT.matcher(line).find()) {
+        String prep = preparation(line);
+        if (!prep.isEmpty()) {
+          int ps = prepSeconds(prep, false);
+          Step start = new Step(dish, "准备并开始：" + prep, (ps + 59) / 60, false, true);
+          start.seconds = ps;
+          steps.add(start);
+        }
+        String waitText = sec > 0 ? waiting(line, sec) : (head.isEmpty() ? "等待完成" : "等待：" + head);
+        steps.add(new Step(dish, waitText, defaultWaitMinutes(line), true, true).timed(sec));
+      } else if (wait) {
+        int before = steps.size();
+        splitActions(steps, dish, line, head);
+        if (steps.size() == before) addDetailStep(steps, dish, line, sec);
+        else restoreLeading(steps.get(before), body.isEmpty() ? line : body);
+      } else {
+        if (sec > 0 && !simmer(dish, line) && SIMMER.matcher(line).find()) {
+          String[] split = BOIL_SIMMER.split(line, 2);
+          if (split.length == 2 && durationSeconds(split[1]) > 0 && simmer(dish, split[1])) {
+            addDetailStep(steps, dish, split[0].trim(), durationSeconds(split[0]));
+            addDetailStep(steps, dish, split[1].trim(), durationSeconds(split[1]));
+            continue;
+          }
+        }
+        addDetailStep(steps, dish, line, sec);
+      }
+    }
+    return steps.isEmpty() ? steps : finishSteps(steps, dish);
+  }
+
+  private static void restoreLeading(Step first, String text) {
+    if (first.waitOnly) return;
+    String[] segs = text.split("[，,。；;！!\\r\\n]+");
+    StringBuilder missed = new StringBuilder();
+    for (int k = 0; k < segs.length - 1; k++) {
+      String seg = segs[k].trim();
+      if (seg.isEmpty()) continue;
+      if (isWait(seg) || ACTION.matcher(seg).find() || HOT.matcher(seg).find()
+          || durationSeconds(seg) > 0 || first.text.contains(seg)) break;
+      if (missed.length() > 0) missed.append('，');
+      missed.append(seg);
+    }
+    if (missed.length() > 0) {
+      first.text = first.text.startsWith("准备并开始：")
+          ? "准备并开始：" + missed + "，" + first.text.substring("准备并开始：".length())
+          : missed + "，" + first.text;
+    }
+  }
+
+  private static void addDetailStep(List<Step> steps, String dish, String line, int sec) {
+    int est = estimateSeconds(line);
+    Step step = new Step(dish, line, (est + 59) / 60, false, true);
+    step.seconds = est;
+    steps.add(step.timed(sec));
   }
 
   static List<Step> parse(String dish, String text, String photoText) {
@@ -361,6 +445,7 @@ final class CookPlan {
   }
 
   private static int estimateSeconds(String text) {
+    text = text.replace('\n', ' ');
     if (text.matches(".*(?:炖|煲|焖|熬|慢煮|小火煮|蒸|烤|收汁).*")) return 150;
     if (text.matches(".*(?:焯|烧开|煮开|煮沸|沸腾|炒成|炒蛋|煎蛋|煎至|蛋液下锅).*")) return 120;
     if (text.matches(".*(?:爆炒|翻炒(?!均?匀)|快炒|滑炒|煸炒|炒(?!香|均?匀|成|蛋)).*")) return 90;

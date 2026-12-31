@@ -115,9 +115,37 @@ final class CookAssistant {
     String saved = prefs.getString(key, null);
     if (saved != null) try {
       restore(new JSONArray(saved));
+      if (staleMergedSingle()) {
+        prefs.edit().remove(key).apply();
+        reset();
+      }
       return;
     } catch (JSONException e) { m.say("无法读取上次进度，已重新排程"); }
     reset();
+  }
+
+  // 仅在单菜未开始且无计时、旧存档单步确认为旧自动合并文本时，按新多步重排。
+  private boolean staleMergedSingle() {
+    if (finished != 0 || !done.isEmpty() || !timers.isEmpty() || !pausedTimers.isEmpty()
+        || !timerTotals.isEmpty() || !recorded.isEmpty()) return false;
+    if (dishes.size() != 1 || original.size() != 1) return false;
+    List<Step> oldList = dishes.get(0), fresh = original.get(0);
+    if (oldList.size() != 1 || fresh.size() < 2 || oldList.get(0).waitOnly) return false;
+    String oldNorm = normalizeStep(extractIngredients(oldList.get(0))[1]);
+    if (oldNorm.isEmpty()) return false;
+    int hits = 0, matchedLen = 0;
+    for (Step step : fresh) {
+      String part = normalizeStep(extractIngredients(step)[1]);
+      if (part.length() >= 4 && oldNorm.contains(part)) {
+        hits++;
+        matchedLen += part.length();
+      }
+    }
+    return hits >= 2 && matchedLen * 2 >= oldNorm.length();
+  }
+
+  private static String normalizeStep(String s) {
+    return s == null ? "" : s.replaceAll("[\\s，,。；;！!：:、]+", "");
   }
 
   private Recipe ownerRecipe(int i) { return owners != null && i < owners.size() ? owners.get(i) : null; }
