@@ -11,6 +11,7 @@ final class Recipe {
   final File dir;
   String title = "", text = "", url = "", id = "", tag = "";
   String alias = "", category = "", kind = "";
+  String rawText = "", videoCaptions = "";
   static final List<String> TYPES = Arrays.asList("小炒", "汤", "蒸菜", "烧炖", "凉菜", "主食", "其他");
   static final List<String> TIP_TYPES = Arrays.asList("调味", "备菜", "火候", "保鲜", "其他");
   // null 表示自动提取；非 null 表示手动覆盖（空列表表示已清空）。每条：{subject, detail, imageIndexStr}。
@@ -327,7 +328,12 @@ final class Recipe {
     if (!alias.isEmpty()) return alias;
     if (title.isEmpty() && text.isEmpty()) return "";
     String s = Import.shortName(title, text);
-    return s.isEmpty() ? "待补菜名 · " + dir.getName().substring(0, Math.min(4, dir.getName().length())) : s;
+    if (!s.isEmpty()) return s;
+    if (videoSource) {
+      String raw = title.trim();
+      return raw.isEmpty() || raw.length() > 20 ? "视频菜谱" : raw;
+    }
+    return "待补菜名 · " + dir.getName().substring(0, Math.min(4, dir.getName().length()));
   }
   ArrayList<String> images = new ArrayList<>();
   // 用图片文件名关联校对结果，排序、删图后仍与原图对应。
@@ -360,6 +366,8 @@ final class Recipe {
     id = o.getString("id");
     tag = o.optString("tag");
     kind = o.optString("kind", "");
+    rawText = o.optString("rawText", "");
+    videoCaptions = o.optString("videoCaptions", "");
     category = o.optString("category", (isTip() ? TIP_TYPES : TYPES).contains(tag) ? tag : "");
     star = o.optBoolean("star");
     if (o.has("manualTipPoints") && !o.isNull("manualTipPoints")) {
@@ -457,6 +465,8 @@ final class Recipe {
             .put("id", id)
             .put("images", new JSONArray(images));
     if (!kind.isEmpty()) o.put("kind", kind);
+    if (!rawText.isEmpty()) o.put("rawText", rawText);
+    if (!videoCaptions.isEmpty()) o.put("videoCaptions", videoCaptions);
     if (manualTipPoints != null) {
       JSONArray tp = new JSONArray();
       for (String[] row : manualTipPoints)

@@ -597,6 +597,111 @@ public class RegressionCheck {
     eq(ocrPts.get(9)[0], "", "汉字>=4无编号提示保留且短碎片已过滤");
     eq(ocrPts.get(9)[1], "出锅前放盐更健康", "汉字>=4无编号提示内容");
     eq(ocrPts.get(10)[1], "鸡精", "有编号短条目[2. 鸡精]保留");
+
+    // 真实焯水视频案例：自动判型、完整标题、主题优先分类（备菜）、分组/勾选结构解析
+    String blanchTitle = "没人教，但一定要会的事——焯水！";
+    String blanchBody = "焯水看着简单，水开不开、下锅多久，却影响着口感和安全。今天一次说清——\n\n"
+        + "总原则：鱼虾等多数海鲜、蔬菜热水下锅；排骨、羊肉、猪大肠等肉类冷水下锅。\n\n"
+        + "\u200b🥬 蔬菜类：热水下锅\n\n"
+        + "✅ 菠菜、苋菜等叶菜\n"
+        + "草酸含量较高，沸水焯约1分钟，可以去除部分可溶性草酸，也能减轻涩味。\n\n"
+        + "✅ 西蓝花、菜花\n"
+        + "结构紧密、不容易洗净，沸水焯1—2分钟。干木耳泡发后要充分洗净、焯熟再烹调；鲜木耳不建议生吃或凉拌。\n\n"
+        + "✅ 豆角、四季豆\n"
+        + "含皂甙等成分，没做熟可能引起中毒。去头尾和豆筋，沸水煮10分钟以上；焯水后仍要充分炒熟或炖透，不要吃半生不熟的。\n\n"
+        + "✅ 鲜黄花菜\n"
+        + "建议去花蕊，沸水焯3—5分钟，后续充分做熟，不要生吃或直接凉拌。\n\n"
+        + "✅ 香椿\n"
+        + "亚硝酸盐含量比一般蔬菜高。有实验显示，沸水焯烫1分钟可去除90%以上亚硝酸盐。别再生吃蘸酱，炒鸡蛋也建议先焯水。\n\n"
+        + "✅ 荸荠、莲藕、菱角\n"
+        + "可能携带寄生虫囊蚴，优先做熟吃；即使要凉拌，也应先沸水焯1—2分钟，不要直接生吃。\n\n"
+        + "🥩 肉类：冷水下锅\n\n"
+        + "排骨、羊肉、猪大肠冷水下锅，水重新沸腾后再煮1—2分钟，便于血沫析出。加料酒、香叶、八角可以去腥增香。\n"
+        + "注意：焯水不是把肉做熟，后续仍需彻底煮熟。\n\n"
+        + "💡 3个加分细节\n"
+        + "水量要够、淹没食材｜蔬菜可滴几滴食用油帮助保持色泽｜焯完菜的水不要重复利用\n\n"
+        + "你焯水踩过哪些坑？评论区聊聊👇\n\n"
+        + "#焯水 #厨房技巧 #生活小妙招 #00后 #烹饪 #科普 #RED精选作者评选";
+    check(Import.looksLikeTip(blanchTitle, blanchBody), "焯水视频自动识别为技巧", blanchTitle);
+    check(Import.looksLikeTip("没人教但一定要会的事", blanchBody), "无关键词标题靠标签+结构识别为技巧", "");
+    eq(Import.tipTitle(blanchTitle, blanchBody), blanchTitle, "焯水 tipTitle 保留完整标题");
+    eq(Import.tipType(blanchTitle, blanchBody), "备菜", "焯水 tipType 归类备菜");
+    eq(Import.tipType("", blanchBody), "备菜", "焯水无标题仍靠结构主题归类备菜");
+    eq(Import.tipType("食材成分说明", "含亚硝酸盐、硝酸盐、草酸盐与无机盐"), "其他", "化学盐名词不误命中调味");
+    eq(Import.tipType("刀工教学基础", "切丝切片切丁"), "备菜", "分类回归: 刀工教学");
+    eq(Import.tipType("火候控制要点", "大火爆炒转小火慢炖"), "火候", "分类回归: 火候控制");
+
+    List<String[]> bPts = Import.tipPoints(blanchTitle, blanchBody, Collections.emptyList(), Collections.emptyMap());
+    check(bPts.size() == 9, "焯水案例提取9条结构化要点", "size=" + bPts.size());
+    eq(bPts.get(0)[0], "总原则", "焯水首条为总原则");
+    String[] expectedVeggies = {"菠菜、苋菜等叶菜", "西蓝花、菜花", "豆角、四季豆", "鲜黄花菜", "香椿", "荸荠、莲藕、菱角"};
+    for (int i = 0; i < expectedVeggies.length; i++) {
+      eq(bPts.get(i + 1)[0], expectedVeggies[i], "焯水蔬菜要点 #" + (i + 1));
+      check(bPts.get(i + 1)[1].startsWith("【蔬菜类 · 热水下锅】"), "蔬菜要点携带分组语境", bPts.get(i + 1)[1]);
+    }
+    eq(bPts.get(7)[0], "肉类 · 冷水下锅", "肉类分组直接合并正文");
+    check(bPts.get(7)[1].contains("血沫") && bPts.get(7)[1].contains("注意：焯水不是把肉做熟"), "肉类要点保留说明与安全提醒", bPts.get(7)[1]);
+    eq(bPts.get(8)[0], "3个加分细节", "加分细节分组保留");
+    check(bPts.get(8)[1].contains("水量要够、淹没食材") && bPts.get(8)[1].contains("不要重复利用")
+        && !bPts.get(8)[1].contains("｜"), "加分细节分隔符整理易读", bPts.get(8)[1]);
+    for (String[] p : bPts) {
+      check(!p[1].contains("今天一次说清") && !p[1].contains("评论区") && !p[1].contains("#焯水")
+          && p[0].indexOf('\u200b') < 0 && p[1].indexOf('\u200b') < 0, "焯水要点无导语/互动/话题/零宽字符", Arrays.toString(p));
+    }
+
+    // 视频合并与旧数据整行括号兼容
+    String fullMerged = VideoFrames.mergeTip(blanchBody, "蔬菜热水下锅\n多余冗余字幕行");
+    check(fullMerged.equals(blanchBody) && !fullMerged.contains("多余冗余字幕行") && !fullMerged.contains("（总原则"),
+        "mergeTip 正文完整时正文优先不加括号不追加冗余字幕", "");
+    String shortMerged = VideoFrames.mergeTip("焯水技巧\n#焯水 #厨房技巧", "焯水技巧\n蔬菜热水下锅\n肉类冷水下锅\n点赞关注");
+    check(shortMerged.contains("蔬菜热水下锅") && shortMerged.contains("肉类冷水下锅") && !shortMerged.contains("点赞关注")
+        && shortMerged.indexOf("焯水技巧") == shortMerged.lastIndexOf("焯水技巧"),
+        "mergeTip 正文过短时补充非重复有效字幕", shortMerged);
+    eq(VideoFrames.mergeTip("", "蔬菜热水下锅\n肉类冷水下锅"), "蔬菜热水下锅\n肉类冷水下锅", "mergeTip 正文为空直接使用字幕");
+
+    String oldWrapped = "（🥬 蔬菜类：热水下锅）\n（✅ 香椿）\n（沸水焯烫1分钟可去除90%以上亚硝酸盐。）\n（#焯水 #厨房技巧）\n（评论区聊聊👇）";
+    List<String[]> unwrappedPts = Import.tipPoints("焯水", oldWrapped, Collections.emptyList(), Collections.emptyMap());
+    check(unwrappedPts.size() == 1 && "香椿".equals(unwrappedPts.get(0)[0])
+        && unwrappedPts.get(0)[1].startsWith("【蔬菜类 · 热水下锅】沸水焯烫1分钟"),
+        "旧数据整行括号正文切技巧可正常剥离解析", unwrappedPts.isEmpty() ? "empty" : Arrays.toString(unwrappedPts.get(0)));
+
+    String recipeMerged = VideoFrames.merge("今天分享好办法", "排骨冷水下锅");
+    check(recipeMerged.startsWith("（今天分享好办法）"), "VideoFrames.merge 菜谱模式保持加括号行为", recipeMerged);
+    String backToTip = VideoFrames.mergeTip("今天分享好办法", "排骨冷水下锅");
+    check(!backToTip.contains("（今天分享好办法）") && backToTip.contains("排骨冷水下锅"),
+        "从 rawText+videoCaptions 切技巧恢复干净正文", backToTip);
+    String oldEdgeWrapped = "（前半句）（后半句）\n（关注我学习更多）";
+    List<String[]> edgePts = Import.tipPoints("技巧", oldEdgeWrapped, Collections.emptyList(), Collections.emptyMap());
+    check(edgePts.size() == 1 && "（前半句）（后半句）".equals(edgePts.get(0)[1]),
+        "多组括号不误剥离且噪声括号已过滤", edgePts.isEmpty() ? "empty" : Arrays.toString(edgePts.get(0)));
+
+    // Recipe 视频标题兜底
+    Recipe vidRec = new Recipe(new java.io.File("vid-demo"));
+    vidRec.url = "https://xhslink.com/demo";
+    vidRec.videoSource = true;
+    vidRec.title = "不知道怎么形容的二十四个字超长无菜名视频标题说明哦";
+    vidRec.text = "";
+    eq(vidRec.name(), "视频菜谱", "长视频无shortName兜底视频菜谱");
+    vidRec.title = "不知道今天怎么选";
+    vidRec.text = "";
+    eq(vidRec.name(), "不知道今天怎么选", "短视频无shortName兜底原标题");
+    vidRec.rawText = "";
+    vidRec.videoCaptions = "";
+    check(vidRec.rawText.isEmpty() && vidRec.videoCaptions.isEmpty(), "Recipe 默认 rawText/videoCaptions 为空", "");
+
+    // 含焯水/去腥贴士的完整菜谱不误判为技巧
+    check(!Import.looksLikeTip("红烧排骨（焯水去腥不柴）",
+        "排骨500克、生姜3片、冰糖20克\n1. 排骨冷水下锅焯水撇浮沫去腥\n2. 炒糖色下排骨翻炒均匀\n3. 加生抽老抽加热水炖40分钟收汁出锅"),
+        "红烧排骨含焯水去腥不误判为技巧", "");
+    check(!Import.looksLikeTip("青椒鸡丁",
+        "鸡腿肉300克 青椒2个 蒜3瓣\n1. 鸡丁焯水去腥后加料酒腌制\n2. 热油爆香蒜末翻炒鸡丁\n3. 下青椒翻炒均匀出锅\n#厨房技巧"),
+        "青椒鸡丁含技巧标签仍不误判为技巧", "");
+    // 分组标题后直接跟数字编号列表时，不生成末尾孤立分组条目
+    List<String[]> grpNumPts = Import.tipPoints("焯水技巧",
+        "💡 3个加分细节\n1. 水量要够淹没食材\n2. 蔬菜可滴几滴油\n3. 焯完菜的水别复用",
+        Collections.emptyList(), Collections.emptyMap());
+    check(grpNumPts.size() == 3 && "水量要够淹没食材".equals(grpNumPts.get(0)[1]),
+        "分组标题后接数字列表不产生孤立分组条目", "size=" + grpNumPts.size());
   }
 
   interface ThrowingRun { void run() throws Exception; }

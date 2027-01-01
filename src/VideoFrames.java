@@ -21,6 +21,11 @@ final class VideoFrames {
 
   static String extract(Context context, File file, Recipe r, boolean screenshots, boolean ocr,
       BooleanSupplier cancelled, Consumer<String> progress) throws Exception {
+    return extract(context, file, r, screenshots, ocr, cancelled, progress, false);
+  }
+
+  static String extract(Context context, File file, Recipe r, boolean screenshots, boolean ocr,
+      BooleanSupplier cancelled, Consumer<String> progress, boolean autoDetect) throws Exception {
     check(cancelled);
     if (!screenshots && !ocr) return "未选择截图或识别字幕";
     MediaMetadataRetriever video = new MediaMetadataRetriever();
@@ -116,11 +121,18 @@ final class VideoFrames {
     }
     check(cancelled);
     if (decoded == 0 && (screenshots || !initFailed)) throw new IOException("未解码出视频画面");
-    r.text = merge(r.text, lines);
+    if (r.rawText.isEmpty() && r.text != null && !r.text.isEmpty()) r.rawText = r.text;
+    String captionsText = String.join("\n", lines.values());
+    r.videoCaptions = captionsText;
+    if (autoDetect && !r.isTip() && !captionsText.isEmpty()
+        && Import.looksLikeTip(r.title, r.rawText + "\n" + captionsText)) {
+      r.kind = "tip";
+    }
+    r.text = r.isTip() ? mergeTip(r.rawText, r.videoCaptions) : merge(r.rawText, lines);
     boolean ocrFailed = ocr && (initFailed || (ocrFails > 0 && (ocrFails == ocrAttempts || lines.isEmpty())));
     String result = !ocr ? "未开启字幕识别"
         : ocrFailed ? ("字幕识别失败" + (ocrErr == null || ocrErr.isEmpty() ? "" : "（" + ocrErr + "）"))
-        : lines.isEmpty() ? "未识别到有效字幕" : "识别到" + lines.size() + "行字幕，请核对用量";
+        : lines.isEmpty() ? "未识别到有效字幕" : "识别到" + lines.size() + "行字幕" + (r.isTip() ? "" : "，请核对用量");
     if (screenshots) result += "，保留" + pictures.size() + "张截图";
     return result + (sparse ? "（长视频已间隔采样）" : "");
   }
@@ -397,6 +409,57 @@ final class VideoFrames {
       }
     }
     return caption;
+  }
+
+  static String merge(String original, String captionsText) {
+    Map<String, String> lines = new LinkedHashMap<>();
+    if (captionsText != null) {
+      for (String raw : captionsText.split("[\\r\\n]+")) {
+        String t = raw.trim();
+        String k = key(t);
+        if (!t.isEmpty() && !k.isEmpty()) lines.put(k, t);
+      }
+    }
+    return merge(original == null ? "" : original, lines);
+  }
+
+  static String mergeTip(String original, String captionsText) {
+    String raw = original == null ? "" : original.replace("\r\n", "\n").replace("\r", "\n").trim();
+    String caps = captionsText == null ? "" : captionsText.replace("\r\n", "\n").replace("\r", "\n").trim();
+    if (caps.isEmpty()) return raw;
+    if (raw.isEmpty()) return caps;
+    // 清理后有效中文 >= 120 字或已能提取 >= 3 条要点时正文优先，不追加冗余字幕。
+    int han = 0;
+    for (String line : raw.split("\\n+")) {
+      String t = line.replaceAll("(?:\\s*[#＃][^#＃\\s]+[#＃]?)+$", "").trim();
+      if (t.isEmpty() || NOISE.matcher(t).find()) continue;
+      for (int i = 0; i < t.length(); i++) {
+        char c = t.charAt(i);
+        if (c >= '\u4e00' && c <= '\u9fa5') han++;
+      }
+    }
+    if (han >= 120 || Import.tipPoints(raw, Collections.emptyList(), Collections.emptyMap()).size() >= 3) {
+      return raw;
+    }
+    Set<String> known = new HashSet<>();
+    for (String line : raw.split("\\n+")) {
+      String k = key(line);
+      if (!k.isEmpty()) known.add(k);
+    }
+    StringBuilder out = new StringBuilder(raw);
+    for (String line : caps.split("\\n+")) {
+      String t = line.trim();
+      String k = key(t);
+      if (t.isEmpty() || k.isEmpty() || NOISE.matcher(t).find() || known.contains(k) || raw.contains(t)) continue;
+      boolean dup = false;
+      for (String ex : known) {
+        if (ex.length() >= 4 && (ex.contains(k) || k.contains(ex))) { dup = true; break; }
+      }
+      if (dup) continue;
+      known.add(k);
+      out.append('\n').append(t);
+    }
+    return out.toString();
   }
 
   private static String merge(String original, Map<String, String> lines) {
