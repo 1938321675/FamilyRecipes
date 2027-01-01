@@ -140,29 +140,112 @@ function foods(title, calc) {
   }
   return [...result];
 }
-function steps(text) {
-  const main = text.replace(/^\s*### 简易版本/,'').split(/保存卤水|稍加复杂但是|虾滑 fork|\n### 简易版本|方法二 - 微波炉/)[0];
-  return main.split('\n').map(s => s.trim().replace(/^>\s*(ps：)?/i,'').replace(/^([-*+]|\d+[.、](?!\d)|#+)\s*/, '')
-    .replace(/^\d+\.(?!\d)\s*/,'').replace(/^[-]+$/,'').replace(/手枪腿鸡腿|手枪腿/g,'鸡腿').replace('酱油酱油','酱油')
-    .replace(/用筷子插入西红柿.*直到/,'用开水冲 30 秒，直到').replace('把西红柿的衣服脱光','剥去西红柿皮').replace('再西红柿大卸八块','将西红柿切成八块')
-    .replace('自然冷却并浸泡一晚上（这样会更入味）','待完全泄压后开盖，及时分装冷藏入味').replace('泡一晚上','冷藏浸泡一晚').replace('浸泡在冷水中 3','在冰箱冷藏室用冷水浸泡 3')
-    .replace('加入碱水面','加入已煮熟的碱水面').replace('萝卜干，肉末','萝卜干，熟肉末').replace('油需要烧到冒烟','油烧热即可').replace('油冒出一丝烟','油热').replace('锅里冒烟','锅热')
-    .replace(/!\[.*?\]\(.*?\)/g,'').replace(/\[(.*?)\]\(.*?\)/g,'$1').replace(/[`_$]|\*\*/g,'')
-    .replace(/\*([^*\s][^*]*?)\*/g,'$1').replace(/\\times|\*|\\×/g,'×').replaceAll('\\','、')
-    .replace(/份数\s*×|×\s*份数|一键调用|（）、?|封装|开启异步水程：|#2|\bzip\b|×另：|非邪修~|tips:|只是略影响程序员吃饭的效率而已|本程序员认为的灵魂操作/g,'')
-    .replace(/，如果不太会切建议先百度.*|腌肉方法也可参考.*|，可以参考学习.*|根据(上面的)?计算公式|计算好的(数量的)?|计算中的对应数量的/g,'')
-    .replace('放室温自然解冻 5 小时','提前放入冰箱冷藏解冻').replace('常温静置至少','冷藏静置至少').replace('室温(20°C - 25°C)静置腌制','冷藏腌制')
-    .replace('用手将五花肉','用夹子将五花肉').replace('用钢丝球把皮刷干净','将猪皮刮洗干净').replace('浸泡一夜','冷藏浸泡一夜')
-    .replace('不确定是否熟了，可以试吃下','不确定是否熟透时，继续加热至肉丝完全熟透')
-    .replace('取花生放入微波炉高火 5 分钟焙干备用','取熟花生备用').replace('加入酒（料酒、啤酒可以放 30g，朗姆酒味道浓郁放 15g 即可。）','离火加入 30g 料酒，再加热煮沸。')
-    .replaceAll('自来水','饮用水').replace('不要开盖保温，','关闭加热，').replace('，静置 1-2 小时','，冷藏静置 1-2 小时').replace('5g 匙盐','5g 盐')
-    .replace('等待锅热...','等待油热。').replace('大先热锅到微微冒烟','先热锅').replace('锅烧热至冒烟','锅烧热').replace('油温升高至轻微冒烟','把油烧热')
-    .replace(/（刚刚开始冒烟）|（微微冒烟）|（手掌隔大概 10cm，能感觉到热）|芹菜看起来半生不熟、/g,'').replace('油轻微冒烟后','油热后').replace('烧至微微冒烟','烧热').replace('冒烟后','油热后').replace('国内的热油','锅内的热油')
-    .replace('转最小的火继续蒸 4 分钟','转最小火继续蒸约 4 分钟，确认蛋液完全凝固熟透后出锅').replace('过筛则口感更加','过筛后口感更细腻')
-    .replace('倒入适 300g','倒入约 300g').replace('加入适 300g','加入约 300g').replaceAll('耗油','蚝油').replace('🔥','火').replace('收汁到下图后','略收汁后')
-    .replace('将其假设为 BoxA，','').replace(' BoxA ','第一个簸箕里').replace(' BoxB，','，').replace(' BoxB ','第二个簸箕').replace('shaking shaking shaking! - ','轻轻摇晃，')
-    .replace('根据配比，','按 3:2:2 的比例，').replace('味稍浓，加入准备好的盐','味偏淡，可酌情加盐').replace('取出即可使用','取出即可食用').trim())
-    .filter(s => s && !/^吃$|^简易版本$|如图|如上图|如下图|见图|见下图|图片|https|如下所示|搜索鱼头|查看炒糖色|异步任务|拍照|完成啦|椒盐玉米“就做好了/.test(s));
+function cleanStepText(raw) {
+  let s = raw.trim()
+    .replace(/手枪腿鸡腿|手枪腿/g, '鸡腿').replace('酱油酱油', '酱油')
+    .replace(/用筷子插入西红柿.*直到/, '用开水冲 30 秒，直到').replace('把西红柿的衣服脱光', '剥去西红柿皮').replace('再西红柿大卸八块', '将西红柿切成八块')
+    .replace('自然冷却并浸泡一晚上（这样会更入味）', '待完全泄压后开盖，及时分装冷藏入味').replace('泡一晚上', '冷藏浸泡一晚').replace('浸泡在冷水中 3', '在冰箱冷藏室用冷水浸泡 3')
+    .replace('加入碱水面', '加入已煮熟的碱水面').replace('萝卜干，肉末', '萝卜干，熟肉末').replace('油需要烧到冒烟', '油烧热即可').replace('油冒出一丝烟', '油热').replace('锅里冒烟', '锅热')
+    .replace(/!\[.*?\]\(.*?\)/g, '').replace(/\[(.*?)\]\(.*?\)/g, '$1').replace(/[`_$]|\*\*/g, '')
+    .replace(/\*([^*\s][^*]*?)\*/g, '$1')
+    .replace(/\\times|\\×/g, '×').replace(/(?<=\d\s*(?:cm|mm|m)?)\s*\\\s*(?=\d|×)/gi, '×').replaceAll('\\', ' ')
+    .replace(/份数\s*×|×\s*份数|一键调用|（）、?|封装|开启异步水程：|#2|\bzip\b|×另：|非邪修~|tips:|只是略影响程序员吃饭的效率而已|本程序员认为的灵魂操作/g, '')
+    .replace(/，如果不太会切建议先百度.*|腌肉方法也可参考.*|，可以参考学习.*|根据(上面的)?计算公式|计算好的(数量的)?|计算中的对应数量的/g, '')
+    .replace('放室温自然解冻 5 小时', '提前放入冰箱冷藏解冻').replace('常温静置至少', '冷藏静置至少').replace('室温(20°C - 25°C)静置腌制', '冷藏腌制')
+    .replace('用手将五花肉', '用夹子将五花肉').replace('用钢丝球把皮刷干净', '将猪皮刮洗干净').replace('浸泡一夜', '冷藏浸泡一夜')
+    .replace('不确定是否熟了，可以试吃下', '不确定是否熟透时，继续加热至肉丝完全熟透')
+    .replace('取花生放入微波炉高火 5 分钟焙干备用', '取熟花生备用').replace('加入酒（料酒、啤酒可以放 30g，朗姆酒味道浓郁放 15g 即可。）', '离火加入 30g 料酒，再加热煮沸。')
+    .replaceAll('自来水', '饮用水').replace('不要开盖保温，', '关闭加热，').replace('，静置 1-2 小时', '，冷藏静置 1-2 小时').replace('5g 匙盐', '5g 盐')
+    .replace('等待锅热...', '等待油热。').replace('大先热锅到微微冒烟', '先热锅').replace('锅烧热至冒烟', '锅烧热').replace('油温升高至轻微冒烟', '把油烧热')
+    .replace(/（刚刚开始冒烟）|（微微冒烟）|（手掌隔大概 10cm，能感觉到热）|芹菜看起来半生不熟、/g, '').replace('油轻微冒烟后', '油热后').replace('烧至微微冒烟', '烧热').replace('冒烟后', '油热后').replace('国内的热油', '锅内的热油')
+    .replace('转最小的火继续蒸 4 分钟', '转最小火继续蒸约 4 分钟，确认蛋液完全凝固熟透后出锅').replace('过筛则口感更加', '过筛后口感更细腻')
+    .replace('倒入适 300g', '倒入约 300g').replace('加入适 300g', '加入约 300g').replaceAll('耗油', '蚝油').replace('🔥', '火').replace('收汁到下图后', '略收汁后')
+    .replace('将其假设为 BoxA，', '').replace(' BoxA ', '第一个簸箕里').replace(' BoxB，', '，').replace(' BoxB ', '第二个簸箕').replace('shaking shaking shaking! - ', '轻轻摇晃，')
+    .replace('根据配比，', '按 3:2:2 的比例，').replace('味稍浓，加入准备好的盐', '味偏淡，可酌情加盐').replace('取出即可使用', '取出即可食用')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}✅❌⭐]/gu, '')
+    .replace(/、×|×、/g, '×').replace(/\s{2,}/g, ' ').trim();
+  for (let i = 0; i < 4; i++) s = s.replace(/([\u4e00-\u9fa5]) +([\u4e00-\u9fa5])/g, '$1$2');
+  s = s.replace(/ +([，。！？；：、）\)\]])/g, '$1').replace(/([（\(\[，。！？；：、]) +/g, '$1').replace(/[,，、]\s*$/, '。').trim();
+  return s;
+}
+
+const sectionMap = new Map([['原材料准备', '备料'], ['准备原料', '备料'], ['准备食材', '备料'], ['准备工作', '备料'], ['备菜阶段', '备料'], ['炒制阶段', '炒制'], ['烤制过程', '烤制'], ['煎制过程', '煎制'], ['炒制过程', '炒制'], ['最终步骤', '烹制']]);
+const shellSkipRe = /^(开始制作|准备|准备食材|原材料准备|准备原料|准备工作|简易版本)$/;
+const fillerTailRe = /^(出锅|起锅|完成|盛盘|装盘|装盘即可|享用美食|关火|开吃|关火出锅|关火盛盘|关火装盘|端盘|起锅摆盘|出锅装盘|出锅摆盘|出锅上菜|装盘上桌|成品)[。！!~]*$/;
+const dropLineRe = /^吃$|^简易版本$|如图|如上图|如下图|见图|见下图|图片|https|如下所示|搜索鱼头|查看炒糖色|异步任务|拍照|完成啦|椒盐玉米“就做好了/;
+
+function steps(text, tipOut = []) {
+  const main = text.replace(/^\s*### 简易版本/, '').split(/保存卤水|稍加复杂但是|虾滑 fork|\n### 简易版本|方法二 - 微波炉/)[0];
+  const lines = main.split('\n');
+  const out = [];
+  let inReheat = false;
+  let pendingColon = false;
+  const reheatNotes = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || /^[-]+$/.test(trimmed)) { pendingColon = false; continue; }
+    // Markdown 标题转结构化阶段对象
+    const hMatch = trimmed.match(/^#{2,6}\s+(.+)$/);
+    if (hMatch) {
+      pendingColon = false;
+      const rawTitle = cleanStepText(hMatch[1]).replace(/[:：]+$/, '');
+      if (!rawTitle || dropLineRe.test(rawTitle)) continue;
+      if (/冷藏后加热|保存/.test(rawTitle)) { inReheat = true; continue; }
+      inReheat = false;
+      const title = sectionMap.get(rawTitle) || rawTitle;
+      if (out.length === 0 && shellSkipRe.test(rawTitle)) continue;
+      out.push({ section: title });
+      continue;
+    }
+    // 引用块与注/注意分流到 tips
+    if (/^>/.test(trimmed)) {
+      const note = cleanStepText(trimmed.replace(/^>\s*(ps：)?/i, ''));
+      if (note && !dropLineRe.test(note)) tipOut.push(note);
+      continue;
+    }
+    const isSubList = /^\s{2,}[-*+]\s+/.test(rawLine);
+    const body = cleanStepText(trimmed.replace(/^([-*+]|\d+[.、](?!\d))\s*/, '').replace(/^\d+\.(?!\d)\s*/, ''));
+    if (!body || dropLineRe.test(body)) continue;
+    if (inReheat) { reheatNotes.push(body); continue; }
+    if (/^(?:注|注意|提示|小贴士)[：:]/.test(body)) {
+      tipOut.push(body.replace(/^(?:注|注意|提示|小贴士)[：:]\s*/, ''));
+      continue;
+    }
+    // 冒号结尾后的子列表/短调料行合并回前一步
+    if ((isSubList || pendingColon) && out.length && typeof out[out.length - 1] === 'string' && (isSubList || body.length <= 16)) {
+      out[out.length - 1] = out[out.length - 1].replace(/[：:、，,。]+$/, '：') +
+        (out[out.length - 1].endsWith('：') ? body : '、' + body);
+      continue;
+    }
+    pendingColon = /[:：]$/.test(trimmed);
+    out.push(body);
+  }
+  if (reheatNotes.length) tipOut.push('冷藏复热：' + reheatNotes.join('；'));
+
+  // 去除连续阶段与末尾悬空阶段，且若无多阶段则移除孤立开头壳标题
+  const clean = [];
+  for (const x of out) {
+    if (typeof x === 'object' && clean.length && typeof clean[clean.length - 1] === 'object') {
+      clean[clean.length - 1] = x;
+    } else clean.push(x);
+  }
+  while (clean.length && typeof clean[clean.length - 1] === 'object') clean.pop();
+  const secCount = clean.filter(x => typeof x === 'object').length;
+  if (secCount === 1 && typeof clean[0] === 'object' && shellSkipRe.test(clean[0].section)) clean.shift();
+
+  // 合并末尾纯凑数收尾步
+  const plainCount = () => clean.filter(x => typeof x === 'string').length;
+  while (clean.length >= 2 && plainCount() > 3) {
+    const last = clean[clean.length - 1], prev = clean[clean.length - 2];
+    if (typeof last === 'string' && typeof prev === 'string' && fillerTailRe.test(last)) {
+      const tail = last.replace(/[。！!~]+$/, '');
+      const head = prev.replace(/[。！!~；;，,]+$/, '');
+      if (!head.includes(tail)) clean[clean.length - 2] = head + '，' + tail.replace(/^完成$/, '即可出锅') + '。';
+      clean.pop();
+    } else break;
+  }
+  return clean;
 }
 // 仅选用已逐条核对的原文附加内容。
 const notes = {
@@ -226,11 +309,14 @@ const notes = {
   陕北熬豆角: '加入西红柿后开始继续熬制后，需要偶尔翻搅防止糊底',
   龟苓膏: '加热时应避免使用大火，防止结块或糊底。',
 };
-function tips(title, body) {
-  const note = notes[title]?.replace(/。?$/, '。') || '';
-  if (body.includes('高压锅') || body.includes('加压烹饪')) return note + '按锅具说明控制装量，完全泄压后再开盖。';
-  if (/豆角|四季豆|毛豆/.test(title)) return note + '豆类须彻底煮熟，未熟时继续加热。';
-  return note;
+function tips(title, body, extra = []) {
+  const parts = [];
+  const push = s => { const t = (s || '').trim().replace(/[。！!]+$/, ''); if (t && !parts.some(p => p.includes(t))) parts.push(t); };
+  push(notes[title]);
+  for (const e of extra) push(e);
+  if (body.includes('高压锅') || body.includes('加压烹饪')) push('按锅具说明控制装量，完全泄压后再开盖');
+  if (/豆角|四季豆|毛豆/.test(title)) push('豆类须彻底煮熟，未熟时继续加热');
+  return parts.length ? parts.join('。') + '。' : '';
 }
 const pack = [];
 for (const file of readdirSync(join(cook,'dishes'),{recursive:true}).sort()) {
@@ -239,9 +325,11 @@ for (const file of readdirSync(join(cook,'dishes'),{recursive:true}).sort()) {
   const path = 'dishes/' + file.split(sep).join('/');
   const [,calc,body] = read(join(cook,path)).split(/## (?:计算|操作|附加内容)/);
   const id = createHash('sha256').update(path).digest('hex').slice(0,24);
-  pack.push({id,title,category:category(title,group),foods:foods(title,calc),steps:steps(body),tips:tips(title,body),url:how+encodeURI(path)});
+  const tipList = [];
+  const parsedSteps = steps(body, tipList);
+  pack.push({id,title,category:category(title,group),foods:foods(title,calc),steps:parsedSteps,tips:tips(title,body,tipList),url:how+encodeURI(path)});
 }
-if (pack.length !== 250 || pack.some(r=>!r.foods.length || r.steps.length < 3)) throw Error('请核对原文版本及分段');
+if (pack.length !== 250 || pack.some(r=>!r.foods.length || r.steps.filter(s=>typeof s==='string').length < 3)) throw Error('请核对原文版本及分段');
 const out = new URL('../catalog/',import.meta.url);
 mkdirSync(out,{recursive:true});
 writeFileSync(new URL('recipes.json',out),'[\n'+pack.map(r=>JSON.stringify(r)).join(',\n')+'\n]\n');

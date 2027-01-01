@@ -437,11 +437,11 @@ public class Main extends Activity {
       canopy.setTag(UiKit.CANOPY_TAG);
       canopy.setBackground(theme.canopyDrawable(dp(22)));
       theme.applyShadow(canopy, dp(4));
-      canopy.setPadding(dp(side), dp(4), dp(side), dp(10));
+      canopy.setPadding(dp(side), dp(4), dp(side), dp(6));
       noClip(canopy);
       head = box(canopy, true);
       layout.addView(page, content);
-      page.setPadding(dp(side), dp(6), dp(side), 0);
+      page.setPadding(dp(side), dp(2), dp(side), 0);
     } else {
       layout.addView(page, content);
       page.setPadding(dp(side), dp(cooking || compactTab ? 4 : 8), dp(side), 0);
@@ -460,7 +460,12 @@ public class Main extends Activity {
         heading.setMinHeight(dp(44));
         heading.setPadding(compactTab ? dp(6) : 0, 0, dp(6), 0);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        grow(heading);
+        if (compactHome && guide == null) {
+          heading.setPadding(dp(2), 0, dp(4), 0);
+          heading.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+        } else {
+          grow(heading);
+        }
       }
       if (active != 0) gap(page, compactTab ? 2 : 6);
       if (!theme.floatingNav) UiKit.line(layout, theme.divider);
@@ -663,7 +668,7 @@ public class Main extends Activity {
     parent.addView(scroll, -1, -2);
     LinearLayout row = box(null, true);
     noClip(row);
-    row.setPadding(dp(2), dp(4), dp(2), dp(6));
+    row.setPadding(dp(2), dp(2), dp(2), dp(4));
     scroll.addView(row);
     boolean tight = getResources().getConfiguration().screenWidthDp < 395;
     int px = tight ? 6 : 8, gap = tight ? 2 : 4;
@@ -815,17 +820,51 @@ public class Main extends Activity {
         });
       }
     }
+    LinearLayout mealWrap = null;
+    if (simple && guide == null) {
+      if (!homeTips) {
+        mealWrap = box(null, false);
+        noClip(mealWrap);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-2, -2);
+        mlp.leftMargin = dp(4);
+        mlp.gravity = Gravity.CENTER_VERTICAL;
+        head.addView(mealWrap, mlp);
+      }
+      head.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
+    }
+    // 复用 homeIcon 预埋右上角提示点（child[1]），按筛选/搜索状态切换显隐
+    FrameLayout searchIcon = !simple && guide == null ? homeIcon(head, 4, theme.ink, 19, "搜索", true, () -> {}) : null;
+    View searchDot = searchIcon != null && searchIcon.getChildCount() > 1 ? searchIcon.getChildAt(1) : null;
+    if (searchIcon != null) searchIcon.setVisibility(View.GONE);
     View favorite = homeIcon(head, favorites ? 6 : 5, favorites ? theme.warm : theme.ink, 21, favorites ? "查看全部" : "只看收藏", false, () -> { favorites = !favorites; home(); });
     View add = homeIcon(head, 9, theme.accent, 22, tips ? "导入做饭技巧" : "导入菜谱", false, this::addPage);
     View settingsBox = homeIcon(head, 12, theme.ink, 21, "设置", needBackupRemind(), this::settingsPage);
     LinearLayout canopy = (LinearLayout) head.getParent();
-    gap(canopy, 6);
-    LinearLayout field = box(canopy, true);
+    gap(canopy, 4);
+    LinearLayout field = box(null, true);
     field.setBackground(theme.tactileCardDrawable(dp(20), dp(1), dp(2)));
     theme.applyShadow(field, dp(2));
     field.setPadding(dp(2), 0, dp(4), 0);
+    if (simple || guide != null) canopy.addView(field, -1, -2);
+    TextView mealPill = null;
+    if (!simple && !tips && guide == null) {
+      mealPill = label(field, "", 12, theme.accent);
+      mealPill.setSingleLine(); mealPill.setGravity(Gravity.CENTER);
+      mealPill.setLineSpacing(0, 1); mealPill.setIncludeFontPadding(false);
+      mealPill.setTypeface(Typeface.DEFAULT_BOLD);
+      mealPill.setMinHeight(dp(30)); pad(mealPill, 8, 0);
+      mealPill.setBackground(theme.ripple(Theme.withAlpha(theme.accent, theme.dark ? 0x26 : 0x14), dp(14), 0, 0));
+      LinearLayout.LayoutParams mplp = new LinearLayout.LayoutParams(-2, -2);
+      mplp.leftMargin = dp(4);
+      mealPill.setLayoutParams(mplp);
+      View mealSep = new View(this);
+      mealSep.setBackgroundColor(theme.divider);
+      LinearLayout.LayoutParams mslp = new LinearLayout.LayoutParams(dp(1), dp(18));
+      mslp.setMargins(dp(4), 0, dp(2), 0);
+      field.addView(mealSep, mslp);
+    }
     glyph(field, 4, theme.muted, 18, "搜索");
-    EditText search = input(field, simple ? "搜索菜名或食材" : tips ? "搜索技巧标题、调料或关键词…" : greeting() + "，搜菜名或食材",
+    EditText search = input(field, simple ? "搜索菜名或食材" : tips ? "搜索技巧标题、调料或关键词…" : "搜菜名或食材",
         guide == null ? query : "", false);
     pad(search, 6, 4);
     search.setTextSize(14);
@@ -846,24 +885,43 @@ public class Main extends Activity {
       filterBtn.setMinHeight(dp(30)); pad(filterBtn, 10, 0);
       filterBtn.setBackground(theme.ripple(Color.TRANSPARENT, dp(14), 0, 0));
     }
-    TextView clear = null;
+    TextView clear = null, sourceBtn = null;
     if (simple) {
       clear = label(field, "清除", 12, theme.muted);
       clear.setSingleLine(); clear.setGravity(Gravity.CENTER);
       clear.setBackground(theme.ripple(Color.TRANSPARENT, dp(10), 0, 0));
-      pad(clear, 8, 4);
+      pad(clear, 6, 4);
       clear.setOnClickListener(v -> {
         favorites = false;
         homeType = "全部"; homeSource = "全部来源";
         query = "";
         home();
       });
+      View srcSep = new View(this);
+      srcSep.setBackgroundColor(theme.divider);
+      LinearLayout.LayoutParams sslp = new LinearLayout.LayoutParams(dp(1), dp(18));
+      sslp.setMargins(dp(2), 0, dp(4), 0);
+      field.addView(srcSep, sslp);
+      sourceBtn = label(field, "", 12, theme.body);
+      sourceBtn.setSingleLine(); sourceBtn.setGravity(Gravity.CENTER);
+      sourceBtn.setLineSpacing(0, 1); sourceBtn.setIncludeFontPadding(false);
+      sourceBtn.setMinHeight(dp(30)); pad(sourceBtn, 8, 0);
     }
-    final TextView clearBtn = clear;
+    final TextView clearBtn = clear, srcBtn = sourceBtn;
     Runnable syncClear = () -> {
       if (clearBtn != null) clearBtn.setVisibility(favorites || !homeSource.equals("全部来源") || !homeType.equals("全部") || !query.isEmpty() ? View.VISIBLE : View.GONE);
     };
+    Runnable syncSource = () -> {
+      if (srcBtn == null) return;
+      boolean on = !homeSource.equals("全部来源");
+      srcBtn.setText(on ? homeSource + " ▾" : "来源 ▾");
+      srcBtn.setSelected(on);
+      srcBtn.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+      srcBtn.setTextColor(on ? theme.onAccent : theme.body);
+      srcBtn.setBackground(on ? theme.tactileRipple(theme.accent, dp(14)) : theme.ripple(Color.TRANSPARENT, dp(14), 0, 0));
+    };
     syncClear.run();
+    syncSource.run();
     if (guide != null) {
       guide.open(add, field, favorite, settingsBox);
       return;
@@ -912,65 +970,113 @@ public class Main extends Activity {
     listView.setDivider(null); listView.setDividerHeight(0); listView.setSelector(android.R.color.transparent);
     listView.setVerticalScrollBarEnabled(false); listView.setClipToPadding(false);
     noClip(heroWrap); listView.setPadding(dp(4), dp(4), dp(4), dp(18));
+    if (!simple) {
+      // 标准模式将搜索框独立作为 Header 0，滚出视野即立刻触发顶栏搜索快捷入口
+      listView.setItemsCanFocus(true);
+      LinearLayout fieldWrap = box(null, false);
+      noClip(fieldWrap);
+      LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
+      flp.setMargins(dp(2), dp(2), dp(2), dp(6));
+      fieldWrap.addView(field, flp);
+      listView.addHeaderView(fieldWrap, null, false);
+    }
     listView.addHeaderView(heroWrap, null, false);
-    ScrollView emptyScroll = new ScrollView(this); LinearLayout emptyBox = box(null, false); emptyScroll.addView(emptyBox);
-    listHost.addView(listView, -1, -1); listHost.addView(emptyScroll, -1, -1);
+    LinearLayout emptyBox = box(null, false);
+    ScrollView emptyScroll = null;
+    if (simple) {
+      emptyScroll = new ScrollView(this); emptyScroll.addView(emptyBox);
+      listHost.addView(listView, -1, -1); listHost.addView(emptyScroll, -1, -1);
+    } else {
+      // 空态/加载中挂在 Footer，确保 ListView 始终可见、搜索框不会消失
+      listView.addFooterView(emptyBox, null, false);
+      listHost.addView(listView, -1, -1);
+    }
     HomeAdapter adapter = new HomeAdapter(count, heroWrap, listView, emptyScroll, emptyBox);
     listView.setAdapter(adapter);
-    Runnable refresh = () -> { adapter.rebuild(); listView.setSelection(0); };
+    final boolean[] searchShown = {false};
+    Runnable syncSearchIcon = () -> {
+      if (searchIcon == null) return;
+      if (searchDot != null) searchDot.setVisibility(activeHomeFilterCount() > 0 || !query.trim().isEmpty() ? View.VISIBLE : View.GONE);
+      int vis = searchShown[0] ? View.VISIBLE : View.GONE;
+      if (searchIcon.getVisibility() != vis) searchIcon.setVisibility(vis);
+    };
+    Runnable rebuildOnly = adapter::rebuild;
+    Runnable refresh = () -> {
+      if (!simple && search.hasFocus()) search.clearFocus();
+      adapter.rebuild();
+      listView.setSelection(0);
+      syncSearchIcon.run();
+    };
+    if (searchIcon != null) {
+      searchIcon.setOnClickListener(v -> {
+        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        listView.setSelection(0);
+        search.post(() -> {
+          search.requestFocus();
+          android.view.inputmethod.InputMethodManager imm =
+              (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+          if (imm != null) imm.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        });
+      });
+      listView.setOnScrollListener(new AbsListView.OnScrollListener() {
+        @Override public void onScrollStateChanged(AbsListView view, int scrollState) {}
+        @Override public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
+          boolean show = firstVisibleItem > 0;
+          if (searchShown[0] != show) { searchShown[0] = show; syncSearchIcon.run(); }
+        }
+      });
+      syncSearchIcon.run();
+    }
     if (!homeTips) {
-      LinearLayout mealWrap;
-      if (!simple) {
-        gap(canopy, 8);
-        LinearLayout controlRow = box(canopy, true);
-        noClip(controlRow);
-        mealWrap = box(null, false);
-        noClip(mealWrap);
-        controlRow.addView(mealWrap, new LinearLayout.LayoutParams(-2, -2));
-        controlRow.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
-        TextView planBtn = label(controlRow, "✦ 配一桌", 13, theme.warmInk);
-        planBtn.setSingleLine(); planBtn.setGravity(Gravity.CENTER);
-        planBtn.setLineSpacing(0, 1); planBtn.setIncludeFontPadding(false);
-        planBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        planBtn.setMinHeight(dp(34));
-        planBtn.setBackground(theme.tactileRipple(theme.warmSoft, dp(16)));
-        pad(planBtn, 12, 0);
-        theme.applyShadow(planBtn, dp(2));
-        planBtn.setOnClickListener(v -> autoMenuDialog(this::home));
-      } else {
-        mealWrap = box(page, false);
-        noClip(mealWrap);
-        mealWrap.setPadding(dp(2), dp(2), dp(2), dp(2));
-      }
-      boolean compactMeal = !simple;
+      final LinearLayout mealHost = mealWrap;
+      final TextView mealBtn = mealPill;
       Runnable syncMealBar = () -> {
         int cur = activePickMeal();
         int[] cnts = {mealPicked[MEAL_LUNCH].size(), mealPicked[MEAL_DINNER].size()};
-        renderMealSwitch(mealWrap, new String[] {"午餐", "晚餐"}, cur, cnts, false, compactMeal, chosen -> {
-          if (chosen == activePickMeal()) return;
-          pickMeal = chosen;
-          if (homeMealRefresh != null) homeMealRefresh.run();
-          if (count != null) selectedBar(count, false);
-          adapter.notifyDataSetChanged();
-        });
+        if (simple && mealHost != null) {
+          renderMealSwitch(mealHost, new String[] {"午餐", "晚餐"}, cur, cnts, false, true, chosen -> {
+            if (chosen == activePickMeal()) return;
+            pickMeal = chosen;
+            if (homeMealRefresh != null) homeMealRefresh.run();
+            if (count != null) selectedBar(count, false);
+            adapter.notifyDataSetChanged();
+          });
+        } else if (mealBtn != null) {
+          int n = mealPicked[cur].size();
+          mealBtn.setText(mealName(cur) + (n > 0 ? " " + n : "") + " ⇄");
+          mealBtn.setContentDescription("当前" + mealName(cur) + "，点击切换为" + mealName(otherMeal(cur)));
+        }
       };
+      if (mealBtn != null) mealBtn.setOnClickListener(v -> {
+        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        pickMeal = otherMeal(activePickMeal());
+        if (homeMealRefresh != null) homeMealRefresh.run();
+        if (count != null) selectedBar(count, false);
+        adapter.notifyDataSetChanged();
+      });
       homeMealRefresh = syncMealBar;
       syncMealBar.run();
     }
+    if (srcBtn != null) {
+      String[] sources = {"全部来源", "我的", "内置"};
+      srcBtn.setOnClickListener(v -> theme.dialog(this).setTitle("菜谱来源")
+          .setItems(sources, (d, which) -> {
+            String picked = sources[which];
+            if (picked.equals(homeSource)) return;
+            homeSource = picked;
+            syncSource.run();
+            syncClear.run();
+            refresh.run();
+          }).show());
+    }
+    LinearLayout typeParent = simple ? page : canopy;
     if (homeTips) {
-      homeTypeBar(page, Recipe.TIP_TYPES, "全部", homeTipType, type -> {
+      homeTypeBar(typeParent, Recipe.TIP_TYPES, "全部", homeTipType, type -> {
         homeTipType = type;
         refresh.run();
       });
     } else {
-      if (simple) {
-        homeTypeBar(page, Arrays.asList("我的", "内置"), "全部来源", homeSource, source -> {
-          homeSource = source;
-          syncClear.run();
-          refresh.run();
-        });
-      }
-      homeTypeBar(page, Recipe.TYPES, "全部", homeType, type -> {
+      homeTypeBar(typeParent, Recipe.TYPES, "全部", homeType, type -> {
         homeType = type;
         syncClear.run();
         refresh.run();
@@ -980,20 +1086,22 @@ public class Main extends Activity {
     if (!simple) {
       HorizontalScrollView activeWrap = new HorizontalScrollView(this);
       activeWrap.setHorizontalScrollBarEnabled(false);
-      page.addView(activeWrap, -1, -2);
+      canopy.addView(activeWrap, -1, -2);
       LinearLayout activeRow = box(null, true);
-      activeRow.setPadding(dp(2), dp(1), dp(2), dp(4));
+      activeRow.setPadding(dp(2), dp(1), dp(2), dp(2));
       activeWrap.addView(activeRow);
       TextView fb = filterBtn;
-      syncFilters = () -> syncHomeFilterUi(fb, activeWrap, activeRow, refresh);
+      syncFilters = () -> { syncHomeFilterUi(fb, activeWrap, activeRow, refresh); syncSearchIcon.run(); };
       fb.setOnClickListener(v -> showFilterSheet(refresh, syncFilters));
       syncFilters.run();
     } else {
       syncFilters = null;
     }
-    homeReloadUi = () -> { if (homeMealRefresh != null) homeMealRefresh.run(); if (count != null) selectedBar(count, false); if (syncFilters != null) syncFilters.run(); refresh.run(); };
+    homeReloadUi = () -> { if (homeMealRefresh != null) homeMealRefresh.run(); if (count != null) selectedBar(count, false); if (syncFilters != null) syncFilters.run(); syncSource.run(); syncSearchIcon.run(); rebuildOnly.run(); };
     page.addView(listHost, new LinearLayout.LayoutParams(-1, 0, 1));
     refresh.run();
+    // 标准模式搜索框位于 ListView Header 内，输入时不可调用 setSelection(0) 以免丢焦点收起键盘
+    Runnable searchRefresh = simple ? () -> { adapter.rebuild(); listView.setSelection(0); } : rebuildOnly;
     final Runnable[] pendingSearch = new Runnable[1];
     search.addTextChangedListener(
         new TextWatcher() {
@@ -1004,9 +1112,10 @@ public class Main extends Activity {
           public void afterTextChanged(Editable s) {
             query = s.toString();
             syncClear.run();
+            syncSearchIcon.run();
             if (pendingSearch[0] != null) search.removeCallbacks(pendingSearch[0]);
-            if (query.isEmpty()) { pendingSearch[0] = null; refresh.run(); return; }
-            pendingSearch[0] = () -> { pendingSearch[0] = null; refresh.run(); };
+            if (query.isEmpty()) { pendingSearch[0] = null; searchRefresh.run(); return; }
+            pendingSearch[0] = () -> { pendingSearch[0] = null; searchRefresh.run(); };
             search.postDelayed(pendingSearch[0], 150);
           }
         });
@@ -1266,26 +1375,27 @@ public class Main extends Activity {
     hero.setBackground(theme.heroCardDrawable(dp(12)));
     theme.applyShadow(hero, dp(2));
     hero.setMinimumHeight(dp(42));
-    pad(hero, 10, 7);
+    pad(hero, 8, 6);
     FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(-1, -2);
-    hlp.bottomMargin = dp(8);
+    hlp.bottomMargin = dp(6);
     slot.addView(hero, hlp);
     if (!r.images.isEmpty() || BuiltinRecipes.coverAsset(r) != null) {
       FrameLayout thumb = photo(hero, r, finishedPhoto(r), 40, 30, 7);
       if (theme.framedCard) thumb.setForeground(theme.shape(Color.TRANSPARENT, dp(7), theme.border, dp(1)));
-      hero.addView(new Space(this), dp(8), 1);
+      hero.addView(new Space(this), dp(6), 1);
     }
     TextView badge = label(hero, "✦ 灵感", 11, theme.accent);
     badge.setTypeface(Typeface.DEFAULT_BOLD); badge.setSingleLine();
     badge.setBackground(theme.shape(Theme.withAlpha(theme.surface, theme.dark ? 0x30 : 0xB8), dp(8), 0, 0));
     pad(badge, 6, 2);
-    hero.addView(new Space(this), dp(7), 1);
+    hero.addView(new Space(this), dp(6), 1);
     TextView nameView = label(hero, r.name(), 13, theme.ink);
     nameView.setTypeface(Typeface.DEFAULT_BOLD);
     nameView.setSingleLine(); nameView.setEllipsize(TextUtils.TruncateAt.END);
     grow(nameView);
-    hero.addView(new Space(this), dp(8), 1);
+    hero.addView(new Space(this), dp(6), 1);
     FrameLayout swap = new FrameLayout(this);
+    swap.setTag("hero_swap");
     swap.setBackground(theme.ripple(theme.dark ? Theme.withAlpha(Color.WHITE, 0x16) : theme.surface, dp(15), Theme.withAlpha(theme.border, theme.dark ? 0x80 : 0x60), dp(1)));
     theme.applyShadow(swap, dp(1));
     swap.setContentDescription("换一换");
@@ -1298,12 +1408,20 @@ public class Main extends Activity {
       if (slot.getChildCount() > 0) {
         View card = slot.getChildAt(0);
         card.setAlpha(0.55f); card.animate().alpha(1f).setDuration(160).start();
-        if (card instanceof ViewGroup && ((ViewGroup) card).getChildCount() > 0) {
-          View btn = ((ViewGroup) card).getChildAt(((ViewGroup) card).getChildCount() - 1);
-          btn.setRotation(-180f); btn.animate().rotation(0f).setDuration(240).start();
-        }
+        View btn = card.findViewWithTag("hero_swap");
+        if (btn != null) { btn.setRotation(-180f); btn.animate().rotation(0f).setDuration(240).start(); }
       }
     });
+    hero.addView(new Space(this), dp(6), 1);
+    TextView planBtn = label(hero, "✦ 配一桌", 12, theme.warmInk);
+    planBtn.setSingleLine(); planBtn.setGravity(Gravity.CENTER);
+    planBtn.setLineSpacing(0, 1); planBtn.setIncludeFontPadding(false);
+    planBtn.setTypeface(Typeface.DEFAULT_BOLD);
+    planBtn.setMinHeight(dp(30));
+    planBtn.setBackground(theme.tactileRipple(theme.warmSoft, dp(15)));
+    pad(planBtn, 9, 0);
+    theme.applyShadow(planBtn, dp(1));
+    planBtn.setOnClickListener(v -> autoMenuDialog(this::home));
     hero.setOnClickListener(v -> detail(r));
   }
 
@@ -1454,7 +1572,9 @@ public class Main extends Activity {
     void rebuild() {
       rows.clear(); heroWrap.removeAllViews(); heroRefresh[0] = null; emptyBox.removeAllViews();
       if (!store.isReady() && book.isEmpty()) {
-        lv.setVisibility(View.GONE); emptyScroll.setVisibility(View.VISIBLE); gap(emptyBox, 48);
+        if (emptyScroll != null) { lv.setVisibility(View.GONE); emptyScroll.setVisibility(View.VISIBLE); }
+        else { lv.setVisibility(View.VISIBLE); emptyBox.setPadding(dp(12), 0, dp(12), dp(24)); }
+        gap(emptyBox, 48);
         label(emptyBox, "正在加载菜谱…", 16, theme.muted).setGravity(Gravity.CENTER);
         notifyDataSetChanged(); return;
       }
@@ -1508,8 +1628,13 @@ public class Main extends Activity {
         if (useFridge) cards.sort((a, b) -> Integer.compare(b.hitCount, a.hitCount));
       }
       for (int i = 0; i < cards.size(); i += 2) rows.add(new HomeCard[] {cards.get(i), i + 1 < cards.size() ? cards.get(i + 1) : null});
-      lv.setVisibility(rows.isEmpty() ? View.GONE : View.VISIBLE);
-      emptyScroll.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
+      if (emptyScroll != null) {
+        lv.setVisibility(rows.isEmpty() ? View.GONE : View.VISIBLE);
+        emptyScroll.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
+      } else {
+        lv.setVisibility(View.VISIBLE);
+        emptyBox.setPadding(rows.isEmpty() ? dp(12) : 0, 0, rows.isEmpty() ? dp(12) : 0, rows.isEmpty() ? dp(24) : 0);
+      }
       if (rows.isEmpty()) {
         gap(emptyBox, 38);
         boolean fridgeEmpty = !homeTips && homeFridge && total > 0;
@@ -3381,7 +3506,16 @@ public class Main extends Activity {
 
   void instructions(LinearLayout list, List<String[]> steps) {
     int i = 1;
+    boolean first = true;
     for (String[] step : steps) {
+      if (!TextUtils.isEmpty(step[0]) && TextUtils.isEmpty(step[1])) {
+        if (!first) gap(list, 6);
+        sectionHeading(list, step[0]);
+        gap(list, 6);
+        first = false;
+        continue;
+      }
+      first = false;
       LinearLayout row = box(card(list), true);
       row.setGravity(Gravity.TOP);
       TextView number = label(row, String.valueOf(i++), 16, theme.onAccent);
@@ -3771,13 +3905,18 @@ public class Main extends Activity {
       gap(list, 8);
       label(list, "暂无" + title + "，可点击上方添加。", 14, theme.muted);
     }
+    int stepNum = 0;
     for (int i = 0; i < rows.size(); i++) {
       int n = i;
       String[] row = rows.get(i);
       LinearLayout line = box(list, true);
       line.setGravity(Gravity.CENTER_VERTICAL);
-      String text = food ? row[1] + "  " + row[2] : (row[0] + " " + row[1]).trim();
-      TextView item = label(line, (i + 1) + ". " + text, simple ? 17 : 15, theme.ink);
+      boolean stage = !food && !TextUtils.isEmpty(row[0]) && TextUtils.isEmpty(row[1]);
+      String labelText = food ? (i + 1) + ". " + row[1] + "  " + row[2]
+          : stage ? "【阶段】" + row[0]
+          : ++stepNum + ". " + (row[0] + " " + row[1]).trim();
+      TextView item = label(line, labelText, simple ? 17 : 15, stage ? theme.accent : theme.ink);
+      if (stage) item.setTypeface(Typeface.DEFAULT_BOLD);
       grow(item);
       pad(item, 4, 10);
       item.setOnClickListener(v -> editRow(food, rows, n, edited, sample));
@@ -6700,7 +6839,11 @@ public class Main extends Activity {
       tab.setLineSpacing(0, 1); tab.setIncludeFontPadding(false);
       tab.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
       tab.setMinHeight(dp(compact ? 30 : (forSimple ? 42 : 34)));
-      if (compact) { tab.setMinWidth(dp(64)); pad(tab, 12, 0); }
+      if (compact) {
+        boolean narrow = getResources().getConfiguration().screenWidthDp < 400;
+        tab.setMinWidth(dp(narrow ? 46 : 64));
+        pad(tab, narrow ? 7 : 12, 0);
+      }
       if (on) {
         android.graphics.drawable.Drawable face = theme.tactileCardDrawable(dp(tabR), theme.dark ? dp(1) : 0, dp(2));
         int press = theme.dark ? 0x26ffffff : Theme.withAlpha(theme.ink, 0x12);

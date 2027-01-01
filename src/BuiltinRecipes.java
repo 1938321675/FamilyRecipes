@@ -54,6 +54,24 @@ final class BuiltinRecipes {
     return new String(Import.read(assets.open("builtin-" + name), 16 * 1024 * 1024), "UTF-8");
   }
 
+  static void parseBuiltinSteps(JSONArray steps, List<String[]> actions, StringBuilder text) {
+    int n = 0;
+    for (int j = 0; j < steps.length(); j++) {
+      Object entry = steps.opt(j);
+      if (entry instanceof JSONObject) {
+        String sec = ((JSONObject) entry).optString("section", "").trim();
+        if (sec.isEmpty()) continue;
+        actions.add(new String[] {sec, ""});
+        text.append("\n\n【").append(sec).append('】');
+      } else if (entry instanceof String) {
+        String step = ((String) entry).trim();
+        if (step.isEmpty()) continue;
+        actions.add(new String[] {"", step});
+        text.append('\n').append(++n).append(". ").append(step);
+      }
+    }
+  }
+
   static void append(AssetManager assets, File root, List<Recipe> book, Set<String> occupied) {
     initCovers(assets);
     try {
@@ -80,11 +98,7 @@ final class BuiltinRecipes {
           text.append('\n').append(name).append(' ').append(amount);
         }
         text.append("\n\n做法：");
-        for (int j = 0; j < steps.length(); j++) {
-          String step = steps.getString(j);
-          actions.add(new String[] {"", step});
-          text.append('\n').append(j + 1).append(". ").append(step);
-        }
+        parseBuiltinSteps(steps, actions, text);
         String tips = item.optString("tips");
         if (!tips.isEmpty()) text.append(Recipe.TIPS_HEADER).append(tips);
         r.text = text.toString();

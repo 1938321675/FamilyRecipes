@@ -312,6 +312,7 @@ public class RegressionCheck {
     checkFoodModelAndLearning(args.length > 1 ? Paths.get(args[1]) : null);
     checkCloudAndAuth();
     checkImportResilience();
+    checkBuiltinSections();
     System.out.printf("REGRESSION RESULT: PASS=%d FAIL=%d%n", passed, failed);
     if (failed > 0) System.exit(1);
   }
@@ -1022,5 +1023,43 @@ public class RegressionCheck {
     loginWall.id = "xhs:65abcdef1234567890abcdef";
     expectIoMessage(() -> loginWall.parsePage("<html><title>登录 - 小红书</title><body>请先登录后查看完整内容</body></html>"),
         "登录", "登录墙页面抛出可读中文提示");
+  }
+
+  static void checkBuiltinSections() throws Exception {
+    JSONArray arr = new JSONArray()
+        .put(new JSONObject().put("section", "备菜"))
+        .put("洗菜切丁")
+        .put("")
+        .put(new JSONObject().put("section", "  "))
+        .put(123)
+        .put(new JSONObject().put("section", "炒制"))
+        .put("大火翻炒2分钟");
+    List<String[]> actions = new ArrayList<>();
+    StringBuilder text = new StringBuilder("\n\n做法：");
+    BuiltinRecipes.parseBuiltinSteps(arr, actions, text);
+    check(actions.size() == 4
+            && "备菜".equals(actions.get(0)[0]) && actions.get(0)[1].isEmpty()
+            && actions.get(1)[0].isEmpty() && "洗菜切丁".equals(actions.get(1)[1])
+            && "炒制".equals(actions.get(2)[0]) && actions.get(2)[1].isEmpty()
+            && actions.get(3)[0].isEmpty() && "大火翻炒2分钟".equals(actions.get(3)[1]),
+        "BuiltinRecipes.parseBuiltinSteps 混合阶段与步骤解析", "size=" + actions.size());
+    eq(text.toString(), "\n\n做法：\n\n【备菜】\n1. 洗菜切丁\n\n【炒制】\n2. 大火翻炒2分钟",
+        "BuiltinRecipes.parseBuiltinSteps 原文阶段格式与连续编号");
+
+    Import.Detail detail = new Import.Detail();
+    detail.manualSteps = true;
+    detail.steps.addAll(actions);
+    List<CookPlan.Step> cooked = CookPlan.parse("测试菜", "", "", detail);
+    check(cooked.size() == 2 && "洗菜切丁".equals(cooked.get(0).text) && "大火翻炒2分钟".equals(cooked.get(1).text),
+        "CookPlan.parse manualSteps 跳过纯阶段行", "size=" + cooked.size());
+
+    Import.Detail onlyStage = new Import.Detail();
+    onlyStage.manualSteps = true;
+    onlyStage.foods.add(new String[] {"", "青菜", "200克"});
+    onlyStage.steps.add(new String[] {"备菜", ""});
+    onlyStage.steps.add(new String[] {"炒制", ""});
+    List<CookPlan.Step> fallback = CookPlan.parse("测试菜", "", "", onlyStage);
+    check(fallback.size() == 1 && fallback.get(0).text.contains("请参照原菜谱补充做法"),
+        "CookPlan.parse 全阶段行安全兜底不崩溃", fallback.isEmpty() ? "empty" : fallback.get(0).text);
   }
 }

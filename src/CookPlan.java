@@ -118,7 +118,11 @@ final class CookPlan {
       // 手动步骤已按人数换算。逐行保留，即使没有可识别的动作词也不丢弃。
       steps = new ArrayList<>();
       for (String[] row : adjusted.steps) {
-        String line = (row[0] + " " + row[1]).trim();
+        if (row == null || row.length < 2) continue;
+        String head = row[0] == null ? "" : row[0].trim();
+        String body = row[1] == null ? "" : row[1].trim();
+        if (body.isEmpty()) continue;
+        String line = (head + " " + body).trim();
         int seconds = estimateSeconds(line);
         Step step = new Step(dish, line, (seconds + 59) / 60, false, true);
         step.seconds = seconds;
@@ -132,7 +136,7 @@ final class CookPlan {
         if (adjusted.counts != null) for (Step step : steps) step.text = adjusted.scaleStep(step.text);
       }
     }
-    if ((adjusted.counts == null && !adjusted.manualFoods && !adjusted.manualSteps)
+    if (steps.isEmpty() || (adjusted.counts == null && !adjusted.manualFoods && !adjusted.manualSteps)
         || (adjusted.foods.isEmpty() && adjusted.portion.isEmpty())) return steps;
     StringBuilder prep = new StringBuilder(adjusted.portion);
     for (String[] food : adjusted.foods) prep.append("  ").append(food[1]).append(food[2]);
@@ -151,7 +155,8 @@ final class CookPlan {
       if (row == null || row.length < 2) continue;
       String head = row[0] == null ? "" : row[0].trim();
       String body = row[1] == null ? "" : row[1].trim();
-      String line = head.isEmpty() ? body : body.isEmpty() ? head : head + "：" + body;
+      if (body.isEmpty()) continue;
+      String line = head.isEmpty() ? body : head + "：" + body;
       if (line.isEmpty() || Import.METHOD.matcher(line).matches() || Import.FOOD.matcher(line).matches()
           || Import.END.matcher(line).matches() || Import.EMOJI_LINE.matcher(line).matches()
           || line.matches(".*[？?].*")) continue;
