@@ -602,6 +602,19 @@ final class CookPlan {
     return pool.get(rng.nextInt(Math.max(1, Math.min(pool.size(), Math.min(5, (pool.size() + 1) / 2)))))[0];
   }
 
+  static List<String[]> autoMenuCandidates(Map<String, String[]> choices, Map<String, Recipe> recipes, long now) {
+    List<String[]> candidates = new ArrayList<>();
+    for (Map.Entry<String, String[]> e : choices.entrySet()) {
+      String key = e.getKey(); String[] item = e.getValue(); Recipe r = recipes.get(item[2]);
+      if (key.endsWith("#all") || r == null) continue;
+      boolean child = item.length > 3; String dish = child ? item[3] : item[0];
+      long last = r.lastCooked(child ? item[5] : "");
+      int est = estimateDishMinutes(dish, item[1], child ? "" : r.photoText());
+      candidates.add(new String[] {key, child ? Import.type(dish, item[1]) : r.type(dish), last > 0 && now - last < 259200000L ? "1" : "0", String.valueOf(est)});
+    }
+    return candidates;
+  }
+
   // candidates: {key, type, recentFlag("1"/"0"), estMinutes}；mode: 0 两菜一汤，1 三菜一汤，2 快手一人食
   static List<String> autoMenu(List<String[]> candidates, int mode, Random rng) {
     if (candidates == null || candidates.isEmpty()) return new ArrayList<>();

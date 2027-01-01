@@ -1515,14 +1515,14 @@ public class Main extends Activity {
       }
       return total;
     }
-    Set<String> fridge = fridgeOn ? loadFridge() : Collections.emptySet();
+    Set<String> fridge = fridgeOn ? Fridge.load(this) : Collections.emptySet();
     boolean useFridge = fridgeOn && !fridge.isEmpty();
     for (Recipe r : book) {
       if (r.isTip() || (!tag.isEmpty() && !Recipe.splitTags(r.tag).contains(tag))) continue;
       List<String[]> matched = matches(r, r.children(), q, homeType, favorites, source);
       if (sort == 2) matched.removeIf(d -> !CookPlan.isQuickDish(estMins(r, d)));
       if (!useFridge) total += matched.size();
-      else for (String[] d : matched) if (!matchFridge(fridge, store.ingredients(r, d)).isEmpty()) total++;
+      else for (String[] d : matched) if (!Fridge.match(fridge, store.ingredients(r, d)).isEmpty()) total++;
     }
     return total;
   }
@@ -1603,7 +1603,7 @@ public class Main extends Activity {
         gap(body, 14);
         label(body, "按冰箱做菜", 13, theme.muted).setTypeface(Typeface.DEFAULT_BOLD);
         gap(body, 6);
-        Set<String> fridge = loadFridge();
+        Set<String> fridge = Fridge.load(this);
         LinearLayout fCard = box(body, true);
         applySoftCard(fCard, 12, 1); pad(fCard, 11, 9);
         LinearLayout fInfo = box(fCard, false); grow(fInfo);
@@ -1613,9 +1613,9 @@ public class Main extends Activity {
         fToggle.setSingleLine(); pad(fToggle, 10, 5); fToggle.setMinHeight(dp(30)); fToggle.setGravity(Gravity.CENTER);
         homeFilterStyle(fToggle, tmpFridge[0]);
         fToggle.setOnClickListener(v -> {
-          if (!tmpFridge[0] && loadFridge().isEmpty()) {
-            fridgeDialog(() -> {
-              if (!loadFridge().isEmpty()) tmpFridge[0] = true;
+          if (!tmpFridge[0] && Fridge.load(this).isEmpty()) {
+            Fridge.showDialog(this, theme, () -> {
+              if (!Fridge.load(this).isEmpty()) tmpFridge[0] = true;
               redraw[0].run();
               if (homeFridge) { syncFilters.run(); refresh.run(); }
             });
@@ -1628,8 +1628,8 @@ public class Main extends Activity {
         TextView fMgr = label(fCard, fridge.isEmpty() ? "管理食材" : "冰箱(" + fridge.size() + ")", 12, theme.warmInk);
         fMgr.setSingleLine(); pad(fMgr, 9, 5); fMgr.setMinHeight(dp(30)); fMgr.setGravity(Gravity.CENTER);
         fMgr.setBackground(theme.ripple(Theme.withAlpha(theme.warm, theme.dark ? 0x26 : 0x16), dp(10), 0, 0));
-        fMgr.setOnClickListener(v -> fridgeDialog(() -> {
-          if (loadFridge().isEmpty()) tmpFridge[0] = false;
+        fMgr.setOnClickListener(v -> Fridge.showDialog(this, theme, () -> {
+          if (Fridge.load(this).isEmpty()) tmpFridge[0] = false;
           redraw[0].run();
           if (homeFridge) { syncFilters.run(); refresh.run(); }
         }));
@@ -1906,7 +1906,7 @@ public class Main extends Activity {
         }
       } else {
         for (Recipe r : book) if (!r.isTip()) total++;
-        Set<String> fridge = homeFridge ? loadFridge() : Collections.emptySet();
+        Set<String> fridge = homeFridge ? Fridge.load(Main.this) : Collections.emptySet();
         boolean useFridge = homeFridge && !fridge.isEmpty();
         if (!simple && theme.heroCard && q.isEmpty() && !favorites && !useFridge && homeType.equals("全部") && homeSource.equals("全部来源") && homeSort == 0 && homeTag.isEmpty() && total >= 2)
           renderHero(heroWrap, count, heroCandidates(), this::notifyDataSetChanged, heroRefresh);
@@ -1917,11 +1917,11 @@ public class Main extends Activity {
           List<String[]> ds = r.children(), matched = matches(r, ds, q, homeType, favorites);
           if (homeSort == 2) matched.removeIf(d -> !CookPlan.isQuickDish(estMins(r, d)));
           for (String[] dish : matched) {
-            List<String> hits = useFridge ? matchFridge(fridge, store.ingredients(r, dish)) : Collections.emptyList();
+            List<String> hits = useFridge ? Fridge.match(fridge, store.ingredients(r, dish)) : Collections.emptyList();
             if (useFridge && hits.isEmpty()) continue;
             boolean collection = dish == null && !ds.isEmpty();
             String display = dish == null ? r.name() : dish[0], type = dish == null ? r.type(display) : Import.type(display, dish[1]);
-            String sub = useFridge ? "已有：" + joinHits(hits) : theme.framedCard
+            String sub = useFridge ? "已有：" + Fridge.joinHits(hits) : theme.framedCard
                 ? (dish != null ? r.name() : (!r.tag.isEmpty() && !type.equals(r.tag) ? r.tag : ""))
                 : ((collection ? "合集 · " + ds.size() + " 道" : type) + (dish != null ? " · " + r.name() : !r.tag.isEmpty() && !type.equals(r.tag) ? "  " + r.tag : ""));
             if (!useFridge && homeSort == 1) { int cc = dish == null ? r.totalCookCount() : r.cookCount(dish[4]); if (cc > 0) sub = "已做 " + cc + " 次" + (sub.isEmpty() ? "" : " · " + sub); }
@@ -1950,7 +1950,7 @@ public class Main extends Activity {
             : total == 0 ? "在小红书复制分享文案，点右上角「＋」导入。也可以从系统分享面板发送给家常菜谱。"
             : fridgeEmpty ? "可补充冰箱食材，或关闭「看冰箱做菜」查看全部。" : "换个关键词，或查看全部菜谱。", 16, theme.muted);
         if (simple && total == 0) action(emptyBox, "导入菜谱", true, Main.this::addPage);
-        if (fridgeEmpty) { gap(emptyBox, 6); action(emptyBox, "管理冰箱食材", true, () -> fridgeDialog(Main.this::home)); }
+        if (fridgeEmpty) { gap(emptyBox, 6); action(emptyBox, "管理冰箱食材", true, () -> Fridge.showDialog(Main.this, theme, Main.this::home)); }
         if (!simple && total > 0) action(emptyBox, "清除筛选", false, () -> {
           query = ""; favorites = false; homeTag = ""; homeFridge = false;
           homeScrollPos = homeScrollTop = 0;
@@ -2825,17 +2825,7 @@ public class Main extends Activity {
   private void autoMenuDialog(Runnable prev) { autoMenuDialog(activePickMeal(), prev); }
 
   private void autoMenuDialog(int meal, Runnable prev) {
-    Map<String, Recipe> recipes = recipesById();
-    List<String[]> candidates = new ArrayList<>();
-    long now = System.currentTimeMillis();
-    for (Map.Entry<String, String[]> e : choices().entrySet()) {
-      String key = e.getKey(); String[] item = e.getValue(); Recipe r = recipes.get(item[2]);
-      if (key.endsWith("#all") || r == null) continue;
-      boolean child = item.length > 3; String dish = child ? item[3] : item[0];
-      long last = r.lastCooked(child ? item[5] : "");
-      int est = CookPlan.estimateDishMinutes(dish, item[1], child ? "" : r.photoText());
-      candidates.add(new String[] {key, child ? Import.type(dish, item[1]) : r.type(dish), last > 0 && now - last < 259200000L ? "1" : "0", String.valueOf(est)});
-    }
+    List<String[]> candidates = CookPlan.autoMenuCandidates(choices(), recipesById(), System.currentTimeMillis());
     if (candidates.isEmpty()) { say("先添加几道菜谱再来配一桌吧"); return; }
     theme.dialog(this).setTitle("帮我配一桌 · " + mealName(meal)).setItems(new String[] {"两菜一汤（荤素均衡）", "三菜一汤（丰盛一桌）", "快手一人食（少油快炒）"}, (d, which) -> {
       List<String> selected = CookPlan.autoMenu(candidates, which, new Random());
@@ -8486,7 +8476,7 @@ public class Main extends Activity {
     scopeWrap.setPadding(0, dp(2), 0, dp(4));
     final LinkedHashMap<String, String[]> all = choices();
     final Map<String, Recipe> recipes = recipesById();
-    final Set<String> fridge = simple ? Collections.emptySet() : loadFridge();
+    final Set<String> fridge = simple ? Collections.emptySet() : Fridge.load(this);
     final int[] selected = {0};
     final List<BuyItem>[] itemsRef = new List[] {new ArrayList<>()};
     final Map<String, List<String>>[] sourcesRef = new Map[] {new HashMap<>()};
@@ -8514,7 +8504,7 @@ public class Main extends Activity {
       TextView fridgeBtn = label(status, fridge.isEmpty() ? "冰箱" : "冰箱(" + fridge.size() + ")", Theme.META_SP, theme.warmInk);
       fridgeBtn.setBackground(theme.ripple(theme.warmSoft, dp(12), theme.border, dp(1)));
       pad(fridgeBtn, 9, 4);
-      fridgeBtn.setOnClickListener(v -> fridgeDialog(() -> shoppingPage(scope)));
+      fridgeBtn.setOnClickListener(v -> Fridge.showDialog(this, theme, () -> shoppingPage(scope)));
       status.addView(new Space(this), dp(8), 1);
       TextView menu = label(status, "今日菜单  ›", Theme.META_SP, theme.accent);
       pad(menu, 2, 6);
@@ -8593,7 +8583,7 @@ public class Main extends Activity {
             break;
           }
           BuyItem bi = visible.get(i++);
-          LinearLayout food = grocery(row, bi, done, !done && inFridge(fridge, bi.name), refreshData[0]);
+          LinearLayout food = grocery(row, bi, done, !done && Fridge.contains(fridge, bi.name), refreshData[0]);
           if (!simple || bi.manual) food.setOnLongClickListener(v -> {
             if (reviewOldPlan()) return true;
             List<String> fromList = sourcesRef[0].getOrDefault(bi.name, Collections.emptyList());
@@ -8698,7 +8688,7 @@ public class Main extends Activity {
       } else if (selected[0] == 0) {
         List<BuyItem> mainItems = new ArrayList<>(), seasItems = new ArrayList<>(), fridgeItems = new ArrayList<>();
         for (BuyItem bi : visible) {
-          if (inFridge(fridge, bi.name)) fridgeItems.add(bi);
+          if (Fridge.contains(fridge, bi.name)) fridgeItems.add(bi);
           if (group(bi.name) == 3) seasItems.add(bi);
           else mainItems.add(bi);
         }
@@ -8821,76 +8811,6 @@ public class Main extends Activity {
       cm.setPrimaryClip(ClipData.newPlainText("买菜清单", sb.toString()));
       say("已复制 " + n + " 项" + mealName(scope) + "未买食材，可直接发到微信");
     });
-  }
-
-  // ===== 冰箱 / 常备食材库 =====
-  private static final String[] QUICK_FRIDGE = {"鸡蛋", "番茄", "土豆", "青椒", "豆腐", "五花肉", "鸡胸肉", "牛肉", "大虾", "葱", "姜", "蒜"};
-
-  private static String normFood(String s) {
-    String c = Shopping.canonicalName(s == null ? "" : s.trim());
-    return "西红柿".equals(c) ? "番茄" : "马铃薯".equals(c) ? "土豆" : c;
-  }
-
-  private Set<String> loadFridge() {
-    LinkedHashSet<String> out = new LinkedHashSet<>();
-    for (String s : getPreferences(MODE_PRIVATE).getString("fridge_items", "").split("\\n")) { String c = normFood(s); if (!c.isEmpty()) out.add(c); }
-    return out;
-  }
-
-  private void saveFridge(Collection<String> items) { getPreferences(MODE_PRIVATE).edit().putString("fridge_items", TextUtils.join("\n", items)).apply(); }
-
-  private static boolean inFridge(Set<String> fridge, String food) {
-    if (fridge.isEmpty()) return false;
-    String n = normFood(food);
-    if (n.isEmpty()) return false;
-    if (fridge.contains(n)) return true;
-    if (n.length() >= 2) for (String f : fridge) if (f.length() >= 2 && (f.contains(n) || n.contains(f))) return true;
-    return false;
-  }
-
-  private static List<String> matchFridge(Set<String> fridge, Set<String> foods) {
-    List<String> hits = new ArrayList<>(); for (String f : foods) if (inFridge(fridge, f)) hits.add(f); return hits;
-  }
-
-  private static String joinHits(List<String> hits) {
-    StringBuilder sb = new StringBuilder();
-    for (int i = 0; i < Math.min(3, hits.size()); i++) { if (i > 0) sb.append('、'); sb.append(hits.get(i)); }
-    return hits.size() > 3 ? sb.append("等").append(hits.size()).append("种").toString() : sb.toString();
-  }
-
-  private void fridgeDialog(Runnable after) {
-    LinkedHashSet<String> cur = new LinkedHashSet<>(loadFridge());
-    ScrollView scroll = new ScrollView(this); LinearLayout box = box(null, false); pad(box, 16, 10); scroll.addView(box);
-    LinearLayout addRow = box(box, true);
-    EditText input = input(addRow, "输入家里食材，逗号或空格分隔", "", false); grow(input);
-    LinearLayout curWrap = box(null, false), quickWrap = box(null, false);
-    Runnable[] redraw = new Runnable[1];
-    Runnable addAct = () -> {
-      for (String p : input.getText().toString().trim().split("[,，、;；\\s\\n]+")) { String c = normFood(p); if (!c.isEmpty()) cur.add(c); }
-      input.setText(""); redraw[0].run();
-    };
-    TextView addBtn = action(addRow, "添加", true, addAct); addBtn.setMinHeight(dp(38)); pad(addBtn, 12, 4);
-    gap(box, 8); label(box, "当前冰箱（点击移出）", 13, theme.muted); gap(box, 4); box.addView(curWrap, -1, -2);
-    gap(box, 10); label(box, "常见食材快捷勾选", 13, theme.muted); gap(box, 4); box.addView(quickWrap, -1, -2);
-    java.util.function.BiConsumer<LinearLayout, Collection<String>> fill = (host, list) -> {
-      host.removeAllViews(); LinearLayout row = null; int n = 0;
-      for (String it : list) {
-        if (row == null || n++ % 4 == 0) { row = box(host, true); row.setPadding(0, 0, 0, dp(6)); }
-        boolean on = cur.contains(it);
-        TextView chip = label(row, host == curWrap ? it + " ×" : it, 13, on ? theme.accent : theme.body);
-        chip.setSingleLine(); pad(chip, 9, 4);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.rightMargin = dp(6); chip.setLayoutParams(lp);
-        chipStyle(chip, on);
-        chip.setOnClickListener(v -> { if (!cur.remove(it)) cur.add(it); redraw[0].run(); });
-      }
-      if (host == curWrap && cur.isEmpty()) label(host, "暂未添加食材", 13, theme.muted);
-    };
-    redraw[0] = () -> { fill.accept(curWrap, new ArrayList<>(cur)); fill.accept(quickWrap, Arrays.asList(QUICK_FRIDGE)); };
-    redraw[0].run();
-    theme.dialog(this).setTitle("冰箱常备食材").setView(scroll)
-        .setNeutralButton("清空", (d, w) -> { saveFridge(Collections.emptyList()); if (after != null) after.run(); })
-        .setNegativeButton("取消", null)
-        .setPositiveButton("保存", (d, w) -> { addAct.run(); saveFridge(cur); if (after != null) after.run(); }).show();
   }
 
   // ===== 今日菜单轻量口令分享 =====
