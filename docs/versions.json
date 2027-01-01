@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 74,
-    "versionName": "0.10.1",
+    "versionCode": 75,
+    "versionName": "0.10.2",
     "date": "2027-01-01",
-    "notes": "简洁模式的菜单、买菜和做菜主要字号与完整模式统一，食材和步骤排版更紧凑，保留单列清单和大点击区域。",
-    "size": 10780030,
-    "sha256": "3179cbb88ac3ac592fc12736fcb1ea7dd953ada975e154a5652e671b45c517b7",
+    "notes": "优化图文菜谱导入，支持识别白字拼图中的分栏步骤，结合正文整理做法、食材和小贴士，减少步骤遗漏和重复。",
+    "size": 10796413,
+    "sha256": "beb9baef8a7dff98b37ffffdee49e30a5d52d4e6042a167a3e74723bcb789a9d",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.1/FamilyRecipes-0.10.1.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.2/FamilyRecipes-0.10.2.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 74,
+      "versionName": "0.10.1",
+      "date": "2027-01-01",
+      "notes": "简洁模式的菜单、买菜和做菜主要字号与完整模式统一，食材和步骤排版更紧凑，保留单列清单和大点击区域。",
+      "size": 10780030,
+      "sha256": "3179cbb88ac3ac592fc12736fcb1ea7dd953ada975e154a5652e671b45c517b7",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.1/FamilyRecipes-0.10.1.apk"
+      ]
+    },
     {
       "versionCode": 73,
       "versionName": "0.10.0",
