@@ -619,21 +619,28 @@ public class Main extends Activity {
   private void homeTypeStyle(TextView v, boolean on) {
     v.setSelected(on); v.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
     v.setTextColor(on ? theme.accent : theme.body);
-    v.setBackground(theme.ripple(on ? (theme.dark ? Theme.withAlpha(theme.accent, 0x2c) : theme.accentSoft) : softFill(), dp(16), 0, 0));
+    v.setBackground(theme.ripple(on ? (theme.dark ? Theme.withAlpha(theme.accent, 0x2c) : theme.accentSoft) : Color.TRANSPARENT, dp(16), 0, 0));
   }
 
   private void homeTypeBar(LinearLayout parent, List<String> base, String first, String selected, java.util.function.Consumer<String> change) {
     HorizontalScrollView scroll = new HorizontalScrollView(this);
-    scroll.setHorizontalScrollBarEnabled(false); parent.addView(scroll, -1, -2);
+    scroll.setHorizontalScrollBarEnabled(false);
+    scroll.setHorizontalFadingEdgeEnabled(true); scroll.setFadingEdgeLength(dp(18));
+    parent.addView(scroll, -1, -2);
     LinearLayout row = box(null, true);
     row.setPadding(dp(2), dp(3), dp(2), dp(4));
     scroll.addView(row);
+    boolean tight = getResources().getConfiguration().screenWidthDp < 395;
+    int px = tight ? 6 : 8, gap = tight ? 2 : 4;
     List<String> types = new ArrayList<>(base); types.add(0, first);
-    for (String type : types) {
+    for (int idx = 0; idx < types.size(); idx++) {
+      String type = types.get(idx);
       TextView b = label(row, type, 13, theme.body);
       b.setGravity(Gravity.CENTER); b.setSingleLine();
-      pad(b, 10, 4); b.setMinHeight(dp(30));
-      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.rightMargin = dp(5); b.setLayoutParams(lp);
+      pad(b, px, 4); b.setMinHeight(dp(30));
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+      if (idx < types.size() - 1) lp.rightMargin = dp(gap);
+      b.setLayoutParams(lp);
       b.setOnClickListener(x -> { for (int i = 0; i < row.getChildCount(); i++) homeTypeStyle((TextView) row.getChildAt(i), row.getChildAt(i) == x); change.accept(type); });
       homeTypeStyle(b, type.equals(selected));
       if (b.isSelected()) scroll.post(() -> scroll.scrollTo(b.getLeft() - scroll.getWidth() / 2, 0));
@@ -1151,9 +1158,9 @@ public class Main extends Activity {
     nameView.setSingleLine(); nameView.setEllipsize(TextUtils.TruncateAt.END);
     grow(nameView);
     hero.addView(new Space(this), dp(6), 1);
-    TextView swap = label(hero, "换 ↻", 11, theme.body);
+    TextView swap = label(hero, "换一换", 11, theme.body);
     swap.setSingleLine(); swap.setGravity(Gravity.CENTER);
-    swap.setBackground(theme.ripple(Color.TRANSPARENT, dp(12), theme.border, dp(1))); pad(swap, 7, 3);
+    swap.setBackground(theme.ripple(Color.TRANSPARENT, dp(12), theme.border, dp(1))); pad(swap, 8, 3);
     swap.setOnClickListener(v -> {
       v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
       heroIndex = (heroIndex + 1) % candidates.size();
