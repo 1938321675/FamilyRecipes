@@ -169,12 +169,29 @@ final class UiKit {
   }
 
   static void settingsRow(Theme theme, LinearLayout group, String title, String desc, Runnable click) {
+    settingsRow(theme, group, title, desc, null, click);
+  }
+
+  static void settingsRow(Theme theme, LinearLayout group, String title, String desc, Integer dotColor, Runnable click) {
     Context c = group.getContext(); LinearLayout row = box(c, group, true); pad(row, 4, 12);
     row.setBackground(theme.ripple(Color.TRANSPARENT, dp(c, 14), 0, 0));
     pressFeedback(row, 0.985f);
     LinearLayout text = box(c, row, false); grow(text);
     label(text, title, 16, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
-    label(text, desc, 13, theme.muted); label(row, "  ›", 20, theme.muted);
+    label(text, desc, 13, theme.muted);
+    if (dotColor != null) {
+      View dot = new View(c);
+      GradientDrawable circle = new GradientDrawable();
+      circle.setShape(GradientDrawable.OVAL);
+      circle.setColor(dotColor);
+      circle.setStroke(dp(c, 1), theme.border);
+      dot.setBackground(circle);
+      LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(c, 14), dp(c, 14));
+      dlp.leftMargin = dp(c, 8);
+      dlp.rightMargin = dp(c, 2);
+      row.addView(dot, dlp);
+    }
+    label(row, "  ›", 20, theme.muted);
     row.setOnClickListener(v -> click.run());
   }
 

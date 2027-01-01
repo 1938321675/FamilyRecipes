@@ -5015,7 +5015,8 @@ public class Main extends Activity {
     theme = next;
     theme.save(this);
     UiKit.applyWindow(getWindow(), theme);
-    settingsPage();
+    skipNextAnim = true;
+    appearancePage();
   }
 
   private LinearLayout themeCard(LinearLayout row, Theme t) {
@@ -5024,6 +5025,10 @@ public class Main extends Activity {
 
   private void settingsRow(LinearLayout group, String title, String desc, Runnable click) {
     UiKit.settingsRow(theme, group, title, desc, click);
+  }
+
+  private void settingsRow(LinearLayout group, String title, String desc, Integer dotColor, Runnable click) {
+    UiKit.settingsRow(theme, group, title, desc, dotColor, click);
   }
 
   private String versionName() {
@@ -5916,87 +5921,126 @@ public class Main extends Activity {
     toggle.setOnCheckedChangeListener((b, on) -> cp.edit().putBoolean(CookAssistant.KEY_VOL_NAV, on).apply());
   }
 
+  private void settingsGroupTitle(String title, String tip) {
+    LinearLayout head = box(page, true);
+    pad(head, 4, 0);
+    TextView h = label(head, title, 13, theme.muted);
+    h.setTypeface(Typeface.DEFAULT_BOLD);
+    if (tip != null) {
+      grow(h);
+      label(head, tip, 12, theme.muted);
+    }
+    gap(page, 6);
+  }
+
+  private LinearLayout settingsCard() {
+    LinearLayout group = card(page);
+    pad(group, 12, 4);
+    return group;
+  }
+
+  private void settingsDivider(LinearLayout group) {
+    if (group.getChildCount() == 0) return;
+    View rule = new View(this);
+    rule.setBackgroundColor(theme.divider);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(1));
+    lp.leftMargin = lp.rightMargin = dp(4);
+    group.addView(rule, lp);
+  }
+
+  private void appearancePage() {
+    screen(this::settingsPage);
+    bar("外观与显示", this::settingsPage);
+    settingsGroupTitle("外观主题", "点击即时生效");
+    for (int i = 0; i < Theme.ALL.length; i += 2) {
+      LinearLayout row = box(page, true);
+      noClip(row);
+      themeCard(row, Theme.ALL[i]);
+      row.addView(new Space(this), dp(10), 1);
+      if (i + 1 < Theme.ALL.length) themeCard(row, Theme.ALL[i + 1]);
+      else row.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
+      gap(page, 10);
+    }
+    gap(page, 6);
+    settingsGroupTitle("界面立体感", null);
+    LinearLayout depthCard = card(page);
+    noClip(depthCard);
+    LinearLayout depthWrap = box(depthCard, false);
+    noClip(depthWrap);
+    renderMealSwitch(depthWrap, Theme.DEPTH_NAMES, Theme.depthLevel, null, false, chosen -> {
+      if (chosen == Theme.depthLevel) return;
+      Theme.saveDepth(this, chosen);
+      skipNextAnim = true;
+      appearancePage();
+    });
+    gap(depthCard, 8);
+    label(depthCard, "调整卡片与按钮的阴影层次，点击即时生效", 13, theme.muted);
+  }
+
   private void settingsPage() {
     screen(this::home);
     clipboardPage = true;
     updater.promptPending();
     refreshBackupUi = this::settingsPage;
     bar("设置", this::home);
-    LinearLayout modes = card(page);
-    label(modes, "使用模式", 18, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
-    gap(modes, 8);
-    LinearLayout rowModes = box(modes, true);
-    for (boolean basic : new boolean[]{true, false}) {
-      if (!basic) rowModes.addView(new Space(this), dp(10), 1);
-      TextView choice = action(rowModes, basic ? "简洁模式" : "完整模式", simple == basic, () -> {
-        if (simple == basic) return;
-        simple = basic;
-        syncOfficialTarget();
-        getPreferences(MODE_PRIVATE).edit().putBoolean("simple_mode", simple).apply();
-        homeTips = favorites = homeFridge = false;
-        homeTag = query = "";
-        homeType = homeTipType = "全部"; homeSource = "全部来源";
-        homeSort = 0; homeScrollPos = homeScrollTop = 0;
-        settingsPage();
-      });
-      choice.setSelected(simple == basic);
-      grow(choice);
-    }
-    gap(modes, 8);
-    label(modes, simple ? "只显示日常选菜、买菜和做菜功能。切换模式不会删除数据。"
-        : "显示全部功能，包括技巧、冰箱和学习中心。", 14, theme.muted);
     addBackupRemindCard(this::settingsPage);
-    if (!simple) {
-      LinearLayout head = box(page, true);
-      TextView themeHeading = label(head, "外观主题", 18, theme.ink);
-      themeHeading.setTypeface(Typeface.DEFAULT_BOLD);
-      grow(themeHeading);
-      label(head, "点击即时生效", 13, theme.muted);
-      gap(page, 10);
-      for (int i = 0; i < Theme.ALL.length; i += 2) {
-        LinearLayout row = box(page, true);
-        themeCard(row, Theme.ALL[i]);
-        row.addView(new Space(this), dp(10), 1);
-        if (i + 1 < Theme.ALL.length) themeCard(row, Theme.ALL[i + 1]);
-        else row.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
-        gap(page, 10);
-      }
-      gap(page, 10);
-    }
-    LinearLayout depthHead = box(page, true);
-    TextView depthHeading = label(depthHead, "界面立体感", 18, theme.ink);
-    depthHeading.setTypeface(Typeface.DEFAULT_BOLD);
-    grow(depthHeading);
-    label(depthHead, Theme.DEPTH_NAMES[Theme.depthLevel], 13, theme.muted);
-    gap(page, 8);
-    LinearLayout depthWrap = box(page, false);
-    noClip(depthWrap);
-    renderMealSwitch(depthWrap, Theme.DEPTH_NAMES, Theme.depthLevel, null, false, chosen -> {
-      if (chosen == Theme.depthLevel) return;
-      Theme.saveDepth(this, chosen);
+    settingsGroupTitle("使用模式", null);
+    LinearLayout modes = card(page);
+    noClip(modes);
+    LinearLayout modeWrap = box(modes, false);
+    noClip(modeWrap);
+    renderMealSwitch(modeWrap, new String[]{"简洁模式", "完整模式"}, simple ? 0 : 1, null, simple, chosen -> {
+      boolean basic = chosen == 0;
+      if (simple == basic) return;
+      simple = basic;
+      syncOfficialTarget();
+      getPreferences(MODE_PRIVATE).edit().putBoolean("simple_mode", simple).apply();
+      homeTips = favorites = homeFridge = false;
+      homeTag = query = "";
+      homeType = homeTipType = "全部"; homeSource = "全部来源";
+      homeSort = 0; homeScrollPos = homeScrollTop = 0;
+      skipNextAnim = true;
       settingsPage();
     });
-    gap(page, 14);
-    label(page, "功能与数据", 18, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
-    gap(page, 8);
-    LinearLayout group = card(page);
-    pad(group, 12, 4);
-    settingsRow(group, "帮助与指引", "重播新手指引、查看使用帮助", this::helpPage);
-    clipboardSetting(group);
+    gap(modes, 8);
+    label(modes, simple ? "只显示日常选菜、买菜和做菜功能。切换模式不会删除数据。"
+        : "显示全部功能，包括技巧、冰箱和学习中心。", 13, theme.muted);
     if (!simple) {
-      volumeNavSetting(group);
-      settingsRow(group, "视频导入设置", "Wi-Fi 下载、原视频保留与字幕识别", this::videoSettings);
-      View rule = new View(this);
-      rule.setBackgroundColor(theme.divider);
-      group.addView(rule, -1, dp(1));
-      settingsRow(group, "学习中心", "查看纠错样本、建议使用情况与撤销学习", this::learningCenter);
+      gap(page, 6);
+      settingsGroupTitle("界面外观", null);
+      LinearLayout lookGroup = settingsCard();
+      settingsRow(lookGroup, "主题与立体感", theme.name + " · " + Theme.DEPTH_NAMES[Theme.depthLevel],
+          theme.accent, this::appearancePage);
     }
-    settingsRow(group, "备份与恢复", backupStatus(), this::backupPage);
-    settingsRow(group, "内置菜谱来源与许可", "HowToCook", this::builtinNotice);
+    gap(page, 6);
+    settingsGroupTitle("导入与做菜", null);
+    LinearLayout cookGroup = settingsCard();
+    clipboardSetting(cookGroup);
+    if (!simple) {
+      settingsDivider(cookGroup);
+      volumeNavSetting(cookGroup);
+      settingsDivider(cookGroup);
+      settingsRow(cookGroup, "视频导入设置", "Wi-Fi 下载、原视频保留与字幕识别", this::videoSettings);
+    }
+    gap(page, 6);
+    settingsGroupTitle(simple ? "数据备份" : "数据与学习", null);
+    LinearLayout dataGroup = settingsCard();
+    settingsRow(dataGroup, "备份与恢复", backupStatus(), this::backupPage);
+    if (!simple) {
+      settingsDivider(dataGroup);
+      settingsRow(dataGroup, "学习中心", "查看纠错样本、建议使用情况与撤销学习", this::learningCenter);
+    }
+    gap(page, 6);
+    settingsGroupTitle("帮助与关于", null);
+    LinearLayout aboutGroup = settingsCard();
+    settingsRow(aboutGroup, "帮助与指引", "重播新手指引、查看使用帮助", this::helpPage);
+    settingsDivider(aboutGroup);
     String ver = versionName();
-    settingsRow(group, "检查更新", (ver.isEmpty() ? "" : "当前版本 v" + ver + " · ") + "联网检查新版", updater::checkManual);
-    gap(page, 22);
-    TextView foot = label(page, "家常菜谱" + (ver.isEmpty() ? "" : "  v" + ver), 13, theme.muted);
+    settingsRow(aboutGroup, "检查更新", (ver.isEmpty() ? "" : "当前版本 v" + ver + " · ") + "联网检查新版", updater::checkManual);
+    settingsDivider(aboutGroup);
+    settingsRow(aboutGroup, "内置菜谱来源与许可", "HowToCook", this::builtinNotice);
+    gap(page, 20);
+    TextView foot = label(page, "家常菜谱", 13, theme.muted);
     foot.setGravity(Gravity.CENTER);
   }
 
