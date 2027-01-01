@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 82,
-    "versionName": "0.10.9",
+    "versionCode": 83,
+    "versionName": "0.10.10",
     "date": "2027-01-01",
-    "notes": "为250道内置菜谱配齐离线成品示意图，支持列表、详情与灵感展示及点击放大，优先展示个人实拍照片。",
-    "size": 26166270,
-    "sha256": "601c363f80e6f6b7c126943e96532aba1e10e4dce4108932d3cb26e6095be350",
+    "notes": "优化首页顶部空间布局（简洁模式合并餐次与来源入口、标准模式支持搜索与灵感区随列表滚走并保留顶栏快捷搜索），同时为内置菜谱补充清晰的分阶段步骤展示。",
+    "size": 26166272,
+    "sha256": "799950f0d721f87fdea8b72cc33fb54e4e025f3bc8a0f48c26bc0e39cad85725",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.9/FamilyRecipes-0.10.9.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.10/FamilyRecipes-0.10.10.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 82,
+      "versionName": "0.10.9",
+      "date": "2027-01-01",
+      "notes": "为250道内置菜谱配齐离线成品示意图，支持列表、详情与灵感展示及点击放大，优先展示个人实拍照片。",
+      "size": 26166270,
+      "sha256": "601c363f80e6f6b7c126943e96532aba1e10e4dce4108932d3cb26e6095be350",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.9/FamilyRecipes-0.10.9.apk"
+      ]
+    },
     {
       "versionCode": 81,
       "versionName": "0.10.8",
