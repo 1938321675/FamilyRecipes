@@ -672,6 +672,7 @@ public class Main extends Activity {
       String type = types.get(idx);
       TextView b = label(row, type, 13, theme.body);
       b.setGravity(Gravity.CENTER); b.setSingleLine();
+      b.setLineSpacing(0, 1); b.setIncludeFontPadding(false);
       pad(b, px, 4); b.setMinHeight(dp(30));
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
       if (idx < types.size() - 1) lp.rightMargin = dp(gap);
@@ -841,6 +842,7 @@ public class Main extends Activity {
       filterBtn = label(field, "筛选", 13, theme.body);
       filterBtn.setTag(sep);
       filterBtn.setSingleLine(); filterBtn.setGravity(Gravity.CENTER);
+      filterBtn.setLineSpacing(0, 1); filterBtn.setIncludeFontPadding(false);
       filterBtn.setMinHeight(dp(30)); pad(filterBtn, 10, 0);
       filterBtn.setBackground(theme.ripple(Color.TRANSPARENT, dp(14), 0, 0));
     }
@@ -928,9 +930,11 @@ public class Main extends Activity {
         controlRow.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
         TextView planBtn = label(controlRow, "✦ 配一桌", 13, theme.warmInk);
         planBtn.setSingleLine(); planBtn.setGravity(Gravity.CENTER);
+        planBtn.setLineSpacing(0, 1); planBtn.setIncludeFontPadding(false);
         planBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        planBtn.setMinHeight(dp(34)); pad(planBtn, 12, 0);
+        planBtn.setMinHeight(dp(34));
         planBtn.setBackground(theme.tactileRipple(theme.warmSoft, dp(16)));
+        pad(planBtn, 12, 0);
         theme.applyShadow(planBtn, dp(2));
         planBtn.setOnClickListener(v -> autoMenuDialog(this::home));
       } else {
@@ -2870,7 +2874,8 @@ public class Main extends Activity {
       btn.setOnClickListener(v -> openDialog.run());
       return;
     }
-    LinearLayout stepper = box(row, true);
+    LinearLayout stepper = box(null, true);
+    row.addView(stepper, new LinearLayout.LayoutParams(-2, -2));
     stepper.setBackground(theme.shape(counts != null ? theme.accentSoft : theme.surface, dp(14),
         counts != null ? 0 : theme.border, counts != null ? 0 : dp(1)));
     java.util.function.IntConsumer apply = target -> {
@@ -2881,17 +2886,17 @@ public class Main extends Activity {
       refresh.run();
     };
     TextView minus = label(stepper, "−", 16, current > 1 ? theme.accent : theme.muted);
-    minus.setGravity(Gravity.CENTER);
+    minus.setGravity(Gravity.CENTER); minus.setLineSpacing(0, 1); minus.setIncludeFontPadding(false);
     minus.setLayoutParams(new LinearLayout.LayoutParams(dp(28), dp(28)));
     minus.setContentDescription("减少人数");
     minus.setOnClickListener(v -> apply.accept(current - 1));
     TextView value = label(stepper, current + "人", 12, counts != null ? theme.accent : theme.ink);
-    value.setTypeface(Typeface.DEFAULT_BOLD);
+    value.setTypeface(Typeface.DEFAULT_BOLD); value.setLineSpacing(0, 1); value.setIncludeFontPadding(false);
     pad(value, 5, 4);
     value.setContentDescription("调整原人数或重置");
     value.setOnClickListener(v -> openDialog.run());
     TextView plus = label(stepper, "+", 16, current < 99 ? theme.accent : theme.muted);
-    plus.setGravity(Gravity.CENTER);
+    plus.setGravity(Gravity.CENTER); plus.setLineSpacing(0, 1); plus.setIncludeFontPadding(false);
     plus.setLayoutParams(new LinearLayout.LayoutParams(dp(28), dp(28)));
     plus.setContentDescription("增加人数");
     plus.setOnClickListener(v -> apply.accept(current + 1));
@@ -6662,6 +6667,7 @@ public class Main extends Activity {
       TextView tab = label(bar, text, compact ? 12 : Theme.META_SP, on ? theme.accent : theme.body);
       tab.setGravity(Gravity.CENTER);
       tab.setSingleLine();
+      tab.setLineSpacing(0, 1); tab.setIncludeFontPadding(false);
       tab.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
       tab.setMinHeight(dp(compact ? 30 : (forSimple ? 42 : 34)));
       if (compact) { tab.setMinWidth(dp(64)); pad(tab, 12, 0); }

@@ -114,7 +114,10 @@ final class UiKit {
     View bar = new View(c); bg(bar, theme.accent, 2);
     LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(c, 4), dp(c, 16));
     blp.rightMargin = dp(c, 8); row.addView(bar, blp);
-    label(row, title, 20, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
+    TextView tv = label(row, title, 20, theme.ink);
+    tv.setTypeface(Typeface.DEFAULT_BOLD);
+    tv.setSingleLine();
+    tv.setEllipsize(TextUtils.TruncateAt.END);
     return row;
   }
 

@@ -169,6 +169,7 @@ final class Theme {
         gradShape(new int[] {lip, lip}, radii, 0, 0),
         gradShape(cols, radii, withAlpha(dark ? Color.WHITE : border, dark ? 0x1A : 0x66), 1)});
     ld.setLayerInset(1, 0, 0, 0, depthLevel == 2 ? 3 : 2);
+    ld.setPadding(0, 0, 0, 0);
     return ld;
   }
   // L0 内凹槽：底色略深，顶部暗边底部亮边模拟内陷滑槽。
@@ -179,6 +180,7 @@ final class Theme {
     int bot = dark ? withAlpha(Color.WHITE, 0x16) : withAlpha(Color.WHITE, depthLevel == 2 ? 0xC8 : 0x90);
     LayerDrawable ld = new LayerDrawable(new Drawable[] {gradShape(new int[] {top, bot}, allR(r), 0, 0), shape(slot, Math.max(0, r - 1), 0, 0)});
     ld.setLayerInset(1, 1, depthLevel == 2 ? 3 : 2, 1, 1);
+    ld.setPadding(0, 0, 0, 0);
     return ld;
   }
   // L2 抬升纸卡：微厚不透明底托边（保证硬件 Outline alpha=1.0）+ 垂直微渐变面 + 顶部高光边。
@@ -196,6 +198,7 @@ final class Theme {
         gradShape(face, rs, 0, 0)});
     ld.setLayerInset(1, 0, 0, 0, bot);
     ld.setLayerInset(2, strokePx > 0 ? 1 : 0, Math.max(1, strokePx), strokePx > 0 ? 1 : 0, bot + 1);
+    ld.setPadding(0, 0, 0, 0);
     return ld;
   }
   // L3 立体主按钮：不透明高光底层（保证彩色光晕投影生效）+ 上亮下沉渐变面 + 点击水波纹。
@@ -211,6 +214,7 @@ final class Theme {
           gradShape(new int[] {hi, cols[1]}, rs, 0, 0),
           gradShape(cols, rs, 0, 0)});
       ld.setLayerInset(1, 0, depthLevel == 2 ? 2 : 1, 0, 0);
+      ld.setPadding(0, 0, 0, 0);
       content = ld;
     }
     return new RippleDrawable(ColorStateList.valueOf(press), content, shape(Color.WHITE, r, 0, 0));
@@ -224,6 +228,7 @@ final class Theme {
     int lip = dark ? mix(cols[1], Color.BLACK, 0.45f) : mix(cols[1], warm, depthLevel == 2 ? 0.18f : 0.10f);
     LayerDrawable ld = new LayerDrawable(new Drawable[] {gradShape(new int[] {lip, lip}, rs, 0, 0), gradShape(cols, rs, stroke, 1)});
     ld.setLayerInset(1, 0, 0, 0, depthLevel == 2 ? 2 : 1);
+    ld.setPadding(0, 0, 0, 0);
     return ld;
   }
 
