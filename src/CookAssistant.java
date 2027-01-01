@@ -117,13 +117,28 @@ final class CookAssistant {
     String saved = prefs.getString(key, null);
     if (saved != null) try {
       restore(new JSONArray(saved));
-      if (staleMergedSingle()) {
+      if (staleSingleProgress() || staleMergedSingle()) {
         prefs.edit().remove(key).apply();
         reset();
       }
       return;
     } catch (JSONException e) { m.say("无法读取上次进度，已重新排程"); }
     reset();
+  }
+
+  // 单菜模式没有取消选菜入口：上次已完成，或跨天遗留且无计时器时，再次进入应重新开始。
+  private boolean staleSingleProgress() {
+    if (!key.startsWith("single:")) return false;
+    if (finished != 0) return true;
+    return timers.isEmpty() && pausedTimers.isEmpty()
+        && started > 0 && !sameLocalDay(started, System.currentTimeMillis());
+  }
+
+  private static boolean sameLocalDay(long a, long b) {
+    Calendar ca = Calendar.getInstance(), cb = Calendar.getInstance();
+    ca.setTimeInMillis(a); cb.setTimeInMillis(b);
+    return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR)
+        && ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR);
   }
 
   // 仅在单菜未开始且无计时、旧存档单步确认为旧自动合并文本时，按新多步重排。
@@ -258,11 +273,11 @@ final class CookAssistant {
     return hit;
   }
 
-  // 仅取消指定餐次的闹钟与计时字段，另一餐及单菜进度保持不变。
+  // 取消指定餐次的闹钟并清除该餐做菜进度，另一餐及单菜进度保持不变。
   static void cancelMealTimers(Context ctx, boolean lunch) {
     SharedPreferences sp = ctx.getSharedPreferences(PREFS, 0);
     JSONObject map = activeMap(sp); SharedPreferences.Editor ed = sp.edit();
-    List<String> drop = new ArrayList<>(); Set<String> clear = new HashSet<>();
+    List<String> drop = new ArrayList<>(); Set<String> remove = new HashSet<>();
     for (Iterator<String> it = map.keys(); it.hasNext();) {
       String id = it.next(); JSONObject e = map.optJSONObject(id);
       if (e == null) { drop.add(id); continue; }
@@ -270,17 +285,14 @@ final class CookAssistant {
       boolean match = lunch ? k.startsWith("lunch:") : (!k.startsWith("lunch:") && !k.startsWith("single:") && !k.startsWith("_"));
       if (!match) continue;
       try { CookTimerReceiver.cancel(ctx, Integer.parseInt(id)); } catch (NumberFormatException ignored) {}
-      drop.add(id); clear.add(k);
+      drop.add(id); remove.add(k);
     }
     if (!drop.isEmpty()) { for (String id : drop) map.remove(id); ed.putString(KEY_ACTIVE, map.toString()); }
     for (String k : sp.getAll().keySet()) {
       boolean match = lunch ? k.startsWith("lunch:") : (!k.startsWith("lunch:") && !k.startsWith("single:") && !k.startsWith("_"));
-      if (match) clear.add(k);
+      if (match) remove.add(k);
     }
-    for (String k : clear) try {
-      String raw = sp.getString(k, null); if (raw == null) continue;
-      JSONArray d = new JSONArray(raw); if (scanTimers(d, true, 0)) ed.putString(k, d.toString());
-    } catch (Exception ignored) {}
+    for (String k : remove) ed.remove(k);
     ed.apply();
   }
 
@@ -296,7 +308,7 @@ final class CookAssistant {
     return !exitLabel.isEmpty() ? exitLabel : (!m.simple && exit == null ? "返回今日菜单" : "返回菜谱");
   }
 
-  // recipeId == null 取消全部今日菜单闹钟；非 null 取消该菜谱关联闹钟并清理对应失效进度。
+  // recipeId == null 取消全部今日菜单闹钟并清除餐次进度；非 null 取消该菜谱关联闹钟并清理对应失效进度。
   static void cancelTimers(Context ctx, String recipeId) {
     SharedPreferences sp = ctx.getSharedPreferences(PREFS, 0);
     JSONObject map = activeMap(sp); SharedPreferences.Editor ed = sp.edit();
@@ -312,10 +324,10 @@ final class CookAssistant {
     }
     if (!drop.isEmpty()) { for (String id : drop) map.remove(id); ed.putString(KEY_ACTIVE, map.toString()); }
     for (String k : sp.getAll().keySet()) {
-      if (recipeId == null) { if (!k.startsWith("_") && !k.startsWith("single:")) clear.add(k); }
+      if (recipeId == null) { if (!k.startsWith("_") && !k.startsWith("single:")) ed.remove(k); }
       else if (k.equals(single) || k.startsWith(pre)) ed.remove(k);
     }
-    for (String k : clear) try {
+    if (recipeId != null) for (String k : clear) try {
       String raw = sp.getString(k, null); if (raw == null) continue;
       JSONArray d = new JSONArray(raw); if (scanTimers(d, true, 0)) ed.putString(k, d.toString());
     } catch (Exception ignored) {}
