@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 79,
-    "versionName": "0.10.6",
+    "versionCode": 80,
+    "versionName": "0.10.7",
     "date": "2027-01-01",
-    "notes": "主界面顶部升级暖釉顶盖与一体式搜索筛选胶囊，新增可调三档界面立体感；新增内置 HowToCook 菜谱并在筛选抽屉支持按来源筛选；统一做菜页与简洁模式买菜/做菜的字号比例，灵感条换一换升级为刷新图标。",
-    "size": 10894862,
-    "sha256": "86d7a2b058c62fe909adaef670816ff4becf66c98b6a2cc1dd819dd91742e557",
+    "notes": "修复首页菜谱列表与分类栏滚动越界遮挡问题，优化无图菜谱占位卡片显示效果。",
+    "size": 10894861,
+    "sha256": "57c9577148326b01cb703882317a1f06e1866cbea908fe78b9a5c247a52311a8",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.6/FamilyRecipes-0.10.6.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.7/FamilyRecipes-0.10.7.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 79,
+      "versionName": "0.10.6",
+      "date": "2027-01-01",
+      "notes": "主界面顶部升级暖釉顶盖与一体式搜索筛选胶囊，新增可调三档界面立体感；新增内置 HowToCook 菜谱并在筛选抽屉支持按来源筛选；统一做菜页与简洁模式买菜/做菜的字号比例，灵感条换一换升级为刷新图标。",
+      "size": 10894862,
+      "sha256": "86d7a2b058c62fe909adaef670816ff4becf66c98b6a2cc1dd819dd91742e557",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.6/FamilyRecipes-0.10.6.apk"
+      ]
+    },
     {
       "versionCode": 78,
       "versionName": "0.10.5",
