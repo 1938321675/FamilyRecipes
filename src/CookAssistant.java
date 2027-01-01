@@ -12,6 +12,8 @@ import android.graphics.drawable.InsetDrawable;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.speech.tts.TextToSpeech;
@@ -177,23 +179,61 @@ final class CookAssistant {
     catch (Exception e) { recorded.remove(i); m.say("记录做菜次数失败"); }
   }
 
+  private void onTtsFailed(String reason) {
+    ttsFailed = true;
+    release();
+    if (voiceOn) {
+      voiceOn = false;
+      prefs.edit().putBoolean(KEY_VOICE, false).apply();
+      m.say(reason);
+      if (m.activeCook == this) show();
+    }
+  }
+
+  private void deliverSpeech() {
+    if (!ttsReady || !voiceOn || pendingSpeech == null) return;
+    String s = pendingSpeech;
+    pendingSpeech = null;
+    try {
+      if (tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "cook") == TextToSpeech.ERROR)
+        onTtsFailed("语音播报失败，请检查系统文字转语音设置");
+    } catch (Exception ignored) {
+      onTtsFailed("语音播报失败，请检查系统文字转语音设置");
+    }
+  }
+
   private void speak(String text) {
     if (text == null || text.trim().isEmpty() || ttsFailed) return;
     pendingSpeech = text.trim();
     if (tts == null) {
       try {
-        tts = new TextToSpeech(m.getApplicationContext(), st -> m.runOnUiThread(() -> {
-          if (tts == null) return;
-          int r = st == TextToSpeech.SUCCESS ? tts.setLanguage(Locale.SIMPLIFIED_CHINESE) : TextToSpeech.LANG_NOT_SUPPORTED;
-          if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) r = st == TextToSpeech.SUCCESS ? tts.setLanguage(Locale.CHINESE) : r;
-          if (st != TextToSpeech.SUCCESS || r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) { ttsFailed = true; release(); return; }
+        final TextToSpeech[] created = new TextToSpeech[1];
+        created[0] = new TextToSpeech(m.getApplicationContext(), st -> new Handler(Looper.getMainLooper()).post(() -> {
+          if (tts == null || tts != created[0]) return;
+          if (st != TextToSpeech.SUCCESS) {
+            onTtsFailed("未找到系统语音引擎，请在系统设置中启用文字转语音");
+            return;
+          }
+          int r = tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+          if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED)
+            r = tts.setLanguage(Locale.CHINESE);
+          if ((r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED)
+              && "zh".equalsIgnoreCase(Locale.getDefault().getLanguage()))
+            r = tts.setLanguage(Locale.getDefault());
+          if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+            onTtsFailed("设备暂不支持中文语音，请在系统设置中下载中文语音包");
+            return;
+          }
           ttsReady = true;
-          if (voiceOn && pendingSpeech != null) { String s = pendingSpeech; pendingSpeech = null; try { tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "cook"); } catch (Exception ignored) {} }
+          deliverSpeech();
         }));
-      } catch (Exception ignored) { ttsFailed = true; }
+        tts = created[0];
+      } catch (Exception ignored) {
+        onTtsFailed("未找到系统语音引擎，请在系统设置中启用文字转语音");
+      }
       return;
     }
-    if (ttsReady) { String s = pendingSpeech; pendingSpeech = null; try { tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "cook"); } catch (Exception ignored) {} }
+    deliverSpeech();
   }
 
   private void stopSpeech() { pendingSpeech = null; if (tts != null && ttsReady) try { tts.stop(); } catch (Exception ignored) {} }
@@ -749,7 +789,7 @@ final class CookAssistant {
   private void toggleVoice() {
     voiceOn = !voiceOn;
     prefs.edit().putBoolean(KEY_VOICE, voiceOn).apply();
-    if (voiceOn) { lastSpoken = null; if (ttsFailed) m.say("设备暂不支持中文语音"); }
+    if (voiceOn) { ttsFailed = false; lastSpoken = null; }
     else stopSpeech();
     show();
   }
