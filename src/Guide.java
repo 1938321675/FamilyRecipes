@@ -20,29 +20,27 @@ final class Guide extends FrameLayout {
       "点底部「今日」查看已选菜单，可切换「全天 / 午餐 / 晚餐」、调整份数、移至或复制到另一餐，也能点「帮我配一桌」。",
       "点底部「买菜」查看食材清单，支持「一起买 / 午餐 / 晚餐」、分类勾选、常备调料折叠和已买区撤销；底部可「添加食材」，右上角可「分享未买」或「导入口令」。",
       "点底部「做菜」或菜谱里的「开始做菜」，午餐与晚餐的进度和计时相互独立，按步骤推进并支持一键计时；可在设置开启「做菜时音量键翻步」。",
-      "点右上角齿轮可切换简洁或完整模式，在「主题与立体感」调整外观，设置视频与剪贴板导入，以及打开「备份与恢复」「学习中心」和「帮助与指引」。"
+      "平时点首页右上角齿轮进入设置；可切换简洁或完整模式，在「主题与立体感」调整外观，设置视频与剪贴板导入，以及打开「备份与恢复」「学习中心」和「帮助与指引」。"
   };
   private static final String[] SAMPLES = {
       "",
       "示例菜谱　番茄炒蛋\n番茄 2 个、鸡蛋 3 个、盐少许",
       "示例筛选　番茄　·　来源：全部\n♥　番茄炒蛋",
       "示例餐次　番茄炒蛋\n✓　已加入当前餐次",
-      "示例已选　1 道菜\n番茄炒蛋　·　可核对菜品与份数",
-      "示例清单\n☑　鸡蛋 3 个　　☐　番茄 2 个",
-      "示例做法　番茄炒蛋\n① 炒蛋盛出　② 炒番茄出汁\n③ 倒回鸡蛋，加盐翻匀",
-      ""
+      "", "", "", ""
   };
 
   final View[] targets = new View[TITLES.length];
   private final Main a;
   private final boolean replay;
   private final Runnable exit;
-  private final Path holes = new Path();
-  private final Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final Path holes = new Path(), previewClip = new Path();
+  private final Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG), fade = new Paint();
   private final ScrollView bubble;
-  private View favorite, mealSwitch;
+  private View favorite, mealSwitch, previewHost;
   private java.util.function.IntConsumer onStep;
-  private int step;
+  private int step, fadeStart, fadeEnd;
+  private boolean previewing;
 
   static boolean pending(Main a) {
     return a.getPreferences(Context.MODE_PRIVATE).getInt(KEY, 0) >= 0;
@@ -68,15 +66,16 @@ final class Guide extends FrameLayout {
     addView(bubble);
   }
 
-  void open(View add, View search, View favorite, View settings, View mealSwitch, View pickKnob,
-      View summaryBar, java.util.function.IntConsumer onStep) {
+  void open(View add, View search, View favorite, View mealSwitch, View pickKnob,
+      View summaryBar, View previewHost, java.util.function.IntConsumer onStep) {
     targets[1] = add;
     targets[2] = search;
     this.favorite = favorite;
     this.mealSwitch = mealSwitch;
     targets[3] = pickKnob;
     if (a.simple) targets[4] = summaryBar;
-    targets[7] = settings;
+    targets[7] = null;
+    this.previewHost = previewHost;
     this.onStep = onStep;
     LinearLayout home = (LinearLayout) a.page.getParent();
     home.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -128,7 +127,7 @@ final class Guide extends FrameLayout {
       if (step == 4) hint = "选菜后底栏上方会出现已选条，点「查看调整」核对午餐或晚餐的菜品与份数。";
       if (step == 5) hint = "点底部「买菜」，可切换「一起买 / 午餐 / 晚餐」、分类勾选、常备调料折叠和已买区撤销；底部可「添加食材」，右上角可「分享未买」或「接收清单」。";
       if (step == 6) hint = "点底部「做菜」或菜谱里的「开始做菜」，午餐与晚餐的进度和计时相互独立，按步骤推进并支持一键计时。";
-      if (step == 7) hint = "点右上角齿轮可切换简洁或完整模式、打开「备份与恢复」或「帮助与指引」。";
+      if (step == 7) hint = "平时点首页右上角齿轮进入设置；可切换简洁或完整模式、打开「备份与恢复」或「帮助与指引」。";
     }
     a.label(body, hint, 15, t.body);
     if (!SAMPLES[step].isEmpty()) {
@@ -181,8 +180,10 @@ final class Guide extends FrameLayout {
     int left = home.getPaddingLeft() + gap, right = getWidth() - home.getPaddingRight() - gap;
     int top = home.getPaddingTop() + gap, bottom = getHeight() - home.getPaddingBottom() - gap;
     holes.rewind();
+    previewClip.rewind();
+    previewing = step >= 4 && previewHost != null && previewHost.getVisibility() == VISIBLE;
     Rect bounds = new Rect();
-    if (step > 0) spotlight(targets[step], bounds);
+    if (step > 0 && step < 7) spotlight(targets[step], bounds);
     if (step == 2 && favorite != null) spotlight(favorite, bounds);
     if (step == 3 && mealSwitch != null) spotlight(mealSwitch, bounds);
     if (!bounds.isEmpty()) {
@@ -196,11 +197,32 @@ final class Guide extends FrameLayout {
     int x = bounds.isEmpty() ? (left + right) / 2 : bounds.centerX();
     x = Math.max(left, Math.min(right - width, x - width / 2));
     int h = bubble.getMeasuredHeight();
-    int y = bounds.isEmpty() ? top + (height - h) / 2 : top > bounds.bottom ? top : bottom - h;
+    int y = step == 7 ? bottom - h : bounds.isEmpty() ? top + (height - h) / 2 : top > bounds.bottom ? top : bottom - h;
     bubble.layout(x, y, x + width, y + h);
+    if (previewing) {
+      fadeStart = Math.max(0, y - a.dp(step == 7 ? 28 : 24));
+      fadeEnd = step == 7 ? getHeight() : Math.max(fadeStart + 1, y - a.dp(4));
+      if (step < 7) previewClip.addRect(0, 0, getWidth(), fadeEnd, Path.Direction.CW);
+      int[] colors = step == 7
+          ? (a.theme.dark ? new int[] {0x00000000, 0x70000000, 0x92000000} : new int[] {0x00000000, 0x48000000, 0x6a000000})
+          : new int[] {0x00000000, 0x88000000};
+      fade.setShader(new LinearGradient(0, fadeStart, 0, fadeEnd, colors, null, Shader.TileMode.CLAMP));
+    }
   }
 
   @Override protected void onDraw(Canvas canvas) {
+    if (previewing) {
+      if (step < 7) {
+        canvas.save();
+        canvas.clipOutPath(holes);
+        canvas.clipOutPath(previewClip);
+        canvas.drawColor(0x88000000);
+        canvas.restore();
+      }
+      canvas.drawRect(0, fadeStart, getWidth(), fadeEnd, fade);
+      if (step < 7) canvas.drawPath(holes, outline);
+      return;
+    }
     canvas.save();
     canvas.clipOutPath(holes);
     canvas.drawColor(0xb0000000);
