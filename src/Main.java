@@ -428,7 +428,7 @@ public class Main extends Activity {
     page = box(null, false);
     LinearLayout.LayoutParams content = new LinearLayout.LayoutParams(-1, 0, 1);
     boolean cooking = active == 3 && (anyPicked() || (simple && enteringCook));
-    boolean compactTab = active == 0 || (!simple && (active == 1 || active == 2));
+    boolean compactTab = active == 0 || active == 1 || active == 2;
     int side = cooking ? 16 : compactTab ? 11 : active == 1 ? 14 : 11;
     layout.addView(page, content);
     page.setPadding(dp(side), dp(cooking || compactTab ? 4 : 8), dp(side), 0);
@@ -6473,7 +6473,7 @@ public class Main extends Activity {
       final int idx = i;
       boolean on = i == active;
       String text = labels[i] + (counts != null && i < counts.length && counts[i] > 0 ? " " + counts[i] : "");
-      TextView tab = label(bar, text, forSimple ? 15 : 13, on ? theme.accent : theme.body);
+      TextView tab = label(bar, text, Theme.META_SP, on ? theme.accent : theme.body);
       tab.setGravity(Gravity.CENTER);
       tab.setSingleLine();
       tab.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -6728,14 +6728,14 @@ public class Main extends Activity {
       say("已沿用到今天");
       refresh.run();
     });
-    keep.setTextSize(simple ? 16 : 13); keep.setMinHeight(dp(simple ? 48 : 34)); pad(keep, 12, 4);
+    keep.setTextSize(Theme.META_SP); keep.setMinHeight(dp(simple ? 48 : 34)); pad(keep, 12, 4);
     acts.addView(new Space(this), dp(8), 1);
     TextView reset = action(acts, "清空重选", false, () -> {
       if (!simple) { clearPlan(refresh); return; }
       theme.dialog(this).setMessage("清空已选菜和补充的食材？菜谱会保留。")
           .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) -> clearPlan(refresh)).show();
     });
-    reset.setTextSize(simple ? 16 : 13); reset.setMinHeight(dp(simple ? 48 : 34)); pad(reset, 12, 4);
+    reset.setTextSize(Theme.META_SP); reset.setMinHeight(dp(simple ? 48 : 34)); pad(reset, 12, 4);
     return bar;
   }
 
@@ -6953,7 +6953,7 @@ public class Main extends Activity {
   private void today(Runnable prev, int scope) {
     menuScope = scope;
     LinearLayout head = kitchen(1, "今日菜单", prev);
-    if (simple) action(head, "返回", false, prev);
+    if (simple) action(head, "返回", false, prev).setTextSize(Theme.META_SP);
     if (!simple) glyph(head, 1, theme.accent, 18, "日期");
     if (!simple) label(head, "  " + new java.text.SimpleDateFormat("M月d日 E", Locale.CHINA).format(new Date()), Theme.BODY_SP, theme.ink);
     stalePlanBanner(page, () -> today(prev, scope));
@@ -7020,7 +7020,7 @@ public class Main extends Activity {
         LinearLayout gHead = box(list, true);
         pad(gHead, 2, 6);
         if (mealPicked[meal].isEmpty()) {
-          grow(label(gHead, mealName(meal) + " · 还没选菜", simple ? 16 : 14, theme.muted));
+          grow(label(gHead, mealName(meal) + " · 还没选菜", Theme.BODY_SP, theme.muted));
           TextView pickOne = action(gHead, "去选菜", false, () -> { pickMeal = meal; home(); });
           pickOne.setTextSize(13); pickOne.setMinHeight(dp(simple ? 42 : 32)); pad(pickOne, 10, 4);
           gap(list, 6);
@@ -7029,11 +7029,11 @@ public class Main extends Activity {
         List<List<Step>> md = new ArrayList<>();
         prepareDishes(all, meal, recipes, md, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), null, null);
         String gTitle = mealName(meal) + " · " + md.size() + " 道" + (simple ? "" : " · 预计 " + elapsed(md) + " 分钟");
-        TextView gt = label(gHead, gTitle, simple ? 17 : 15, theme.ink);
+        TextView gt = label(gHead, gTitle, 15, theme.ink);
         gt.setTypeface(Typeface.DEFAULT_BOLD);
         grow(gt);
         TextView cookMeal = action(gHead, "开始做饭 →", true, () -> startCooking(all, meal, -1, null));
-        cookMeal.setTextSize(simple ? 14 : 12); cookMeal.setMinHeight(dp(simple ? 40 : 32)); pad(cookMeal, 10, 4);
+        cookMeal.setTextSize(simple ? Theme.META_SP : 12); cookMeal.setMinHeight(dp(simple ? 40 : 32)); pad(cookMeal, 10, 4);
       }
       renderMealDishRows(list, meal, all, recipes, width, prev);
       if (scope == MEAL_ALL) gap(list, 8);
@@ -7158,7 +7158,7 @@ public class Main extends Activity {
         pad(row, 0, 5);
         grow(action(row, dish, false, detail));
         row.addView(new Space(this), dp(6), 1);
-        action(row, "更多", false, showMore);
+        action(row, "更多", false, showMore).setTextSize(Theme.META_SP);
         continue;
       }
       int image = child ? childCover(r, dish, item[4], null) : finishedPhoto(r);
@@ -7634,10 +7634,10 @@ public class Main extends Activity {
     LinearLayout detail = box(row, false);
     grow(detail);
     pad(detail, 5, 0);
-    TextView name = label(detail, bi.name, simple ? 17 : Theme.BODY_SP, done ? theme.muted : theme.ink);
+    TextView name = label(detail, bi.name, Theme.BODY_SP, done ? theme.muted : theme.ink);
     name.setTypeface(Typeface.DEFAULT_BOLD);
     if (done) name.setPaintFlags(name.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-    if (!bi.showAmt.isEmpty()) label(detail, bi.showAmt, simple ? 15 : 13, theme.muted);
+    if (!bi.showAmt.isEmpty()) label(detail, bi.showAmt, Theme.META_SP, theme.muted);
     if (!bi.note.isEmpty()) {
       boolean warn = bi.note.contains("需补买");
       TextView noteTv = label(detail, bi.note, simple ? 13 : 11, warn ? theme.warm : theme.muted);
@@ -7667,7 +7667,7 @@ public class Main extends Activity {
   void shoppingPage(int scope) {
     buyScope = scope;
     LinearLayout head = kitchen(2, "买菜清单", simple ? this::home : this::planDay);
-    TextView impBtn = label(head, simple ? "接收清单" : "导入口令", simple ? 16 : Theme.META_SP, theme.accent);
+    TextView impBtn = label(head, simple ? "接收清单" : "导入口令", Theme.META_SP, theme.accent);
     impBtn.setTypeface(Typeface.DEFAULT_BOLD); impBtn.setSingleLine();
     impBtn.setBackground(theme.ripple(theme.accentSoft, dp(14), 0, 0));
     pad(impBtn, 10, 5);
@@ -7701,7 +7701,7 @@ public class Main extends Activity {
     LinearLayout summary = box(page, false);
     pad(summary, 4, 0);
     LinearLayout status = box(summary, true);
-    TextView count = label(status, "", simple ? 16 : 15, theme.ink);
+    TextView count = label(status, "", 15, theme.ink);
     if (!simple) count.setTypeface(mediumTitle());
     grow(count);
     if (!simple) {
@@ -7754,7 +7754,7 @@ public class Main extends Activity {
     int doneTab = GROUPS.length + 1;
     for (int i = 0; i <= doneTab; i++) {
       int index = i;
-      TextView tab = label(tabs, "", simple ? 15 : Theme.META_SP, theme.ink);
+      TextView tab = label(tabs, "", Theme.META_SP, theme.ink);
       tab.setGravity(Gravity.CENTER);
       tab.setMinHeight(dp(simple ? 44 : 34));
       LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2, 1);
@@ -7859,7 +7859,7 @@ public class Main extends Activity {
           String emptyMsg = scope == MEAL_ALL
               ? (anyPicked() ? "暂未从文字中识别出食材，可在下方手动添加。" : "还没有清单，可以选菜或直接添加食材。")
               : (mealPicked[scope].isEmpty() ? mealName(scope) + "还没选菜，也没有待买食材。" : mealName(scope) + "暂未识别出食材，可手动添加。");
-          pad(label(listBox, emptyMsg, simple ? 16 : Theme.BODY_SP, theme.muted), 4, 12);
+          pad(label(listBox, emptyMsg, Theme.BODY_SP, theme.muted), 4, 12);
           if ((scope == MEAL_ALL && !anyPicked()) || (scope != MEAL_ALL && mealPicked[scope].isEmpty())) {
             action(listBox, "去选菜", false, () -> {
               if (scope == MEAL_LUNCH || scope == MEAL_DINNER) pickMeal = scope;
@@ -7874,10 +7874,10 @@ public class Main extends Activity {
           blp.bottomMargin = dp(12);
           doneBox.addView(drawing(2, theme.accent), blp);
           String doneTitleStr = scope == MEAL_ALL ? "今天的食材买齐啦" : mealName(scope) + "的食材买齐啦";
-          TextView doneTitle = label(doneBox, doneTitleStr, simple ? 20 : 18, theme.ink);
+          TextView doneTitle = label(doneBox, doneTitleStr, 18, theme.ink);
           doneTitle.setTypeface(mediumTitle()); doneTitle.setGravity(Gravity.CENTER);
           gap(doneBox, 6);
-          TextView doneSub = label(doneBox, "共 " + bought.size() + " 项，可在「已买」查看或撤销", simple ? 15 : Theme.META_SP, theme.muted);
+          TextView doneSub = label(doneBox, "共 " + bought.size() + " 项，可在「已买」查看或撤销", Theme.META_SP, theme.muted);
           doneSub.setGravity(Gravity.CENTER);
           gap(doneBox, 18);
           TextView cookBtn = action(doneBox, "去做饭", true,
@@ -7886,7 +7886,7 @@ public class Main extends Activity {
         } else {
           String tip = done ? "还没有已买食材。" : remaining.isEmpty() ? "全部买齐了，可在「已买」中查看或撤销。"
               : "该分类暂无未买食材。";
-          pad(label(listBox, tip, simple ? 16 : Theme.BODY_SP, theme.muted), 4, 12);
+          pad(label(listBox, tip, Theme.BODY_SP, theme.muted), 4, 12);
         }
       } else if (selected[0] == 0 && !simple) {
         List<BuyItem> mainItems = new ArrayList<>(), seasItems = new ArrayList<>(), fridgeItems = new ArrayList<>();
@@ -7941,7 +7941,7 @@ public class Main extends Activity {
     sourcesRef[0] = collectShoppingSources(scope, all, recipes, unknownRef[0]);
     if (simple) {
       redraw[0].run();
-      if (!unknownRef[0].isEmpty()) label(body, "请对照原图补充食材：" + TextUtils.join("、", unknownRef[0]), 15, theme.warm);
+      if (!unknownRef[0].isEmpty()) label(body, "请对照原图补充食材：" + TextUtils.join("、", unknownRef[0]), Theme.BODY_SP, theme.warm);
       pair(page, "分享未买", () -> shareMenuForScope(scope, all, recipes),
           "添加食材", () -> { if (!reviewOldPlan()) addFood(scope, refreshData[0]); });
       return;

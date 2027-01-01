@@ -62,7 +62,7 @@ final class UiKit {
     Context c = p.getContext();
     TextView v = label(p, s, 15, primary ? theme.onAccent : theme.accent);
     v.setGravity(Gravity.CENTER); v.setMinHeight(dp(c, 46)); pad(v, 12, 8);
-    if (c instanceof Main && ((Main) c).simple) { v.setTextSize(17); v.setMinHeight(dp(c, 50)); }
+    if (c instanceof Main && ((Main) c).simple) { v.setTextSize(Theme.ACTION_SP); v.setMinHeight(dp(c, 50)); }
     v.setTypeface(Typeface.DEFAULT_BOLD);
     v.setBackground(theme.ripple(primary ? theme.accent : theme.accentSoft, dp(c, 15), 0, 0));
     pressFeedback(v, 0.97f);

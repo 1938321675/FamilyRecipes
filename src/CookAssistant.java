@@ -760,7 +760,7 @@ final class CookAssistant {
     back.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
     back.setOnClickListener(v -> backAction.run());
     String baseTitle = guiding ? current.dish : "做菜助手";
-    TextView topTitle = m.label(head, mealLabel.isEmpty() ? baseTitle : mealLabel + " · " + baseTitle, guiding ? (m.simple ? 19 : 18) : 20, m.theme.ink);
+    TextView topTitle = m.label(head, mealLabel.isEmpty() ? baseTitle : mealLabel + " · " + baseTitle, guiding ? 18 : 20, m.theme.ink);
     topTitle.setTypeface(guiding ? m.theme.titleTypeface() : Typeface.DEFAULT_BOLD);
     topTitle.setMaxLines(guiding ? 3 : 2);
     topTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -837,7 +837,7 @@ final class CookAssistant {
       if (current.waitOnly) mb.append(" · ").append(kind(current));
       else if (current.soupPot) mb.append(" · 汤锅");
       if (dishes.size() > 1) mb.append(" · 总 ").append(curPos + 1).append('/').append(plan.size());
-      TextView metaLabel = m.label(meta, mb.toString(), m.simple ? 13 : Theme.META_SP,
+      TextView metaLabel = m.label(meta, mb.toString(), Theme.META_SP,
           current.waitOnly ? m.theme.warmInk : m.theme.accent);
       metaLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
       metaLabel.setMaxLines(2);
@@ -1096,7 +1096,7 @@ final class CookAssistant {
     List<String[]> items = sb.subList(1, sb.size());
     float fontScale = m.getResources().getConfiguration().fontScale;
     int colPx = (m.getResources().getDisplayMetrics().widthPixels - m.dp(52)) / 2;
-    float sizeSp = m.simple ? 18f : 16f;
+    float sizeSp = 16f;
     Paint tp = new Paint();
     tp.setTextSize(android.util.TypedValue.applyDimension(
         android.util.TypedValue.COMPLEX_UNIT_SP, sizeSp, m.getResources().getDisplayMetrics()));
@@ -1246,7 +1246,7 @@ final class CookAssistant {
       }
     } else {
       LinearLayout head = m.box(body, true);
-      TextView stepTitle = m.label(head, headText, m.simple ? 28 : Theme.PAGE_SP, m.theme.ink);
+      TextView stepTitle = m.label(head, headText, Theme.PAGE_SP, m.theme.ink);
       stepTitle.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
       stepTitle.setLineSpacing(m.dp(3), 1f);
       m.grow(stepTitle);
@@ -1257,23 +1257,23 @@ final class CookAssistant {
     m.gap(body, emptyHead ? 4 : (m.simple ? 12 : 10));
     List<String[]> seasoningBlock = parseSeasonings(bodyText);
     if (seasoningBlock != null) {
-      TextView leadTv = m.label(body, seasoningBlock.get(0)[0], m.simple ? 21 : 18, m.theme.body);
+      TextView leadTv = m.label(body, seasoningBlock.get(0)[0], 18, m.theme.body);
       leadTv.setTypeface(Typeface.DEFAULT);
-      leadTv.setLineSpacing(m.dp(4), m.simple ? 1f : 1.15f);
+      leadTv.setLineSpacing(m.dp(4), 1.15f);
       m.gap(body, m.simple ? 12 : 10);
       renderSeasoningList(body, seasoningBlock);
       String suf = seasoningBlock.get(0)[1];
       if (!suf.isEmpty()) {
         m.gap(body, m.simple ? 12 : 10);
-        TextView sufTv = m.label(body, suf, m.simple ? 21 : 18, m.theme.body);
+        TextView sufTv = m.label(body, suf, 18, m.theme.body);
         sufTv.setTypeface(Typeface.DEFAULT);
-        sufTv.setLineSpacing(m.dp(4), m.simple ? 1f : 1.15f);
+        sufTv.setLineSpacing(m.dp(4), 1.15f);
       }
     } else {
-      TextView prose = m.label(body, "", m.simple ? 24 : 18, m.theme.body);
+      TextView prose = m.label(body, "", 18, m.theme.body);
       prose.setTypeface(Typeface.DEFAULT);
       prose.setText(formatStepBody(bodyText));
-      prose.setLineSpacing(m.dp(m.simple ? 6 : 4), m.simple ? 1.12f : 1.15f);
+      prose.setLineSpacing(m.dp(4), 1.15f);
     }
     // CookPlan.parse 写入首步的是整道菜全部食材，默认折叠置于正文下方以免误导首步全放或挤走正文。
     if (!ingredients.isEmpty()) {
@@ -1356,7 +1356,7 @@ final class CookAssistant {
     } else if (!timed && !paused && timerTotal(s) <= 0) {
       LinearLayout addRow = m.box(body, true);
       TextView addBtn = m.action(addRow, "＋  添加计时", false, () -> addTimerDialog(s));
-      addBtn.setTextSize(m.simple ? 15 : Theme.ACTION_SP);
+      addBtn.setTextSize(Theme.ACTION_SP);
       addBtn.setTypeface(Typeface.DEFAULT_BOLD);
       addBtn.setTextColor(m.theme.accent);
       addBtn.setMinHeight(m.dp(48));
@@ -1389,7 +1389,7 @@ final class CookAssistant {
       String stText = overdue ? "时间到" : running ? "计时中" : paused ? "已暂停"
           : (s.estimated && !timerTotals.containsKey(s) ? "预估用时" : "建议用时");
       activeTimerState = m.label(timeCol, stText, 12, overdue ? m.theme.danger : running ? m.theme.accent : m.theme.muted);
-      int timerSp = m.simple ? 30 : 28;
+      int timerSp = 28;
       countdown.setFontFeatureSettings("tnum");
       countdown.setIncludeFontPadding(false);
       countdown.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1436,7 +1436,7 @@ final class CookAssistant {
       LinearLayout btnRow = m.box(timerCard, true);
       String btnText = overdue ? "取消" : running ? "暂停" : paused ? "继续" : "▷  开始计时";
       TextView mainBtn = m.action(btnRow, btnText, false, () -> toggleTimer(s));
-      mainBtn.setTextSize(m.simple ? 15 : Theme.ACTION_SP); mainBtn.setTypeface(Typeface.DEFAULT_BOLD);
+      mainBtn.setTextSize(Theme.ACTION_SP); mainBtn.setTypeface(Typeface.DEFAULT_BOLD);
       mainBtn.setMinHeight(m.dp(48)); m.pad(mainBtn, 16, 8);
       if (overdue) {
         mainBtn.setTextColor(m.theme.danger);
@@ -1489,10 +1489,10 @@ final class CookAssistant {
       LinearLayout nextCol = m.box(nextRow, false);
       m.grow(nextCol);
       TextView nextHead = m.label(nextCol, sameDish ? "下一步" : "下一步 · " + following.dish,
-          m.simple ? 13 : Theme.META_SP, sameDish ? m.theme.accent : m.theme.warmInk);
+          Theme.META_SP, sameDish ? m.theme.accent : m.theme.warmInk);
       nextHead.setTypeface(Typeface.DEFAULT_BOLD);
       nextHead.setSingleLine();
-      TextView preview = m.label(nextCol, following.text.replace('\n', ' '), m.simple ? 15 : Theme.BODY_SP, m.theme.muted);
+      TextView preview = m.label(nextCol, following.text.replace('\n', ' '), Theme.BODY_SP, m.theme.muted);
       preview.setSingleLine();
       preview.setEllipsize(TextUtils.TruncateAt.END);
       m.label(nextRow, "  ›", 16, m.theme.muted);
@@ -1530,11 +1530,11 @@ final class CookAssistant {
     m.grow(forward);
     forward.setBackground(m.theme.ripple(m.theme.accent, m.dp(14), 0, 0));
     forward.setTextColor(m.theme.onAccent);
-    int fwdSp = m.simple ? 18 : Theme.ACTION_SP;
+    int fwdSp = Theme.ACTION_SP;
     forward.setMinHeight(m.dp(m.simple ? 56 : 52));
     forward.setSingleLine();
     forward.setTextSize(fwdSp);
-    forward.setAutoSizeTextTypeUniformWithConfiguration(m.simple ? 14 : 13, fwdSp, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+    forward.setAutoSizeTextTypeUniformWithConfiguration(13, fwdSp, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
     forward.setTypeface(Typeface.DEFAULT_BOLD);
   }
 
@@ -1675,7 +1675,7 @@ final class CookAssistant {
     cheer.animate().scaleX(1).scaleY(1).setDuration(420)
         .setInterpolator(new android.view.animation.OvershootInterpolator()).start();
     if (!mealNote.isEmpty()) {
-      TextView note = m.label(card, mealNote, m.simple ? 15 : 14, m.theme.muted);
+      TextView note = m.label(card, mealNote, Theme.BODY_SP, m.theme.muted);
       note.setGravity(Gravity.CENTER);
       m.pad(note, 0, 4);
     }
