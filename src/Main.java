@@ -41,7 +41,7 @@ public class Main extends Activity {
   RecipeStore store;
   CookAssistant activeCook;
   private boolean enteringCook, skipNextAnim;
-  private Runnable homeReloadUi;
+  private Runnable homeReloadUi, homeMealRefresh;
   private int viewerToken, navTab = -1, showTab = -1;
 
   void markBookDirty() { if (store != null) store.markFullReload(); }
@@ -402,7 +402,7 @@ public class Main extends Activity {
 
   private void updateTodayBadge() {
     if (todayBadge == null) return;
-    int n = picked.size();
+    int n = totalPickedCount();
     todayBadge.setVisibility(n > 0 ? View.VISIBLE : View.GONE);
     todayBadge.setText(n > 99 ? "99+" : String.valueOf(n));
   }
@@ -427,7 +427,7 @@ public class Main extends Activity {
     if (theme.floatingNav) noClip(layout);
     page = box(null, false);
     LinearLayout.LayoutParams content = new LinearLayout.LayoutParams(-1, 0, 1);
-    boolean cooking = active == 3 && (!picked.isEmpty() || (simple && enteringCook));
+    boolean cooking = active == 3 && (anyPicked() || (simple && enteringCook));
     boolean compactTab = active == 0 || (!simple && (active == 1 || active == 2));
     int side = cooking ? 16 : compactTab ? 11 : active == 1 ? 14 : 11;
     layout.addView(page, content);
@@ -656,14 +656,15 @@ public class Main extends Activity {
   }
 
   private void selectedBar(TextView count, boolean animate) {
-    Collection<String> keys = simple ? selectedKeys() : picked;
+    int meal = activePickMeal();
+    Collection<String> keys = simple ? selectedKeys(meal) : mealPicked[meal];
     int n = keys.size();
     LinearLayout row = (LinearLayout) count.getParent();
     LinearLayout photos = (LinearLayout) row.getChildAt(0);
     boolean show = !keys.isEmpty();
     Object prev = row.getTag();
     if (show || !animate || !Boolean.TRUE.equals(prev)) {
-      count.setText("已选 " + n + " 道"); photos.removeAllViews();
+      count.setText(mealName(meal) + "已选 " + n + " 道"); photos.removeAllViews();
       Map<String, Recipe> recipes = recipesById(); Map<String, String[]> options = null;
       for (String key : keys) {
         Recipe r = recipes.get(key.split("#", 2)[0]); if (r == null) continue;
@@ -701,16 +702,22 @@ public class Main extends Activity {
   private void syncPlanWithBook() {
     loadPlan();
     Map<String, String[]> options = choices();
-    // 旧逐图合集曾按单菜保存，升级后仍代表整篇。
-    Set<String> saved = new LinkedHashSet<>(picked);
-    for (String key : saved) {
-      if (options.containsKey(key + "#all")) {
-        picked.remove(key);
-        selectDish(picked, key + "#all", true);
-      } else if (key.endsWith("#all")) selectDish(picked, key, true);
+    boolean changed = false;
+    for (int meal = 0; meal < 2; meal++) {
+      LinkedHashSet<String> set = mealPicked[meal];
+      Set<String> saved = new LinkedHashSet<>(set);
+      // 旧逐图合集曾按单菜保存，升级后仍代表整篇。
+      for (String key : saved) {
+        if (options.containsKey(key + "#all")) {
+          set.remove(key);
+          selectDish(set, key + "#all", true);
+        } else if (key.endsWith("#all")) selectDish(set, key, true);
+      }
+      set.retainAll(options.keySet());
+      if (mealServings[meal].keySet().retainAll(set)) changed = true;
+      if (!saved.equals(set)) changed = true;
     }
-    picked.retainAll(options.keySet());
-    if (!saved.equals(picked)) savePlan();
+    if (changed) savePlan();
   }
 
   void home() {
@@ -838,16 +845,23 @@ public class Main extends Activity {
       count = label(summary, "", 13, theme.ink);
       count.setTypeface(Typeface.DEFAULT_BOLD);
       grow(count);
-      TextView visit = action(summary, simple ? "查看调整" : "查看今日菜单  ›", true, this::planDay);
+      TextView visit = action(summary, simple ? "查看调整" : "查看今日菜单  ›", true, () -> {
+        if (simple && !store.isReady()) { say("正在加载菜谱，请稍候"); return; }
+        loadPlan(); today(this::home, activePickMeal());
+      });
       visit.setMinHeight(dp(32));
       visit.setTextSize(13);
       visit.setTypeface(Typeface.DEFAULT_BOLD);
       pad(visit, 11, 4);
       visit.setBackground(theme.ripple(theme.accent, dp(10), 0, 0));
-      summary.setOnClickListener(v -> planDay());
+      summary.setOnClickListener(v -> {
+        if (simple && !store.isReady()) { say("正在加载菜谱，请稍候"); return; }
+        loadPlan(); today(this::home, activePickMeal());
+      });
       selectedBar(count, false);
     } else {
       count = null;
+      homeMealRefresh = null;
       updateTodayBadge();
     }
     FrameLayout listHost = new FrameLayout(this), heroWrap = new FrameLayout(this);
@@ -861,6 +875,23 @@ public class Main extends Activity {
     HomeAdapter adapter = new HomeAdapter(count, heroWrap, listView, emptyScroll, emptyBox);
     listView.setAdapter(adapter);
     Runnable refresh = () -> { adapter.rebuild(); listView.setSelection(0); };
+    if (!homeTips) {
+      LinearLayout mealWrap = box(page, false);
+      mealWrap.setPadding(dp(2), dp(2), dp(2), dp(2));
+      Runnable syncMealBar = () -> {
+        int cur = activePickMeal();
+        int[] cnts = {mealPicked[MEAL_LUNCH].size(), mealPicked[MEAL_DINNER].size()};
+        renderMealSwitch(mealWrap, new String[] {"午餐", "晚餐"}, cur, cnts, simple, chosen -> {
+          if (chosen == activePickMeal()) return;
+          pickMeal = chosen;
+          if (homeMealRefresh != null) homeMealRefresh.run();
+          if (count != null) selectedBar(count, false);
+          adapter.notifyDataSetChanged();
+        });
+      };
+      homeMealRefresh = syncMealBar;
+      syncMealBar.run();
+    }
     if (homeTips) {
       homeTypeBar(page, Recipe.TIP_TYPES, "全部", homeTipType, type -> {
         homeTipType = type;
@@ -888,7 +919,7 @@ public class Main extends Activity {
     } else {
       syncFilters = null;
     }
-    homeReloadUi = () -> { if (count != null) selectedBar(count, false); if (syncFilters != null) syncFilters.run(); refresh.run(); };
+    homeReloadUi = () -> { if (homeMealRefresh != null) homeMealRefresh.run(); if (count != null) selectedBar(count, false); if (syncFilters != null) syncFilters.run(); refresh.run(); };
     page.addView(listHost, new LinearLayout.LayoutParams(-1, 0, 1));
     refresh.run();
     final Runnable[] pendingSearch = new Runnable[1];
@@ -1273,10 +1304,9 @@ public class Main extends Activity {
       if (!c.sub.isEmpty()) { h.meta.setText(c.sub); h.meta.setTextColor(c.fridgeHit ? theme.accent : theme.muted); }
       if (c.tip) { h.pick.setVisibility(View.GONE); h.tile.setOnClickListener(v -> detail(c.r)); return; }
       h.pick.setVisibility(View.VISIBLE);
-      boolean on = picked.contains(c.pickId);
-      if (c.collection) for (String k : picked) if (k.startsWith(c.pickId + "#")) on = true;
+      int meal = activePickMeal();
+      boolean on = isDishPicked(meal, c.pickId, c.collection, c.r.dir.getName());
       h.pick.removeAllViews();
-      if (simple) on |= picked.contains(c.r.dir.getName() + "#all");
       if (on) h.pick.addView(drawing(8, theme.accent), new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
       else {
         TextView plus = new TextView(Main.this);
@@ -1286,13 +1316,20 @@ public class Main extends Activity {
         h.pick.addView(plus, new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER));
       }
       h.pick.setBackground(theme.ripple(Color.TRANSPARENT, dp(22), 0, 0));
-      h.pick.setContentDescription(c.collection ? "选择合集中的菜" : on ? "从今日移除" : "加入今日");
-      Runnable changed = () -> { notifyDataSetChanged(); if (heroRefresh[0] != null) heroRefresh[0].run(); if (count != null) selectedBar(count, true); };
+      String mn = mealName(meal);
+      h.pick.setContentDescription(c.collection ? "选择合集加入" + mn : on ? "从" + mn + "移除" : "加入" + mn);
+      Runnable changed = () -> {
+        notifyDataSetChanged();
+        if (homeMealRefresh != null) homeMealRefresh.run();
+        if (heroRefresh[0] != null) heroRefresh[0].run();
+        if (count != null) selectedBar(count, true);
+      };
       h.pick.setOnClickListener(v -> {
+        int target = activePickMeal();
         if (c.collection && reviewOldPlan()) return;
-        if (c.collection) { chooseDishes(c.r, changed); return; }
-        boolean add = !picked.contains(c.pickId);
-        if (simple) toggleToday(c.pickId); else { selectDish(picked, c.pickId, add); savePlan(); }
+        if (c.collection) { chooseDishes(c.r, target, changed); return; }
+        boolean add = !mealPicked[target].contains(c.pickId);
+        toggleMealDish(target, c.pickId);
         changed.run(); popFeedback(h.pick, add);
       });
       h.tile.setOnClickListener(v -> { if (c.dish == null) detail(c.r); else detail(c.r, c.dish, Main.this::home, false, ""); });
@@ -1434,7 +1471,8 @@ public class Main extends Activity {
     keys.add(key);
   }
 
-  private void chooseDishes(Recipe recipe, Runnable update) {
+  private void chooseDishes(Recipe recipe, int meal, Runnable update) {
+    LinkedHashSet<String> set = mealPicked[meal];
     List<String> keys = new ArrayList<>(), names = new ArrayList<>();
     for (Map.Entry<String, String[]> e : choices().entrySet()) {
       String[] item = e.getValue();
@@ -1444,17 +1482,15 @@ public class Main extends Activity {
       names.add(item.length > 3 ? item[3] : "整篇合集");
     }
     boolean[] selected = new boolean[keys.size()];
-    boolean whole = simple && picked.contains(recipe.dir.getName() + "#all");
-
-
-    for (int i = 0; i < keys.size(); i++) selected[i] = whole || picked.contains(keys.get(i));
-    theme.dialog(this).setTitle(recipe.name())
+    boolean whole = simple && set.contains(recipe.dir.getName() + "#all");
+    for (int i = 0; i < keys.size(); i++) selected[i] = whole || set.contains(keys.get(i));
+    theme.dialog(this).setTitle(recipe.name() + " · " + mealName(meal))
         .setMultiChoiceItems(names.toArray(new String[0]), selected, (dialog, index, on) -> {
           String key = keys.get(index);
-          if (simple) toggleToday(key); else selectDish(picked, key, on);
+          if (simple) toggleMealDish(meal, key);
+          else { selectDish(set, key, on); if (!on) mealServings[meal].remove(key); savePlan(); }
           for (int i = 0; i < keys.size(); i++)
-            ((AlertDialog) dialog).getListView().setItemChecked(i, picked.contains(keys.get(i)));
-          if (!simple) savePlan();
+            ((AlertDialog) dialog).getListView().setItemChecked(i, set.contains(keys.get(i)));
           update.run();
         }).setPositiveButton("完成", null).show();
   }
@@ -2053,7 +2089,15 @@ public class Main extends Activity {
   }
 
   private void servingDialog(Recipe r, String key, String hint, Runnable refresh) {
-    int[] old = r.servings.get(key);
+    servingDialog(r, key, hint, r.servings.get(key), "仅换算明确用量，调味料请酌量添加。原文和图片保持不变。", pair -> {
+      try { r.setServings(key, pair); onRecipeChanged(r); }
+      catch (Exception e) { say("保存失败，请检查存储空间后重试"); return; }
+      refresh.run();
+    });
+  }
+
+  private void servingDialog(Recipe r, String key, String hint, int[] old, String tip,
+      java.util.function.Consumer<int[]> onSave) {
     LinearLayout form = box(null, false);
     pad(form, 20, 10);
     label(form, "原人数", 15, theme.accent);
@@ -2062,7 +2106,7 @@ public class Main extends Activity {
     EditText target = input(form, "这次几人吃？", old == null ? "" : String.valueOf(old[1]), false);
     base.setInputType(InputType.TYPE_CLASS_NUMBER);
     target.setInputType(InputType.TYPE_CLASS_NUMBER);
-    label(form, "仅换算明确用量，调味料请酌量添加。原文和图片保持不变。", 14, theme.muted);
+    label(form, tip, 14, theme.muted);
     AlertDialog dialog = theme.dialog(this).setTitle("按人数换算").setView(form)
         .setPositiveButton("确定", null).setNegativeButton("取消", null)
         .setNeutralButton(old == null ? null : "重置", null).show();
@@ -2081,10 +2125,8 @@ public class Main extends Activity {
           pair[i] = Integer.parseInt(value);
         }
       }
-      try { r.setServings(key, pair); onRecipeChanged(r); }
-      catch (Exception e) { say("保存失败，请检查存储空间后重试"); return; }
       dialog.dismiss();
-      refresh.run();
+      onSave.accept(pair);
     };
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(save);
     if (old != null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(save);
@@ -2131,8 +2173,7 @@ public class Main extends Activity {
     if (toTip) {
       String id = r.dir.getName();
       CookAssistant.cancelTimers(this, id);
-      boolean changed = picked.removeIf(k -> k.equals(id) || k.startsWith(id + "#"));
-      if (changed) savePlan();
+      if (removeRecipeFromMeals(id)) savePlan();
     }
     onRecipeChanged(r);
     say(toTip ? "已转为做饭技巧" : "已转为菜谱");
@@ -2204,11 +2245,18 @@ public class Main extends Activity {
       return;
     }
     loadPlan();
-    if (picked.isEmpty()) { say("今日菜单已清空"); planDay(); return; }
-    startCooking(choices(), dishIdx, stepText);
+    int meal = planKey != null && planKey.startsWith("lunch:") ? MEAL_LUNCH : MEAL_DINNER;
+    if (mealPicked[meal].isEmpty()) {
+      say(mealName(meal) + "菜单已清空");
+      today(this::home, meal);
+      return;
+    }
+    startCooking(choices(), meal, dishIdx, stepText);
   }
 
-  private void autoMenuDialog(Runnable prev) {
+  private void autoMenuDialog(Runnable prev) { autoMenuDialog(activePickMeal(), prev); }
+
+  private void autoMenuDialog(int meal, Runnable prev) {
     Map<String, Recipe> recipes = recipesById();
     List<String[]> candidates = new ArrayList<>();
     long now = System.currentTimeMillis();
@@ -2221,18 +2269,27 @@ public class Main extends Activity {
       candidates.add(new String[] {key, child ? Import.type(dish, item[1]) : r.type(dish), last > 0 && now - last < 259200000L ? "1" : "0", String.valueOf(est)});
     }
     if (candidates.isEmpty()) { say("先添加几道菜谱再来配一桌吧"); return; }
-    theme.dialog(this).setTitle("帮我配一桌").setItems(new String[] {"两菜一汤（荤素均衡）", "三菜一汤（丰盛一桌）", "快手一人食（少油快炒）"}, (d, which) -> {
+    theme.dialog(this).setTitle("帮我配一桌 · " + mealName(meal)).setItems(new String[] {"两菜一汤（荤素均衡）", "三菜一汤（丰盛一桌）", "快手一人食（少油快炒）"}, (d, which) -> {
       List<String> selected = CookPlan.autoMenu(candidates, which, new Random());
-      picked.clear(); picked.addAll(selected); savePlan();
-      say("已为你搭配 " + selected.size() + " 道菜，可点右侧微调"); today(prev);
+      mealPicked[meal].clear();
+      mealPicked[meal].addAll(selected);
+      mealServings[meal].clear();
+      pickMeal = meal;
+      savePlan();
+      say("已为" + mealName(meal) + "搭配 " + selected.size() + " 道菜，可点右侧微调");
+      today(prev, meal);
     }).setNegativeButton("取消", null).show();
   }
 
   void detail(Recipe r, String[] child, Runnable prev, boolean readOnly, String result) {
-    detail(r, child, prev, readOnly, result, -1, null);
+    detail(r, child, prev, readOnly, result, -1, null, -1);
   }
 
-  private void todayAction(LinearLayout row, Recipe r, String[] child) {
+  private void detail(Recipe r, String[] child, Runnable prev, boolean readOnly, String result, int mealCtx) {
+    detail(r, child, prev, readOnly, result, -1, null, mealCtx);
+  }
+
+  private void todayAction(LinearLayout row, Recipe r, String[] child, int mealCtx) {
     String id = r.dir.getName(), key = child == null ? id : child[3];
     boolean collection = child == null && !r.children().isEmpty();
     TextView button = label(row, "", 17, theme.accent);
@@ -2240,18 +2297,21 @@ public class Main extends Activity {
     button.setMinHeight(dp(50));
     grow(button);
     Runnable refresh = () -> {
-      boolean on = included(key, id);
-      button.setText(collection ? "今天吃 · 选菜" : on ? "✓ 已选" : "今天吃");
+      int meal = mealCtx == MEAL_LUNCH || mealCtx == MEAL_DINNER ? mealCtx : activePickMeal();
+      boolean on = included(meal, key, id);
+      String mn = mealName(meal);
+      button.setText(collection ? mn + " · 选菜" : on ? "✓ " + mn + "已选" : mn + "吃");
       button.setBackground(theme.ripple(theme.accentSoft, dp(14), 0, 0));
     };
     button.setOnClickListener(v -> {
-      if (collection) { if (!reviewOldPlan()) chooseDishes(r, refresh); }
-      else { toggleToday(key); refresh.run(); }
+      int meal = mealCtx == MEAL_LUNCH || mealCtx == MEAL_DINNER ? mealCtx : activePickMeal();
+      if (collection) { if (!reviewOldPlan()) chooseDishes(r, meal, refresh); }
+      else { toggleMealDish(meal, key); refresh.run(); }
     });
     refresh.run();
   }
 
-  private void detail(Recipe r, String[] child, Runnable prev, boolean readOnly, String result, int initTab, int[] savedScrolls) {
+  private void detail(Recipe r, String[] child, Runnable prev, boolean readOnly, String result, int initTab, int[] savedScrolls, int mealCtx) {
     boolean whole = child == null;
     if (whole && r.isTip()) { tipDetail(r, prev, readOnly, result); return; }
     String title = whole ? r.name() : child[0], text = whole ? r.text : child[1];
@@ -2306,7 +2366,7 @@ public class Main extends Activity {
         ys[i] = savedScrolls != null && i < savedScrolls.length && savedScrolls[i] > 0
             ? savedScrolls[i] : pages.getChildAt(i).getScrollY();
       }
-      detail(r, child, prev, readOnly, "", curTab, ys);
+      detail(r, child, prev, readOnly, "", curTab, ys, mealCtx);
     };
 
     boolean hasToday = !readOnly && (!whole || dishes.isEmpty());
@@ -2353,17 +2413,20 @@ public class Main extends Activity {
         plp.leftMargin = dp(8);
         pick.setLayoutParams(plp);
         Runnable syncPick = () -> {
-          boolean on = picked.contains(todayKey);
-          pick.setText(on ? "已选 ✓" : "+ 加入今日");
+          int meal = mealCtx == MEAL_LUNCH || mealCtx == MEAL_DINNER ? mealCtx : activePickMeal();
+          boolean on = mealPicked[meal].contains(todayKey);
+          pick.setText(on ? mealName(meal) + "已选 ✓" : "+ 加入" + mealName(meal));
           pick.setTextColor(on ? theme.onAccent : theme.accent);
           pick.setBackground(theme.ripple(on ? theme.accent : theme.accentSoft, dp(12), 0, 0));
         };
         syncPick.run();
         pick.setOnClickListener(v -> {
-          selectDish(picked, todayKey, !picked.contains(todayKey));
-          savePlan();
+          int meal = mealCtx == MEAL_LUNCH || mealCtx == MEAL_DINNER ? mealCtx : activePickMeal();
+          boolean add = !mealPicked[meal].contains(todayKey);
+          toggleMealDish(meal, todayKey);
           syncPick.run();
           pulse(pick);
+          if (add && mealPicked[otherMeal(meal)].contains(todayKey)) say("已加入" + mealName(meal) + "（" + mealName(otherMeal(meal)) + "也有）");
         });
       }
       Runnable editNote = () -> noteDialog(r, servingKey, title, rebuild);
@@ -2413,10 +2476,10 @@ public class Main extends Activity {
       if (photos || simple) {
         LinearLayout footer = box(layout, true);
         pad(footer, 14, 10);
-        if (simple && !readOnly) todayAction(footer, r, child);
+        if (simple && !readOnly) todayAction(footer, r, child, mealCtx);
         if (!photos) return;
         TextView cook = action(footer, "开始做菜", true,
-            () -> startSingleCooking(r, child, title, text, servingKey, () -> detail(r, child, prev, readOnly, "")));
+            () -> startSingleCooking(r, child, title, text, servingKey, () -> detail(r, child, prev, readOnly, "", mealCtx)));
         grow(cook);
         if (simple) return;
         footer.addView(new Space(this), dp(8), 1);
@@ -2642,7 +2705,7 @@ public class Main extends Activity {
     LinearLayout footer = box(layout, simple || singleDish);
     pad(footer, 14, 10);
     if (simple && !readOnly) {
-      todayAction(footer, r, child);
+      todayAction(footer, r, child, mealCtx);
       footer.addView(new Space(this), dp(8), 1);
       if (singleDish) grow(action(footer, "开始做菜", true,
           () -> startSingleCooking(r, child, title, text, servingKey, rebuild)));
@@ -2652,7 +2715,7 @@ public class Main extends Activity {
     TextView start;
     if (singleDish) {
       TextView cook = action(footer, "开始做菜", true,
-          () -> startSingleCooking(r, child, title, text, servingKey, () -> detail(r, child, prev, readOnly, "")));
+          () -> startSingleCooking(r, child, title, text, servingKey, () -> detail(r, child, prev, readOnly, "", mealCtx)));
       grow(cook);
       footer.addView(new Space(this), dp(8), 1);
       start = action(footer, photos ? "大图常亮" : "文字常亮", false, open);
@@ -2982,7 +3045,7 @@ public class Main extends Activity {
                 String rid = r.dir.getName();
                 r.clean(true);
                 CookAssistant.cancelTimers(this, rid);
-                if (picked.removeIf(k -> k.equals(rid) || k.startsWith(rid + "#"))) savePlan();
+                if (removeRecipeFromMeals(rid)) savePlan();
                 onRecipeRemoved(rid);
                 home();
               }).show();
@@ -6329,110 +6392,284 @@ public class Main extends Activity {
         });
   }
 
-  // ===== 今日选菜与买菜清单：仅存 SharedPreferences，按自然日保存 =====
+  // ===== 今日选菜与买菜清单：按自然日与餐次（午餐/晚餐）独立存储，全天为汇总视图 =====
   private static final String PREF_BUY = "today_shopping";
-  final java.util.LinkedHashSet<String> picked = new java.util.LinkedHashSet<>();
-  final java.util.LinkedHashSet<String> checkedItems = new java.util.LinkedHashSet<>();
-  final Map<String, String> checkedAmounts = new LinkedHashMap<>();
+  static final int MEAL_LUNCH = 0, MEAL_DINNER = 1, MEAL_ALL = 2;
+  int pickMeal = -1, menuScope = MEAL_ALL, buyScope = MEAL_ALL;
+  @SuppressWarnings("unchecked")
+  final LinkedHashSet<String>[] mealPicked = new LinkedHashSet[] {new LinkedHashSet<>(), new LinkedHashSet<>()};
+  @SuppressWarnings("unchecked")
+  final LinkedHashSet<String>[] mealChecked = new LinkedHashSet[] {new LinkedHashSet<>(), new LinkedHashSet<>()};
+  @SuppressWarnings("unchecked")
+  final Map<String, String>[] mealCheckedAmounts = new Map[] {new LinkedHashMap<>(), new LinkedHashMap<>()};
+  @SuppressWarnings("unchecked")
+  final Map<String, int[]>[] mealServings = new Map[] {new LinkedHashMap<>(), new LinkedHashMap<>()};
   private String stalePlanDate = "";
 
   private android.content.SharedPreferences buyPrefs() {
     return getSharedPreferences(PREF_BUY, MODE_PRIVATE);
   }
 
+  private int defaultMeal() {
+    return Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < 14 ? MEAL_LUNCH : MEAL_DINNER;
+  }
+
+  private int activePickMeal() {
+    if (pickMeal != MEAL_LUNCH && pickMeal != MEAL_DINNER) pickMeal = defaultMeal();
+    return pickMeal;
+  }
+
+  private static int otherMeal(int meal) { return meal == MEAL_LUNCH ? MEAL_DINNER : MEAL_LUNCH; }
+  private static String mealName(int meal) { return meal == MEAL_LUNCH ? "午餐" : meal == MEAL_DINNER ? "晚餐" : "全天"; }
+  private static String buyScopeName(int scope) { return scope == MEAL_LUNCH ? "午餐" : scope == MEAL_DINNER ? "晚餐" : "一起买"; }
+  private static String manualPrefKey(int meal) { return meal == MEAL_LUNCH ? "manual_0" : "manual_1"; }
+  private static String removedPrefKey(int meal) { return meal == MEAL_LUNCH ? "removed_0" : "removed_1"; }
+
+  private int totalPickedCount() { return mealPicked[MEAL_LUNCH].size() + mealPicked[MEAL_DINNER].size(); }
+  private boolean anyPicked() { return !mealPicked[MEAL_LUNCH].isEmpty() || !mealPicked[MEAL_DINNER].isEmpty(); }
+
+  private String rawManual(int meal) {
+    SharedPreferences sp = buyPrefs();
+    String cur = sp.getString(manualPrefKey(meal), null);
+    if (cur != null) return cur;
+    return meal == MEAL_DINNER && sp.getInt("plan_v", 0) < 2 ? sp.getString("manual", "") : "";
+  }
+
+  private Set<String> rawRemoved(int meal) {
+    SharedPreferences sp = buyPrefs();
+    if (sp.contains(removedPrefKey(meal))) return sp.getStringSet(removedPrefKey(meal), Collections.emptySet());
+    return meal == MEAL_DINNER && sp.getInt("plan_v", 0) < 2
+        ? sp.getStringSet("removed", Collections.emptySet()) : Collections.emptySet();
+  }
+
+  private boolean hasManualItems(int meal) { return !rawManual(meal).trim().isEmpty(); }
+  private boolean hasManualItems() { return hasManualItems(MEAL_LUNCH) || hasManualItems(MEAL_DINNER); }
+
+  private boolean isDishPicked(int meal, String pickId, boolean collection, String recipeId) {
+    Set<String> set = mealPicked[meal];
+    boolean on = set.contains(pickId);
+    if (collection) for (String k : set) if (k.startsWith(pickId + "#")) on = true;
+    if (simple) on |= set.contains(recipeId + "#all");
+    return on;
+  }
+
+  private boolean removeRecipeFromMeals(String recipeId) {
+    boolean changed = false;
+    for (int meal = 0; meal < 2; meal++) {
+      boolean hit = mealPicked[meal].removeIf(k -> k.equals(recipeId) || k.startsWith(recipeId + "#"));
+      hit |= mealServings[meal].keySet().removeIf(k -> k.equals(recipeId) || k.startsWith(recipeId + "#"));
+      changed |= hit;
+    }
+    return changed;
+  }
+
+  private void renderMealSwitch(LinearLayout host, String[] labels, int active, int[] counts,
+      boolean forSimple, java.util.function.IntConsumer onSelect) {
+    host.removeAllViews();
+    LinearLayout bar = box(host, true);
+    bar.setBackground(theme.shape(softFill(), dp(forSimple ? 14 : 12), theme.framedCard ? theme.border : 0, theme.framedCard ? dp(1) : 0));
+    pad(bar, 3, 3);
+    for (int i = 0; i < labels.length; i++) {
+      final int idx = i;
+      boolean on = i == active;
+      String text = labels[i] + (counts != null && i < counts.length && counts[i] > 0 ? " " + counts[i] : "");
+      TextView tab = label(bar, text, forSimple ? 15 : 13, on ? theme.accent : theme.body);
+      tab.setGravity(Gravity.CENTER);
+      tab.setSingleLine();
+      tab.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+      tab.setMinHeight(dp(forSimple ? 42 : 32));
+      tab.setBackground(theme.ripple(on ? theme.surface : Color.TRANSPARENT, dp(forSimple ? 11 : 9),
+          on && theme.framedCard ? Theme.withAlpha(theme.accent, 0x44) : 0, on && theme.framedCard ? dp(1) : 0));
+      if (on) applySoftShadow(tab, 1);
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+      if (i > 0) lp.leftMargin = dp(3);
+      tab.setLayoutParams(lp);
+      tab.setOnClickListener(v -> onSelect.accept(idx));
+    }
+  }
+
   private String todayKey() {
     return new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
   }
 
-  private boolean hasManualItems() {
-    return !buyPrefs().getString("manual", "").trim().isEmpty();
-  }
-
-  private void loadPlan() {
-    android.content.SharedPreferences sp = buyPrefs();
-    picked.clear();
-    checkedItems.clear();
-    checkedAmounts.clear();
-    stalePlanDate = "";
-    String savedDate = sp.getString("date", "");
-    String saved = sp.getString("keys", "");
-    if (!saved.isEmpty()) for (String k : saved.split("\\n")) if (!k.isEmpty()) picked.add(k);
-    String manualStr = sp.getString("manual", "");
-    if (!todayKey().equals(savedDate)) {
-      if (picked.isEmpty() && manualStr.trim().isEmpty()) {
-        sp.edit().remove("manual").remove("removed").remove("checked_amounts").apply();
-        savePlan();
-        return;
-      }
-      stalePlanDate = savedDate.isEmpty() ? "之前" : savedDate;
-    }
-    String amtsJson = sp.getString("checked_amounts", "");
-    if (!amtsJson.isEmpty()) {
+  private void loadCheckedInto(int meal, String done, String amtsJson, String manualStr) {
+    LinkedHashSet<String> checked = mealChecked[meal];
+    Map<String, String> amounts = mealCheckedAmounts[meal];
+    checked.clear();
+    amounts.clear();
+    if (amtsJson != null && !amtsJson.isEmpty()) {
       try {
-        org.json.JSONObject obj = new org.json.JSONObject(amtsJson);
+        JSONObject obj = new JSONObject(amtsJson);
         for (Iterator<String> it = obj.keys(); it.hasNext();) {
           String key = it.next();
-          checkedAmounts.put(key, obj.optString(key, ""));
+          amounts.put(key, obj.optString(key, ""));
         }
       } catch (Exception ignored) {}
     }
     Set<String> manualPairs = new HashSet<>();
     for (String line : manualStr.split("\n")) if (line.contains("=")) manualPairs.add(line);
-    String done = sp.getString("checked", "");
-    if (!done.isEmpty()) {
-      for (String raw : done.split("\\n")) {
-        if (raw.isEmpty()) continue;
-        if (raw.startsWith("i:")) {
-          int eq = raw.indexOf('=');
-          if (eq > 2) {
-            String pair = raw.substring(2);
-            if (manualPairs.contains(pair)) {
-              checkedItems.add("m:" + pair);
-            } else {
-              String ck = "i:" + Shopping.canonicalName(raw.substring(2, eq));
-              checkedItems.add(ck);
-              String oldAmt = raw.substring(eq + 1);
-              if (!checkedAmounts.containsKey(ck) && !oldAmt.isEmpty()) checkedAmounts.put(ck, oldAmt);
-            }
+    if (done == null || done.isEmpty()) return;
+    for (String raw : done.split("\n")) {
+      if (raw.isEmpty()) continue;
+      if (raw.startsWith("i:")) {
+        int eq = raw.indexOf('=');
+        if (eq > 2) {
+          String pair = raw.substring(2);
+          if (manualPairs.contains(pair)) {
+            checked.add("m:" + pair);
           } else {
-            checkedItems.add("i:" + Shopping.canonicalName(raw.substring(2)));
+            String ck = "i:" + Shopping.canonicalName(raw.substring(2, eq));
+            checked.add(ck);
+            String oldAmt = raw.substring(eq + 1);
+            if (!amounts.containsKey(ck) && !oldAmt.isEmpty()) amounts.put(ck, oldAmt);
           }
         } else {
-          checkedItems.add(raw);
+          checked.add("i:" + Shopping.canonicalName(raw.substring(2)));
         }
+      } else {
+        checked.add(raw);
       }
     }
   }
 
-  private void savePlan() {
-    StringBuilder k = new StringBuilder(), c = new StringBuilder();
-    for (String s : picked) { if (k.length() > 0) k.append('\n'); k.append(s); }
-    org.json.JSONObject amts = new org.json.JSONObject();
-    for (String s : checkedItems) {
-      if (c.length() > 0) c.append('\n');
-      c.append(s);
-      String a = checkedAmounts.get(s);
-      if (a != null) try { amts.put(s, a); } catch (Exception ignored) {}
+  private void loadPlan() {
+    SharedPreferences sp = buyPrefs();
+    for (int i = 0; i < 2; i++) {
+      mealPicked[i].clear();
+      mealChecked[i].clear();
+      mealCheckedAmounts[i].clear();
+      mealServings[i].clear();
     }
-    SharedPreferences prefs = buyPrefs();
-    String prevKeys = prefs.getString("keys", ""), prevDate = prefs.getString("date", "");
-    boolean dateChanged = !todayKey().equals(prevDate), removedAny = false;
-    if (!prevKeys.isEmpty()) for (String old : prevKeys.split("\\n")) if (!old.isEmpty() && !picked.contains(old)) { removedAny = true; break; }
-    SharedPreferences.Editor edit = prefs.edit();
-    if (!k.toString().equals(prevKeys)) edit.remove("removed");
-    edit.putString("date", todayKey()).putString("keys", k.toString()).putString("checked", c.toString())
-        .putString("checked_amounts", amts.length() == 0 ? "" : amts.toString()).apply();
     stalePlanDate = "";
-    if (dateChanged || picked.isEmpty() || removedAny) CookAssistant.cancelTimers(this, null);
+    String savedDate = sp.getString("date", "");
+    boolean v2 = sp.getInt("plan_v", 0) >= 2;
+    if (!v2) {
+      // 旧版单集合数据全部归入晚餐，保留已买状态与原做菜进度。
+      String oldKeys = sp.getString("keys", "");
+      if (!oldKeys.isEmpty()) for (String k : oldKeys.split("\n")) if (!k.isEmpty()) mealPicked[MEAL_DINNER].add(k);
+      String oldManual = sp.getString("manual", "");
+      loadCheckedInto(MEAL_DINNER, sp.getString("checked", ""), sp.getString("checked_amounts", ""), oldManual);
+      if (!todayKey().equals(savedDate)) {
+        if (mealPicked[MEAL_DINNER].isEmpty() && oldManual.trim().isEmpty()) {
+          sp.edit().remove("manual").remove("removed").remove("checked_amounts").apply();
+          savePlan();
+          return;
+        }
+        stalePlanDate = savedDate.isEmpty() ? "之前" : savedDate;
+      }
+      return;
+    }
+    for (int i = 0; i < 2; i++) {
+      String saved = sp.getString("keys_" + i, "");
+      if (!saved.isEmpty()) for (String k : saved.split("\n")) if (!k.isEmpty()) mealPicked[i].add(k);
+      loadCheckedInto(i, sp.getString("checked_" + i, ""), sp.getString("checked_amounts_" + i, ""), rawManual(i));
+      String sj = sp.getString("servings_" + i, "");
+      if (!sj.isEmpty()) {
+        try {
+          JSONObject obj = new JSONObject(sj);
+          for (Iterator<String> it = obj.keys(); it.hasNext();) {
+            String key = it.next();
+            JSONArray pair = obj.optJSONArray(key);
+            if (pair != null && pair.length() == 2 && pair.optInt(0) > 0 && pair.optInt(1) > 0)
+              mealServings[i].put(key, new int[] {pair.optInt(0), pair.optInt(1)});
+          }
+        } catch (Exception ignored) {}
+      }
+    }
+    if (!todayKey().equals(savedDate)) {
+      if (!anyPicked() && !hasManualItems()) {
+        sp.edit().remove("manual_0").remove("manual_1").remove("removed_0").remove("removed_1")
+            .remove("checked_amounts_0").remove("checked_amounts_1").remove("servings_0").remove("servings_1")
+            .remove("manual").remove("removed").remove("checked_amounts").apply();
+        savePlan();
+        return;
+      }
+      stalePlanDate = savedDate.isEmpty() ? "之前" : savedDate;
+    }
+  }
+
+  private void savePlan() {
+    SharedPreferences sp = buyPrefs();
+    boolean wasV2 = sp.getInt("plan_v", 0) >= 2;
+    String prevDate = sp.getString("date", "");
+    boolean dateChanged = !todayKey().equals(prevDate);
+    SharedPreferences.Editor edit = sp.edit();
+    boolean[] removedAny = new boolean[2];
+    if (!wasV2) {
+      // 首次写入 v2 时将旧版晚餐手动项与已移除项一并无损迁移。
+      if (!sp.contains("manual_1") && sp.contains("manual")) edit.putString("manual_1", sp.getString("manual", ""));
+      if (!sp.contains("removed_1") && sp.contains("removed"))
+        edit.putStringSet("removed_1", new HashSet<>(sp.getStringSet("removed", Collections.emptySet())));
+    }
+    for (int i = 0; i < 2; i++) {
+      StringBuilder k = new StringBuilder(), c = new StringBuilder();
+      for (String s : mealPicked[i]) { if (k.length() > 0) k.append('\n'); k.append(s); }
+      JSONObject amts = new JSONObject();
+      for (String s : mealChecked[i]) {
+        if (c.length() > 0) c.append('\n');
+        c.append(s);
+        String a = mealCheckedAmounts[i].get(s);
+        if (a != null) try { amts.put(s, a); } catch (Exception ignored) {}
+      }
+      JSONObject servs = new JSONObject();
+      for (Map.Entry<String, int[]> e : mealServings[i].entrySet()) {
+        int[] p = e.getValue();
+        if (p != null && p.length == 2 && p[0] > 0 && p[1] > 0)
+          try { servs.put(e.getKey(), new JSONArray().put(p[0]).put(p[1])); } catch (Exception ignored) {}
+      }
+      String prevKeys = wasV2 ? sp.getString("keys_" + i, "") : (i == MEAL_DINNER ? sp.getString("keys", "") : "");
+      if (!prevKeys.isEmpty()) for (String old : prevKeys.split("\n"))
+        if (!old.isEmpty() && !mealPicked[i].contains(old)) { removedAny[i] = true; break; }
+      if (!k.toString().equals(prevKeys)) edit.remove(removedPrefKey(i));
+      edit.putString("keys_" + i, k.toString()).putString("checked_" + i, c.toString())
+          .putString("checked_amounts_" + i, amts.length() == 0 ? "" : amts.toString())
+          .putString("servings_" + i, servs.length() == 0 ? "" : servs.toString());
+    }
+    edit.putInt("plan_v", 2).putString("date", todayKey()).apply();
+    stalePlanDate = "";
+    // 仅清理发生删菜或清空的餐次计时器，改晚餐绝不重置午餐。
+    if (dateChanged) CookAssistant.cancelTimers(this, null);
+    else {
+      if (removedAny[MEAL_LUNCH]) CookAssistant.cancelMealTimers(this, true);
+      if (removedAny[MEAL_DINNER]) CookAssistant.cancelMealTimers(this, false);
+    }
+  }
+
+  private void clearMealPlan(int meal, Runnable refresh) {
+    SharedPreferences sp = buyPrefs();
+    boolean wasV2 = sp.getInt("plan_v", 0) >= 2;
+    mealPicked[meal].clear();
+    mealChecked[meal].clear();
+    mealCheckedAmounts[meal].clear();
+    mealServings[meal].clear();
+    SharedPreferences.Editor ed = sp.edit().putString(manualPrefKey(meal), "")
+        .remove(removedPrefKey(meal)).remove("checked_amounts_" + meal).remove("servings_" + meal)
+        .putString("keys_" + meal, "").putString("checked_" + meal, "");
+    if (!wasV2 && meal == MEAL_DINNER) {
+      ed.remove("manual").remove("removed").remove("checked_amounts")
+          .putString("keys", "").putString("checked", "");
+    }
+    ed.apply();
+    CookAssistant.cancelMealTimers(this, meal == MEAL_LUNCH);
+    savePlan();
+    refresh.run();
   }
 
   private void clearPlan(Runnable refresh) {
-    picked.clear();
-    checkedItems.clear();
-    checkedAmounts.clear();
+    for (int i = 0; i < 2; i++) {
+      mealPicked[i].clear();
+      mealChecked[i].clear();
+      mealCheckedAmounts[i].clear();
+      mealServings[i].clear();
+    }
     stalePlanDate = "";
     buyPrefs().edit().remove("manual").remove("removed").remove("checked_amounts").remove("shared_title")
-        .putString("date", todayKey()).putString("keys", "").putString("checked", "").apply();
+        .remove("manual_0").remove("manual_1").remove("removed_0").remove("removed_1")
+        .remove("checked_amounts_0").remove("checked_amounts_1").remove("servings_0").remove("servings_1")
+        .putInt("plan_v", 2).putString("date", todayKey())
+        .putString("keys", "").putString("checked", "")
+        .putString("keys_0", "").putString("checked_0", "")
+        .putString("keys_1", "").putString("checked_1", "").apply();
     CookAssistant.cancelTimers(this, null);
     refresh.run();
   }
@@ -6449,9 +6686,9 @@ public class Main extends Activity {
     return true;
   }
 
-  private List<String> selectedKeys() {
+  private List<String> selectedKeys(int meal) {
     List<String> keys = new ArrayList<>();
-    for (String key : picked) {
+    for (String key : mealPicked[meal]) {
       if (!key.endsWith("#all")) keys.add(key);
       else {
         Recipe r = recipesById().get(key.split("#", 2)[0]);
@@ -6461,13 +6698,17 @@ public class Main extends Activity {
     return keys;
   }
 
-  private void toggleToday(String key) {
+  private void toggleMealDish(int meal, String key) {
     if (reviewOldPlan()) return;
+    LinkedHashSet<String> set = mealPicked[meal];
     String id = key.split("#", 2)[0];
-    if (picked.remove(id + "#all")) {
-      for (String[] dish : recipesById().get(id).children()) picked.add(dish[3]);
+    if (simple && set.remove(id + "#all")) {
+      Recipe r = recipesById().get(id);
+      if (r != null) for (String[] dish : r.children()) set.add(dish[3]);
     }
-    selectDish(picked, key, !picked.contains(key));
+    boolean add = !set.contains(key);
+    selectDish(set, key, add);
+    if (!add) mealServings[meal].remove(key);
     savePlan();
   }
 
@@ -6498,8 +6739,8 @@ public class Main extends Activity {
     return bar;
   }
 
-  private java.util.LinkedHashMap<String, String[]> choices() {
-    java.util.LinkedHashMap<String, String[]> map = new java.util.LinkedHashMap<>();
+  private LinkedHashMap<String, String[]> choices() {
+    LinkedHashMap<String, String[]> map = new LinkedHashMap<>();
     for (Recipe r : book) {
       if (r.isTip()) continue;
       String display = r.name();
@@ -6507,7 +6748,6 @@ public class Main extends Activity {
       if (!ds.isEmpty()) {
         for (String[] d : ds)
           map.put(d[3], new String[] {display + " · " + d[0], d[1], r.dir.getName(), d[0], d[2], d[4]});
-        // 合集整体也提供快捷选择，方便整篇都要买时勾选。
         map.put(r.dir.getName() + "#all", new String[] {display + "（整篇合集）", r.text, r.dir.getName()});
       } else {
         map.put(r.dir.getName(), new String[] {display, r.text, r.dir.getName()});
@@ -6528,9 +6768,27 @@ public class Main extends Activity {
     if (simple && !store.isReady()) { say("正在加载菜谱，请稍候"); return; }
     loadPlan();
     if (tab == 3 && reviewOldPlan()) return;
-    if (tab == 1) today(this::home);
-    else if (tab == 2) shoppingPage();
-    else startCooking(choices());
+    if (tab == 1) today(this::home, MEAL_ALL);
+    else if (tab == 2) shoppingPage(buyScope);
+    else startCookEntry(choices());
+  }
+
+  private void startCookEntry(Map<String, String[]> all) {
+    boolean hasLunch = !mealPicked[MEAL_LUNCH].isEmpty(), hasDinner = !mealPicked[MEAL_DINNER].isEmpty();
+    if (!hasLunch && !hasDinner) {
+      kitchen(3, simple ? "做菜" : "做菜顺序", simple ? this::home : this::planDay);
+      emptyDay();
+      return;
+    }
+    if (hasLunch && !hasDinner) { startCooking(all, MEAL_LUNCH, -1, null); return; }
+    if (!hasLunch) { startCooking(all, MEAL_DINNER, -1, null); return; }
+    String[] opts = {
+        "做午餐（" + mealPicked[MEAL_LUNCH].size() + " 道）",
+        "做晚餐（" + mealPicked[MEAL_DINNER].size() + " 道）"
+    };
+    theme.dialog(this).setTitle("选择要做哪一餐").setItems(opts, (d, which) ->
+        startCooking(all, which == 0 ? MEAL_LUNCH : MEAL_DINNER, -1, null))
+        .setNegativeButton("取消", null).show();
   }
 
   void planDay() {
@@ -6538,43 +6796,75 @@ public class Main extends Activity {
   }
 
   private void emptyDay() {
+    emptyMealView(MEAL_ALL, false);
+  }
+
+  private void emptyMealView(int meal, boolean hasOther) {
     gap(page, 30);
     page.addView(drawing(1, theme.accent), -1, dp(64));
-    TextView tip = label(page, "今天还没选菜", 19, theme.ink);
+    String msg = meal == MEAL_ALL ? "今天还没选菜" : mealName(meal) + "还没选菜";
+    TextView tip = label(page, msg, 19, theme.ink);
     tip.setGravity(Gravity.CENTER);
     gap(page, 18);
-    if (simple) { action(page, "去选菜", true, this::home); return; }
+    Runnable goPick = () -> { if (meal == MEAL_LUNCH || meal == MEAL_DINNER) pickMeal = meal; home(); };
+    if (simple) { action(page, "去选菜", true, goPick); return; }
     LinearLayout btns = box(page, true);
-    TextView pickBtn = action(btns, "去选菜", false, this::home);
+    TextView pickBtn = action(btns, "去选菜", false, goPick);
     grow(pickBtn);
     btns.addView(new Space(this), dp(10), 1);
-    TextView autoBtn = action(btns, "帮我配一桌", true, () -> autoMenuDialog(this::home));
+    int autoTarget = meal == MEAL_LUNCH || meal == MEAL_DINNER ? meal : activePickMeal();
+    TextView autoBtn = action(btns, hasOther ? "给" + mealName(autoTarget) + "配菜" : "帮我配一桌", true,
+        () -> autoMenuDialog(autoTarget, this::home));
     grow(autoBtn);
   }
 
-  private boolean included(String key, String recipe) {
-    return !key.endsWith("#all") && (picked.contains(key) || picked.contains(recipe + "#all"));
+  private boolean included(int meal, String key, String recipe) {
+    Set<String> set = mealPicked[meal];
+    return !key.endsWith("#all") && (set.contains(key) || set.contains(recipe + "#all"));
   }
 
-  private void prepareDishes(Map<String, String[]> all, Map<String, Recipe> recipes,
-      List<List<Step>> dishes, List<String> names, List<Recipe> sources, List<Integer> images) {
-    prepareDishes(all, recipes, dishes, names, sources, images, null, null);
+  // 优先使用本餐独立人数覆写，未单独设置时回退到菜谱全局默认人数（不修改 r.servings）。
+  private Import.Detail adjustedForMeal(Recipe recipe, String[] item, String pickKey, int meal) {
+    int[] override = mealServings[meal].get(pickKey);
+    if (override == null && !pickKey.contains("#") && item.length > 3)
+      override = mealServings[meal].get(item[2] + "#all");
+    if (override == null) return recipe.adjusted(item);
+    boolean child = item.length > 3;
+    String key = child ? item[5] : "";
+    Import.Detail detail = recipe.detail(key, child ? item[3] : recipe.title, item[1],
+        recipe.pages(key, child ? Integer.parseInt(item[4]) : -1));
+    if (detail.empty()) return null;
+    detail.adjust(override);
+    return detail;
   }
 
-  private void prepareDishes(Map<String, String[]> all, Map<String, Recipe> recipes,
+  private int[] effectiveServings(Recipe recipe, String[] item, String pickKey, int meal) {
+    int[] override = mealServings[meal].get(pickKey);
+    if (override == null && !pickKey.contains("#") && item.length > 3)
+      override = mealServings[meal].get(item[2] + "#all");
+    if (override != null) return override;
+    String key = item.length > 3 ? item[5] : "";
+    return recipe.servings.get(key);
+  }
+
+  private void prepareDishes(Map<String, String[]> all, int meal, Map<String, Recipe> recipes,
       List<List<Step>> dishes, List<String> names, List<Recipe> sources, List<Integer> images,
       List<Recipe> owners, List<String> itemKeys) {
-    // 按菜谱顺序只走一次子菜，整篇与单选命中同一行时只排一次。
+    prepareDishes(all, meal, recipes, dishes, names, sources, images, owners, itemKeys, null);
+  }
+
+  private void prepareDishes(Map<String, String[]> all, int meal, Map<String, Recipe> recipes,
+      List<List<Step>> dishes, List<String> names, List<Recipe> sources, List<Integer> images,
+      List<Recipe> owners, List<String> itemKeys, List<int[]> servingsOut) {
     for (Map.Entry<String, String[]> e : all.entrySet()) {
+      String pickKey = e.getKey();
       String[] item = e.getValue();
-      if (!included(e.getKey(), item[2])) continue;
+      if (!included(meal, pickKey, item[2])) continue;
       Recipe recipe = recipes.get(item[2]);
       boolean child = item.length > 3;
       String dish = child ? item[3] : item[0];
-      // 子菜不能回退到整篇图片文字，否则可能把相邻菜的步骤拼进来。
       String photos = child ? "" : recipe.photoText();
       List<String[]> parts = child ? Collections.emptyList() : recipe.children();
-      // 已手动校对的单菜不再按原文二次拆分，否则会绕过校对内容。
       if (parts.isEmpty() && !child && !recipe.foods.containsKey("") && !recipe.steps.containsKey("")) {
         parts = CookPlan.collection(dish, item[1]);
         if (parts.isEmpty() && !photos.isEmpty()) parts = CookPlan.collection(dish, photos);
@@ -6585,8 +6875,9 @@ public class Main extends Activity {
         sources.add(child ? recipe.singleImage(image) : recipe);
         if (owners != null) owners.add(recipe);
         if (itemKeys != null) itemKeys.add(child ? item[5] : "");
+        if (servingsOut != null) servingsOut.add(effectiveServings(recipe, item, pickKey, meal));
         images.add(image < 0 || recipe.images.isEmpty() ? -1 : child ? 0 : image);
-        Import.Detail detail = recipe.adjusted(item);
+        Import.Detail detail = adjustedForMeal(recipe, item, pickKey, meal);
         if (detail == null) {
           String key = child ? item[5] : "";
           detail = recipe.detail(key, child ? dish : recipe.title, item[1],
@@ -6602,6 +6893,7 @@ public class Main extends Activity {
           sources.add(single ? recipe.singleImage(image) : recipe);
           if (owners != null) owners.add(recipe);
           if (itemKeys != null) itemKeys.add(part.length > 4 ? part[4] : "");
+          if (servingsOut != null) servingsOut.add(null);
           images.add(image < 0 || recipe.images.isEmpty() ? -1 : single ? 0 : image);
           dishes.add(new ArrayList<>(CookPlan.parse(part[0], part[1])));
         }
@@ -6613,116 +6905,262 @@ public class Main extends Activity {
     return CookPlan.totalMinutes(CookPlan.schedule(dishes));
   }
 
-  private void replaceDish(String key, Map<String, String[]> all, Runnable prev) {
+  private void replaceDish(int meal, String key, Map<String, String[]> all, Runnable prev) {
+    LinkedHashSet<String> set = mealPicked[meal];
     List<String> keys = new ArrayList<>(), titles = new ArrayList<>();
     for (Map.Entry<String, String[]> entry : all.entrySet()) {
       String id = entry.getKey();
-      if (picked.contains(id) || id.endsWith("#all")) continue;
+      if (set.contains(id) || id.endsWith("#all")) continue;
       String whole = entry.getValue()[2] + "#all";
-      if (picked.contains(whole) && !whole.equals(key)) continue;
+      if (set.contains(whole) && !whole.equals(key)) continue;
       keys.add(id);
       titles.add(entry.getValue()[0]);
     }
-    if (keys.isEmpty()) { say("没有其他可换的菜，先去菜谱添加吧"); return; }
-    theme.dialog(this).setTitle("换成哪道菜？")
-        .setItems(titles.toArray(new String[0]), (d, i) -> {
-          picked.remove(key);
-          picked.add(keys.get(i));
-          savePlan();
-          today(prev);
-        }).setNegativeButton("取消", null).show();
+    if (keys.isEmpty()) { say("没有其他可换的菜，先去菜谱里多收录几道吧"); return; }
+    theme.dialog(this).setTitle("换一道菜 · " + mealName(meal)).setItems(titles.toArray(new String[0]), (d, i) -> {
+      theme.dialog(this).setTitle("确认替换？").setMessage("换成「" + titles.get(i) + "」吗？")
+          .setNegativeButton("取消", null).setPositiveButton("替换", (dialog, which) -> {
+            set.remove(key);
+            mealServings[meal].remove(key);
+            set.add(keys.get(i));
+            savePlan();
+            today(prev, menuScope);
+          }).show();
+    }).setNegativeButton("取消", null).show();
   }
 
-  private void today(Runnable prev) {
+  private void moveOrCopyDish(int fromMeal, String key, boolean copy, Runnable prev) {
+    int toMeal = otherMeal(fromMeal);
+    String recipeId = key.split("#", 2)[0];
+    if (mealPicked[toMeal].contains(key) || mealPicked[toMeal].contains(recipeId + "#all")) {
+      say(mealName(toMeal) + "已有这道菜");
+      return;
+    }
+    int[] override = mealServings[fromMeal].get(key);
+    selectDish(mealPicked[toMeal], key, true);
+    if (override != null) mealServings[toMeal].put(key, override.clone());
+    if (!copy) {
+      mealPicked[fromMeal].remove(key);
+      mealServings[fromMeal].remove(key);
+    }
+    savePlan();
+    say((copy ? "已复制到" : "已移至") + mealName(toMeal));
+    today(prev, menuScope);
+  }
+
+  private void today(Runnable prev) { today(prev, menuScope); }
+
+  private void today(Runnable prev, int scope) {
+    menuScope = scope;
     LinearLayout head = kitchen(1, "今日菜单", prev);
     if (simple) action(head, "返回", false, prev);
     if (!simple) glyph(head, 1, theme.accent, 18, "日期");
     if (!simple) label(head, "  " + new java.text.SimpleDateFormat("M月d日 E", Locale.CHINA).format(new Date()), Theme.BODY_SP, theme.ink);
-    stalePlanBanner(page, () -> today(prev));
+    stalePlanBanner(page, () -> today(prev, scope));
     if (simple && !stalePlanDate.isEmpty()) return;
-    if (picked.isEmpty()) { emptyDay(); return; }
+    if (!anyPicked()) { emptyDay(); return; }
+    LinearLayout switchWrap = box(page, false);
+    switchWrap.setPadding(0, dp(2), 0, dp(6));
+    int[] mealCounts = {mealPicked[MEAL_LUNCH].size(), mealPicked[MEAL_DINNER].size()};
+    renderMealSwitch(switchWrap, new String[] {"全天", "午餐", "晚餐"},
+        scope == MEAL_ALL ? 0 : scope == MEAL_LUNCH ? 1 : 2,
+        new int[] {mealCounts[0] + mealCounts[1], mealCounts[0], mealCounts[1]}, simple, idx -> {
+          int next = idx == 0 ? MEAL_ALL : idx == 1 ? MEAL_LUNCH : MEAL_DINNER;
+          today(prev, next);
+        });
+    if (scope != MEAL_ALL && mealPicked[scope].isEmpty()) { emptyMealView(scope, true); return; }
     LinkedHashMap<String, String[]> all = choices();
     Map<String, Recipe> recipes = recipesById();
-    if (simple) {
-      ScrollView scroll = new ScrollView(this);
-      page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-      LinearLayout list = box(null, false);
-      scroll.addView(list);
-      for (String key : selectedKeys()) {
-        String[] item = all.get(key);
-        if (item == null) continue;
-        Recipe r = recipes.get(item[2]);
-        LinearLayout row = box(list, true);
-        pad(row, 0, 6);
-        grow(action(row, item.length > 3 ? item[3] : item[0], false, () -> {
-          if (item.length == 3) detail(r, null, () -> today(prev), false, "");
-          else for (String[] d : r.children()) if (key.equals(d[3])) detail(r, d, () -> today(prev), false, "");
-        }));
-        row.addView(new Space(this), dp(8), 1);
-        action(row, "移除", false, () -> { toggleToday(key); today(prev); });
-      }
-      action(list, "继续选菜", false, this::home);
-      pair(page, "买菜清单", () -> navigate(2), "开始做菜", () -> navigate(3));
-      return;
-    }
-    List<List<Step>> dishes = new ArrayList<>();
-    List<String> names = new ArrayList<>();
-    List<Recipe> sources = new ArrayList<>();
-    prepareDishes(all, recipes, dishes, names, sources, new ArrayList<>());
-    Map<String, Integer> types = new LinkedHashMap<>();
-    Map<String, List<List<Step>>> times = new HashMap<>();
-    Map<String, String> childTypes = new HashMap<>();
-    for (String[] item : all.values()) {
-      if (item.length > 3) childTypes.put(item[2] + ":" + item[3], Import.type(item[3], item[1]));
-    }
-    for (int i = 0; i < dishes.size(); i++) {
-      Recipe r = sources.get(i);
-      String id = r.dir.getName(), name = names.get(i);
-      String type = childTypes.get(id + ":" + name);
-      if (type == null) type = name.equals(r.name()) ? r.type(name) : Import.type(name, "");
-      types.put(type, types.getOrDefault(type, 0) + 1);
-      times.computeIfAbsent(id + "#all", k -> new ArrayList<>()).add(dishes.get(i));
-      times.computeIfAbsent(id + ":" + name, k -> new ArrayList<>()).add(dishes.get(i));
-    }
-    List<String> counts = new ArrayList<>();
-    for (Map.Entry<String, Integer> e : types.entrySet()) counts.add(e.getValue() + " 道" + e.getKey());
+    int[] mealsToShow = scope == MEAL_ALL ? new int[] {MEAL_LUNCH, MEAL_DINNER} : new int[] {scope};
     ScrollView scroll = new ScrollView(this);
     page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     LinearLayout list = box(null, false);
     scroll.addView(list);
-    FrameLayout banner = new FrameLayout(this);
-    banner.setBackground(theme.shape(theme.surfaceAlt, dp(12),
-        theme.framedCard ? theme.border : 0, theme.framedCard ? dp(1) : 0));
-    banner.setClipToOutline(true);
-    list.addView(banner, -1, -2);
-    ImageView art = new ImageView(this);
-    art.setImageResource(FoodArt.banner(this));
-    art.setScaleType(ImageView.ScaleType.FIT_END);
+    if (!simple) {
+      int totalDishCount = 0;
+      List<String> subParts = new ArrayList<>();
+      for (int m : mealsToShow) {
+        if (mealPicked[m].isEmpty()) continue;
+        List<List<Step>> md = new ArrayList<>();
+        prepareDishes(all, m, recipes, md, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), null, null);
+        totalDishCount += md.size();
+        if (scope == MEAL_ALL) subParts.add(mealName(m) + " " + md.size() + " 道 · 约 " + elapsed(md) + " 分钟");
+        else subParts.add("预计 " + elapsed(md) + " 分钟");
+      }
+      FrameLayout banner = new FrameLayout(this);
+      banner.setBackground(theme.shape(theme.surfaceAlt, dp(12),
+          theme.framedCard ? theme.border : 0, theme.framedCard ? dp(1) : 0));
+      banner.setClipToOutline(true);
+      list.addView(banner, -1, -2);
+      ImageView art = new ImageView(this);
+      art.setImageResource(FoodArt.banner(this));
+      art.setScaleType(ImageView.ScaleType.FIT_END);
+      int width = getResources().getConfiguration().screenWidthDp;
+      int deco = Math.max(0, Math.min(82, width - 270));
+      banner.addView(art, new FrameLayout.LayoutParams(dp(deco), dp(deco * 5 / 6), Gravity.END | Gravity.CENTER_VERTICAL));
+      LinearLayout content = box(null, false);
+      content.setPadding(dp(12), dp(8), dp(deco + 4), dp(8));
+      banner.addView(content, -1, -2);
+      String titlePrefix = scope == MEAL_ALL ? "今天吃这 " : mealName(scope) + "吃这 ";
+      SpannableString title = new SpannableString(titlePrefix + totalDishCount + " 道");
+      title.setSpan(new ForegroundColorSpan(theme.warm), titlePrefix.length(), title.length() - 2, 0);
+      TextView bannerTitle = label(content, "", 18, theme.accent);
+      bannerTitle.setTypeface(mediumTitle());
+      bannerTitle.setText(title);
+      label(content, TextUtils.join("  |  ", subParts), Theme.META_SP, theme.ink);
+      gap(content, 4);
+      LinearLayout stats = box(content, true);
+      glyph(stats, 2, theme.accent, 16, "食材");
+      label(stats, "  " + buildBuyItems(scope, all, recipes).size() + " 种食材", Theme.META_SP, theme.accent);
+      gap(list, 6);
+    }
     int width = getResources().getConfiguration().screenWidthDp;
-    int deco = Math.max(0, Math.min(82, width - 270));
-    banner.addView(art, new FrameLayout.LayoutParams(dp(deco), dp(deco * 5 / 6), Gravity.END | Gravity.CENTER_VERTICAL));
-    LinearLayout content = box(null, false);
-    content.setPadding(dp(12), dp(8), dp(deco + 4), dp(8));
-    banner.addView(content, -1, -2);
-    SpannableString title = new SpannableString("今晚吃这 " + dishes.size() + " 道");
-    title.setSpan(new ForegroundColorSpan(theme.warm), 5, title.length() - 2, 0);
-    TextView bannerTitle = label(content, "", 18, theme.accent);
-    bannerTitle.setTypeface(mediumTitle());
-    bannerTitle.setText(title);
-    label(content, TextUtils.join(" · ", counts), Theme.META_SP, theme.ink);
-    gap(content, 4);
-    LinearLayout stats = box(content, true);
-    stats.addView(drawing(10, theme.accent), dp(14), dp(14));
-    label(stats, "  预计 " + elapsed(dishes) + " 分钟   │", Theme.META_SP, theme.accent);
-    glyph(stats, 2, theme.accent, 16, "食材");
-    label(stats, "  " + shoppingItems(all).size() + " 种食材", Theme.META_SP, theme.accent);
-    gap(list, 4);
-    for (String key : picked) {
+    for (int meal : mealsToShow) {
+      if (scope == MEAL_ALL) {
+        LinearLayout gHead = box(list, true);
+        pad(gHead, 2, 6);
+        if (mealPicked[meal].isEmpty()) {
+          grow(label(gHead, mealName(meal) + " · 还没选菜", simple ? 16 : 14, theme.muted));
+          TextView pickOne = action(gHead, "去选菜", false, () -> { pickMeal = meal; home(); });
+          pickOne.setTextSize(13); pickOne.setMinHeight(dp(simple ? 42 : 32)); pad(pickOne, 10, 4);
+          gap(list, 6);
+          continue;
+        }
+        List<List<Step>> md = new ArrayList<>();
+        prepareDishes(all, meal, recipes, md, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), null, null);
+        String gTitle = mealName(meal) + " · " + md.size() + " 道" + (simple ? "" : " · 预计 " + elapsed(md) + " 分钟");
+        TextView gt = label(gHead, gTitle, simple ? 17 : 15, theme.ink);
+        gt.setTypeface(Typeface.DEFAULT_BOLD);
+        grow(gt);
+        TextView cookMeal = action(gHead, "开始做饭 →", true, () -> startCooking(all, meal, -1, null));
+        cookMeal.setTextSize(simple ? 14 : 12); cookMeal.setMinHeight(dp(simple ? 40 : 32)); pad(cookMeal, 10, 4);
+      }
+      renderMealDishRows(list, meal, all, recipes, width, prev);
+      if (scope == MEAL_ALL) gap(list, 8);
+    }
+    if (simple) {
+      action(list, "继续选菜", false, () -> {
+        if (scope == MEAL_LUNCH || scope == MEAL_DINNER) pickMeal = scope;
+        home();
+      });
+      pair(page, "买菜清单", () -> shoppingPage(scope), "开始做菜",
+          () -> { if (scope == MEAL_ALL) startCookEntry(all); else startCooking(all, scope, -1, null); });
+      return;
+    }
+    LinearLayout listBtns = box(list, true);
+    TextView more = action(listBtns, "＋  继续选菜", false, () -> {
+      if (scope == MEAL_LUNCH || scope == MEAL_DINNER) pickMeal = scope;
+      home();
+    });
+    grow(more); more.setBackground(null); more.setTextSize(Theme.BODY_SP);
+    TextView shareBtn = action(listBtns, "分享给家人买菜", false, () -> shareMenuForScope(scope, all, recipes));
+    shareBtn.setTextSize(Theme.META_SP); shareBtn.setMinHeight(dp(38)); pad(shareBtn, 11, 6);
+    listBtns.addView(new Space(this), dp(6), 1);
+    TextView repick = action(listBtns, "重新配一桌", false, () -> {
+      if (scope == MEAL_LUNCH || scope == MEAL_DINNER) { autoMenuDialog(scope, prev); return; }
+      theme.dialog(this).setTitle("为哪一餐重新配菜？")
+          .setItems(new String[] {"午餐", "晚餐"}, (d, which) -> autoMenuDialog(which == 0 ? MEAL_LUNCH : MEAL_DINNER, prev))
+          .setNegativeButton("取消", null).show();
+    });
+    repick.setTextSize(Theme.META_SP); repick.setMinHeight(dp(38)); pad(repick, 11, 6);
+    LinearLayout buttons = box(page, true);
+    pad(buttons, 0, 6);
+    LinearLayout buy = box(buttons, true);
+    grow(buy);
+    buy.setBackground(theme.ripple(theme.accentSoft, dp(10), 0, 0));
+    buy.setGravity(Gravity.CENTER);
+    buy.setMinimumHeight(dp(46));
+    buy.addView(drawing(2, theme.accent), dp(20), dp(20));
+    label(buy, "  买菜清单", Theme.ACTION_SP, theme.accent).setTypeface(Typeface.DEFAULT_BOLD);
+    buy.setOnClickListener(v -> shoppingPage(scope));
+    buttons.addView(new Space(this), dp(9), 1);
+    TextView cook = action(buttons, "开始做饭  →", true,
+        () -> { if (scope == MEAL_ALL) startCookEntry(all); else startCooking(all, scope, -1, null); });
+    grow(cook);
+    cook.setBackground(theme.ripple(theme.accent, dp(10), 0, 0));
+    cook.setTypeface(Typeface.DEFAULT_BOLD);
+    cook.setTextSize(Theme.ACTION_SP);
+  }
+
+  private void renderMealDishRows(LinearLayout list, int meal, LinkedHashMap<String, String[]> all,
+      Map<String, Recipe> recipes, int width, Runnable prev) {
+    int other = otherMeal(meal);
+    for (String key : new ArrayList<>(mealPicked[meal])) {
       String[] item = all.get(key);
       if (item == null) continue;
       Recipe r = recipes.get(item[2]);
       boolean child = item.length > 3;
       String dish = child ? item[3] : item[0];
+      Runnable detail = () -> {
+        if (!child) detail(r, null, () -> today(prev, menuScope), false, "", meal);
+        else for (String[] d : r.children()) if (key.equals(d[3])) detail(r, d, () -> today(prev, menuScope), false, "", meal);
+      };
+      int[] effective = null;
+      String servText = null;
+      Runnable openServ = null;
+      if (!key.endsWith("#all")) {
+        String servingKey = child ? item[5] : "";
+        int[] mealOverride = mealServings[meal].get(key);
+        effective = mealOverride != null ? mealOverride : r.servings.get(servingKey);
+        List<String> dishPages = r.pages(servingKey, child ? Integer.parseInt(item[4]) : -1);
+        Import.Detail dishDetail = r.detail(servingKey, child ? dish : r.title, item[1], dishPages);
+        if (!dishDetail.empty()) {
+          String hint = dishDetail.original(dish, item[1] + "\n" + TextUtils.join("\n", dishPages));
+          servText = effective != null ? effective[1] + "人" : (hint.matches("[1-9][0-9]?") ? hint + "人" : "调人数");
+          int[] dialogOld = mealOverride != null ? mealOverride : r.servings.get(servingKey);
+          String tip = "仅影响今日" + mealName(meal) + "，不改菜谱默认人数。";
+          openServ = () -> servingDialog(r, servingKey, hint, dialogOld, tip, pair -> {
+            if (pair == null) mealServings[meal].remove(key);
+            else mealServings[meal].put(key, pair);
+            savePlan();
+            today(prev, menuScope);
+          });
+        }
+      }
+      final Runnable openServFinal = openServ;
+      final String servTextFinal = servText;
+      Runnable showMore = () -> {
+        List<String> opts = new ArrayList<>();
+        opts.add("查看详情");
+        if (simple && openServFinal != null) opts.add("调整" + mealName(meal) + "人数（" + servTextFinal + "）");
+        opts.add("移至" + mealName(other));
+        opts.add("复制到" + mealName(other));
+        if (!simple) opts.add("换一道菜");
+        opts.add("从" + mealName(meal) + "移除");
+        if (!simple) { opts.add("清空" + mealName(meal)); opts.add("清空今日菜单"); }
+        theme.dialog(this).setTitle(dish + "（" + mealName(meal) + "）").setItems(opts.toArray(new String[0]), (dialog, index) -> {
+          String act = opts.get(index);
+          if ("查看详情".equals(act)) detail.run();
+          else if (act.startsWith("调整") && openServFinal != null) openServFinal.run();
+          else if (act.startsWith("移至")) moveOrCopyDish(meal, key, false, prev);
+          else if (act.startsWith("复制到")) moveOrCopyDish(meal, key, true, prev);
+          else if ("换一道菜".equals(act)) replaceDish(meal, key, all, prev);
+          else if (act.startsWith("从")) {
+            mealPicked[meal].remove(key);
+            mealServings[meal].remove(key);
+            savePlan();
+            today(prev, menuScope);
+          } else if (act.equals("清空" + mealName(meal))) {
+            theme.dialog(this).setTitle("清空" + mealName(meal) + "？")
+                .setMessage("另一餐的菜单和进度会保留。")
+                .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) ->
+                    clearMealPlan(meal, () -> today(prev, menuScope))).show();
+          } else {
+            theme.dialog(this).setTitle("清空今天的选择？")
+                .setMessage("将移除午晚餐全部菜品，菜谱会保留。")
+                .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) ->
+                    clearPlan(() -> today(prev, menuScope))).show();
+          }
+        }).show();
+      };
+      if (simple) {
+        LinearLayout row = box(list, true);
+        pad(row, 0, 5);
+        grow(action(row, dish, false, detail));
+        row.addView(new Space(this), dp(6), 1);
+        action(row, "更多", false, showMore);
+        continue;
+      }
       int image = child ? childCover(r, dish, item[4], null) : finishedPhoto(r);
       LinearLayout row = box(list, true);
       pad(row, 0, 4);
@@ -6737,85 +7175,37 @@ public class Main extends Activity {
       name.setEllipsize(TextUtils.TruncateAt.END);
       gap(info, 3);
       LinearLayout meta = box(info, true);
-      String type = child ? childTypes.get(item[2] + ":" + dish) : key.endsWith("#all") ? "合集" : r.type(dish);
+      String type = child ? Import.type(dish, item[1]) : key.endsWith("#all") ? "合集" : r.type(dish);
       TextView tag = label(meta, type, 12, theme.warmInk);
       pad(tag, 6, 1);
       bg(tag, theme.warmSoft, 8);
-      List<List<Step>> parts = times.get(child ? item[2] + ":" + dish : item[2] + "#all");
-      if (parts != null) label(meta, "  ·  " + elapsed(parts) + " 分钟", 12, theme.muted);
-      if (!key.endsWith("#all")) {
-        String servingKey = child ? item[5] : "";
-        int[] servCounts = r.servings.get(servingKey);
-        List<String> dishPages = r.pages(servingKey, child ? Integer.parseInt(item[4]) : -1);
-        Import.Detail dishDetail = r.detail(servingKey, child ? dish : r.title, item[1], dishPages);
-        if (!dishDetail.empty()) {
-          String hint = dishDetail.original(dish, item[1] + "\n" + TextUtils.join("\n", dishPages));
-          String servText = servCounts != null ? servCounts[1] + "人" : (hint.matches("[1-9][0-9]?") ? hint + "人" : "调人数");
-          meta.addView(new Space(this), dp(6), 1);
-          TextView servBtn = label(meta, servText, 12, servCounts != null ? theme.accent : theme.muted);
-          if (servCounts != null) servBtn.setTypeface(Typeface.DEFAULT_BOLD);
-          pad(servBtn, 8, 2);
-          servBtn.setBackground(theme.shape(servCounts != null ? theme.accentSoft : theme.surface, dp(8),
-              servCounts != null ? 0 : theme.border, servCounts != null ? 0 : dp(1)));
-          servBtn.setContentDescription("调整人数");
-          servBtn.setOnClickListener(v -> servingDialog(r, servingKey, hint, () -> today(prev)));
-        }
+      int est = CookPlan.estimateDishMinutes(dish, item[1], child ? "" : r.photoText());
+      if (est > 0) label(meta, "  ·  " + est + " 分钟", 12, theme.muted);
+      if (openServFinal != null) {
+        meta.addView(new Space(this), dp(6), 1);
+        TextView servBtn = label(meta, servTextFinal, 12, effective != null ? theme.accent : theme.muted);
+        if (effective != null) servBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        pad(servBtn, 8, 2);
+        servBtn.setBackground(theme.shape(effective != null ? theme.accentSoft : theme.surface, dp(8),
+            effective != null ? 0 : theme.border, effective != null ? 0 : dp(1)));
+        servBtn.setContentDescription("调整" + mealName(meal) + "人数");
+        servBtn.setOnClickListener(v -> openServFinal.run());
       }
-      Runnable detail = () -> {
-        if (!child) detail(r, null, () -> today(prev), false, "");
-        else for (String[] d : r.children()) if (key.equals(d[3])) detail(r, d, () -> today(prev), false, "");
-      };
       row.setOnClickListener(v -> detail.run());
       TextView more = icon(row, "⋯", "更多操作");
       more.setTextColor(theme.muted);
       more.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(44)));
-      more.setOnClickListener(v -> theme.dialog(this).setTitle(dish)
-          .setItems(new String[]{"查看详情", "换一道菜", "从今日移除", "清空今日菜单"}, (dialog, index) -> {
-            if (index == 0) detail.run();
-            else if (index == 1) replaceDish(key, all, prev);
-            else if (index == 2) { picked.remove(key); savePlan(); today(prev); }
-            else theme.dialog(this).setTitle("清空今天的选择？")
-                .setMessage("将移除今日菜单里的全部菜品，菜谱会保留。")
-                .setNegativeButton("取消", null).setPositiveButton("清空", (d, which) -> {
-                  picked.clear(); savePlan(); today(prev);
-                }).show();
-          }).show());
+      more.setOnClickListener(v -> showMore.run());
       View line = new View(this);
       line.setBackgroundColor(theme.divider);
       list.addView(line, -1, dp(1));
     }
-    LinearLayout listBtns = box(list, true);
-    TextView more = action(listBtns, "＋  继续选菜", false, this::home);
-    grow(more); more.setBackground(null); more.setTextSize(Theme.BODY_SP);
-    TextView shareBtn = action(listBtns, "分享给家人买菜", false, () -> shareTodayMenu(all, names));
-    shareBtn.setTextSize(Theme.META_SP); shareBtn.setMinHeight(dp(38)); pad(shareBtn, 11, 6);
-    listBtns.addView(new Space(this), dp(6), 1);
-    TextView repick = action(listBtns, "重新配一桌", false, () -> autoMenuDialog(prev));
-    repick.setTextSize(Theme.META_SP); repick.setMinHeight(dp(38)); pad(repick, 11, 6);
-    LinearLayout buttons = box(page, true);
-    pad(buttons, 0, 6);
-    LinearLayout buy = box(buttons, true);
-    grow(buy);
-    buy.setBackground(theme.ripple(theme.accentSoft, dp(10), 0, 0));
-    buy.setGravity(Gravity.CENTER);
-    buy.setMinimumHeight(dp(46));
-    buy.addView(drawing(2, theme.accent), dp(20), dp(20));
-    label(buy, "  买菜清单", Theme.ACTION_SP, theme.accent).setTypeface(Typeface.DEFAULT_BOLD);
-    buy.setOnClickListener(v -> navigate(2));
-    buttons.addView(new Space(this), dp(9), 1);
-    TextView cook = action(buttons, "开始做饭  →", true, () -> navigate(3));
-    grow(cook);
-    cook.setBackground(theme.ripple(theme.accent, dp(10), 0, 0));
-    cook.setTypeface(Typeface.DEFAULT_BOLD);
-    cook.setTextSize(Theme.ACTION_SP);
   }
 
-  private void startCooking(Map<String, String[]> all) { startCooking(all, -1, null); }
-
-  private void startCooking(Map<String, String[]> all, int focusDish, String focusText) {
-    if (picked.isEmpty()) {
+  private void startCooking(Map<String, String[]> all, int meal, int focusDish, String focusText) {
+    if (mealPicked[meal].isEmpty()) {
       kitchen(3, simple ? "做菜" : "做菜顺序", simple ? this::home : this::planDay);
-      emptyDay();
+      emptyMealView(meal, !mealPicked[otherMeal(meal)].isEmpty());
       return;
     }
     List<List<Step>> dishes = new ArrayList<>();
@@ -6824,17 +7214,24 @@ public class Main extends Activity {
     List<Recipe> sources = new ArrayList<>(), owners = new ArrayList<>();
     List<String> itemKeys = new ArrayList<>();
     List<Integer> images = new ArrayList<>();
-    prepareDishes(all, recipes, dishes, names, sources, images, owners, itemKeys);
+    List<int[]> dishServings = new ArrayList<>();
+    prepareDishes(all, meal, recipes, dishes, names, sources, images, owners, itemKeys, dishServings);
     if (simple && dishes.isEmpty()) { say("请重新选菜"); home(); return; }
-    org.json.JSONArray signature = new org.json.JSONArray(new TreeSet<>(picked));
+    JSONArray signature = new JSONArray(new TreeSet<>(mealPicked[meal]));
     for (int i = 0; i < dishes.size(); i++) {
       signature.put(sources.get(i).dir.getName()).put(names.get(i)).put(dishes.get(i).size());
       for (Step step : dishes.get(i))
         signature.put(step.text).put(step.seconds).put(stepKind(step)).put(step.estimated);
     }
-    String planKey = todayKey() + ":" + UUID.nameUUIDFromBytes(
+    // 晚餐保持与旧版完全相同的 planKey 格式，确保升级后原进度和闹钟无缝恢复。
+    String baseKey = todayKey() + ":" + UUID.nameUUIDFromBytes(
         signature.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-    CookAssistant ca = new CookAssistant(this, dishes, names, sources, images, planKey, owners, itemKeys, null);
+    String planKey = meal == MEAL_LUNCH ? "lunch:" + baseKey : baseKey;
+    int other = otherMeal(meal);
+    String keepNote = !mealPicked[other].isEmpty() ? mealName(other) + "菜单与采购清单已保留" : "";
+    Runnable exitTo = simple ? this::home : () -> today(this::home, meal);
+    CookAssistant ca = new CookAssistant(this, dishes, names, sources, images, planKey, owners, itemKeys, exitTo)
+        .setMealInfo(mealName(meal), keepNote, simple ? "返回菜谱" : "返回今日菜单", dishServings);
     if (focusDish >= 0 || focusText != null) ca.focusStep(focusDish, focusText);
     ca.show();
   }
@@ -6962,27 +7359,32 @@ public class Main extends Activity {
     return false;
   }
 
-  private String topUpFrom(String[] item) {
-    if (item.length != 2) return null;
-    String k = itemKey(item);
-    if (!checkedItems.contains(k)) return null;
-    String bought = checkedAmounts.get(k);
-    return bought != null && Shopping.amountIncreased(bought, item[1]) ? bought : null;
+  private static final class BuyItem {
+    final String key, name;
+    String source;
+    final boolean manual;
+    final boolean[] inMeal = new boolean[2], mealDone = new boolean[2];
+    final String[] mealAmt = new String[] {"", ""}, mealTopUp = new String[2];
+    @SuppressWarnings("unchecked")
+    final List<String>[] mealKeys = new List[] {new ArrayList<>(), new ArrayList<>()};
+    @SuppressWarnings("unchecked")
+    final List<String>[] mealAmts = new List[] {new ArrayList<>(), new ArrayList<>()};
+    String totalAmt = "", showAmt = "", note = "";
+    boolean bought;
+    BuyItem(String key, String name, boolean manual, String source) {
+      this.key = key; this.name = name; this.manual = manual; this.source = source == null ? "" : source;
+    }
   }
 
-  private boolean isBought(String[] item) {
-    return checkedItems.contains(itemKey(item)) && topUpFrom(item) == null;
-  }
-
-  private List<String[]> shoppingItems(LinkedHashMap<String, String[]> all) {
-    Map<String, Recipe> recipes = recipesById();
+  private List<String[]> mealShoppingRows(LinkedHashMap<String, String[]> all, Map<String, Recipe> recipes, int meal) {
     List<String> texts = new ArrayList<>();
     Map<Integer, List<String[]>> adjusted = new HashMap<>();
     for (Map.Entry<String, String[]> e : all.entrySet()) {
+      String pickKey = e.getKey();
       String[] item = e.getValue();
-      if (!included(e.getKey(), item[2])) continue;
+      if (!included(meal, pickKey, item[2])) continue;
       Recipe recipe = recipes.get(item[2]);
-      Import.Detail detail = recipe.adjusted(item);
+      Import.Detail detail = adjustedForMeal(recipe, item, pickKey, meal);
       if (detail != null) {
         adjusted.put(texts.size(), detail.foods);
         texts.add(detail.shoppingText());
@@ -6991,68 +7393,202 @@ public class Main extends Activity {
       }
     }
     List<String[]> items = Shopping.build(texts, adjusted);
-    Set<String> removed = buyPrefs().getStringSet("removed", Collections.emptySet());
+    Set<String> removed = rawRemoved(meal);
     items.removeIf(it -> isRemoved(removed, it));
-    for (String line : buyPrefs().getString("manual", "").split("\n")) {
+    for (String line : rawManual(meal).split("\n")) {
       String[] pair = line.split("=", 2);
       if (pair.length == 2) {
         String[] valSrc = pair[1].split("\t", 2);
-        items.add(new String[]{pair[0], valSrc[0], valSrc.length > 1 && !valSrc[1].isEmpty() ? valSrc[1] : "手动添加"});
+        items.add(new String[] {pair[0], valSrc[0], valSrc.length > 1 && !valSrc[1].isEmpty() ? valSrc[1] : "手动添加"});
       }
     }
     return items;
   }
 
-  private void saveManual(List<String[]> items) {
+  private List<BuyItem> buildBuyItems(int scope, LinkedHashMap<String, String[]> all, Map<String, Recipe> recipes) {
+    Map<String, BuyItem> map = new LinkedHashMap<>();
+    int[] meals = scope == MEAL_ALL ? new int[] {MEAL_LUNCH, MEAL_DINNER} : new int[] {scope};
+    for (int meal : meals) {
+      for (String[] row : mealShoppingRows(all, recipes, meal)) {
+        String rawKey = itemKey(row);
+        boolean manual = row.length == 3;
+        // 手动食材按规范化同名聚合，同时保留每餐原始行键用于精确勾选、撤销和移除。
+        String groupKey = manual ? "mg:" + Shopping.canonicalName(row[0].trim()) : rawKey;
+        BuyItem bi = map.get(groupKey);
+        if (bi == null) {
+          bi = new BuyItem(groupKey, row[0], manual, manual ? row[2] : "");
+          map.put(groupKey, bi);
+        } else if (manual && (bi.source.isEmpty() || "手动添加".equals(bi.source)) && !row[2].isEmpty() && !"手动添加".equals(row[2])) {
+          bi.source = row[2];
+        }
+        bi.inMeal[meal] = true;
+        bi.mealKeys[meal].add(rawKey);
+        bi.mealAmts[meal].add(row[1]);
+        bi.mealAmt[meal] = manual ? Shopping.mergeAmounts(bi.mealAmt[meal], row[1]) : row[1];
+      }
+    }
+    List<BuyItem> out = new ArrayList<>();
+    for (BuyItem bi : map.values()) {
+      boolean hasBoth = bi.inMeal[MEAL_LUNCH] && bi.inMeal[MEAL_DINNER];
+      if (hasBoth) bi.totalAmt = Shopping.mergeAmounts(bi.mealAmt[MEAL_LUNCH], bi.mealAmt[MEAL_DINNER]);
+      else bi.totalAmt = bi.inMeal[MEAL_LUNCH] ? bi.mealAmt[MEAL_LUNCH] : bi.mealAmt[MEAL_DINNER];
+      boolean allDone = true;
+      String remain = "";
+      List<String> notes = new ArrayList<>();
+      for (int meal : meals) {
+        if (!bi.inMeal[meal]) continue;
+        if (!bi.manual) {
+          String rawKey = bi.mealKeys[meal].get(0);
+          boolean checked = mealChecked[meal].contains(rawKey);
+          String topFrom = null;
+          if (checked) {
+            String prev = mealCheckedAmounts[meal].get(rawKey);
+            if (prev != null && Shopping.diffAmount(prev, bi.mealAmt[meal]) != null) topFrom = prev;
+          }
+          bi.mealTopUp[meal] = topFrom;
+          bi.mealDone[meal] = checked && topFrom == null;
+          if (bi.mealDone[meal]) {
+            if (hasBoth) notes.add((meal == MEAL_LUNCH ? "午" : "晚") + "已备" + (bi.mealAmt[meal].isEmpty() ? "" : " " + bi.mealAmt[meal]));
+          } else {
+            allDone = false;
+            if (topFrom != null) {
+              String diff = Shopping.diffAmount(topFrom, bi.mealAmt[meal]);
+              remain = Shopping.mergeAmounts(remain, diff != null ? diff : bi.mealAmt[meal]);
+              notes.add((hasBoth ? mealName(meal) : "") + "需补买（原已买 " + topFrom + "）");
+            } else {
+              remain = Shopping.mergeAmounts(remain, bi.mealAmt[meal]);
+            }
+          }
+        } else {
+          String mDoneAmt = "", mNeedAmt = "";
+          boolean mAllDone = true;
+          for (int idx = 0; idx < bi.mealKeys[meal].size(); idx++) {
+            String rk = bi.mealKeys[meal].get(idx), ra = bi.mealAmts[meal].get(idx);
+            if (mealChecked[meal].contains(rk)) mDoneAmt = Shopping.mergeAmounts(mDoneAmt, ra);
+            else { mAllDone = false; mNeedAmt = Shopping.mergeAmounts(mNeedAmt, ra); }
+          }
+          bi.mealDone[meal] = mAllDone;
+          if (mAllDone) {
+            if (hasBoth) notes.add((meal == MEAL_LUNCH ? "午" : "晚") + "已备" + (bi.mealAmt[meal].isEmpty() ? "" : " " + bi.mealAmt[meal]));
+          } else {
+            allDone = false;
+            remain = Shopping.mergeAmounts(remain, mNeedAmt);
+            if (!mDoneAmt.isEmpty()) notes.add((hasBoth ? (meal == MEAL_LUNCH ? "午" : "晚") : "") + "已备 " + mDoneAmt);
+          }
+        }
+      }
+      bi.bought = allDone;
+      bi.showAmt = allDone ? bi.totalAmt : (remain.isEmpty() ? bi.totalAmt : remain);
+      if (!allDone && !notes.isEmpty()) {
+        String prefix = hasBoth && !bi.totalAmt.isEmpty() && !bi.totalAmt.equals(bi.showAmt) ? "共 " + bi.totalAmt + " · " : "";
+        bi.note = prefix + TextUtils.join(" · ", notes);
+      } else if (!allDone && bi.manual && !bi.source.isEmpty() && !"手动添加".equals(bi.source)) {
+        bi.note = bi.source;
+      } else if (!allDone && scope == MEAL_ALL && !hasBoth) {
+        bi.note = bi.inMeal[MEAL_LUNCH] ? "仅午餐" : "仅晚餐";
+      } else if (allDone && bi.manual && !bi.source.isEmpty() && !"手动添加".equals(bi.source)) {
+        bi.note = bi.source;
+      }
+      out.add(bi);
+    }
+    return out;
+  }
+
+  private void setBuyItemChecked(int scope, BuyItem item, boolean markBought) {
+    int[] meals = scope == MEAL_ALL ? new int[] {MEAL_LUNCH, MEAL_DINNER} : new int[] {scope};
+    for (int meal : meals) {
+      if (!item.inMeal[meal]) continue;
+      for (String rk : item.mealKeys[meal]) {
+        if (markBought) {
+          mealChecked[meal].add(rk);
+          if (!item.manual) mealCheckedAmounts[meal].put(rk, item.mealAmt[meal]);
+        } else {
+          mealChecked[meal].remove(rk);
+          mealCheckedAmounts[meal].remove(rk);
+        }
+      }
+    }
+  }
+
+  private List<String[]> loadManualRows(int meal) {
+    List<String[]> out = new ArrayList<>();
+    for (String line : rawManual(meal).split("\n")) {
+      String[] pair = line.split("=", 2);
+      if (pair.length != 2) continue;
+      String[] valSrc = pair[1].split("\t", 2);
+      out.add(new String[] {pair[0], valSrc[0], valSrc.length > 1 && !valSrc[1].isEmpty() ? valSrc[1] : "手动添加"});
+    }
+    return out;
+  }
+
+  private void saveManualRows(int meal, List<String[]> items) {
     List<String> rows = new ArrayList<>();
     for (String[] item : items) if (item.length == 3) {
       String src = item[2] == null ? "" : item[2].replace('\t', ' ').replace('\n', ' ').trim();
       rows.add(item[0] + "=" + item[1] + (src.isEmpty() || "手动添加".equals(src) ? "" : "\t" + src));
     }
-    buyPrefs().edit().putString("manual", TextUtils.join("\n", rows)).apply();
+    buyPrefs().edit().putString(manualPrefKey(meal), TextUtils.join("\n", rows)).apply();
   }
 
   private Map<String, List<String>> collectShoppingSources(
-      LinkedHashMap<String, String[]> all, Map<String, Recipe> recipes, List<String> unknown) {
+      int scope, LinkedHashMap<String, String[]> all, Map<String, Recipe> recipes, List<String> unknown) {
     Map<String, List<String>> sources = new HashMap<>();
-    for (String k : simple ? selectedKeys() : picked) {
-      if (!all.containsKey(k)) continue;
-      String[] item = all.get(k);
-      Recipe recipe = recipes.get(item[2]);
-      Import.Detail detail = recipe.adjusted(item);
-      List<String[]> single = detail != null
-          ? Shopping.build(Collections.singletonList(detail.shoppingText()), Collections.singletonMap(0, detail.foods))
-          : Shopping.build(shoppingTexts(recipe, item));
-      if (single.isEmpty() && unknown != null) unknown.add(item[0]);
-      for (String[] it : single) {
-        String entry = it[1].isEmpty() ? item[0] : item[0] + "（" + it[1] + "）";
-        sources.computeIfAbsent(it[0], x -> new ArrayList<>()).add(entry);
+    int[] meals = scope == MEAL_ALL ? new int[] {MEAL_LUNCH, MEAL_DINNER} : new int[] {scope};
+    for (int meal : meals) {
+      for (String k : simple ? selectedKeys(meal) : mealPicked[meal]) {
+        if (!all.containsKey(k)) continue;
+        String[] item = all.get(k);
+        Recipe recipe = recipes.get(item[2]);
+        Import.Detail detail = adjustedForMeal(recipe, item, k, meal);
+        List<String[]> single = detail != null
+            ? Shopping.build(Collections.singletonList(detail.shoppingText()), Collections.singletonMap(0, detail.foods))
+            : Shopping.build(shoppingTexts(recipe, item));
+        if (single.isEmpty() && unknown != null && !unknown.contains(item[0])) unknown.add(item[0]);
+        for (String[] it : single) {
+          String prefix = scope == MEAL_ALL ? "【" + mealName(meal) + "】" : "";
+          String entry = prefix + item[0] + (it[1].isEmpty() ? "" : "（" + it[1] + "）");
+          sources.computeIfAbsent(it[0], x -> new ArrayList<>()).add(entry);
+        }
       }
     }
     return sources;
   }
 
-  private void addFood(List<String[]> items, Runnable changed) {
+  private void addFood(int scope, Runnable changed) {
     Dialog sheet = new Dialog(this);
     sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
     LinearLayout form = box(null, false);
     bg(form, theme.bg, 18);
     pad(form, 18, 20);
-    label(form, "添加食材", 21, theme.ink);
-    gap(form, 14);
+    label(form, scope == MEAL_ALL ? "添加食材" : "添加食材 · " + mealName(scope), 21, theme.ink);
+    int[] targetMeal = {scope == MEAL_ALL ? activePickMeal() : scope};
+    if (scope == MEAL_ALL) {
+      gap(form, 8);
+      LinearLayout pickWrap = box(form, false);
+      Runnable[] sync = new Runnable[1];
+      sync[0] = () -> renderMealSwitch(pickWrap, new String[] {"午餐", "晚餐"}, targetMeal[0], null, simple, m -> {
+        targetMeal[0] = m; sync[0].run();
+      });
+      sync[0].run();
+    }
+    gap(form, 12);
     EditText field = input(form, "食材和用量，如 葱花1把", "", false);
     pair(form, "取消", sheet::dismiss, "添加", () -> {
       String value = field.getText().toString().trim();
       if (value.isEmpty() || value.contains("=") || value.contains("\n")) { field.setError("请输入食材和用量，不含等号或换行"); return; }
       Matcher m = Pattern.compile("^(.+?)\\s*([0-9半一二三四五六七八九十]+.*|适量|少许)$").matcher(value);
-      String[] food = m.matches() ? new String[]{m.group(1).trim(), m.group(2).trim(), "手动添加"}
-          : new String[]{value, "", "手动添加"};
-      for (String[] item : items) if (itemKey(food).equals(itemKey(item))) { field.setError("清单中已有这项食材"); return; }
-      items.add(food);
-      checkedItems.remove(itemKey(food));
-      checkedAmounts.remove(itemKey(food));
+      String[] food = m.matches() ? new String[] {m.group(1).trim(), m.group(2).trim(), "手动添加"}
+          : new String[] {value, "", "手动添加"};
+      String fk = itemKey(food);
+      int meal = targetMeal[0];
+      for (String[] row : mealShoppingRows(choices(), recipesById(), meal))
+        if (fk.equals(itemKey(row))) { field.setError(mealName(meal) + "清单中已有这项食材"); return; }
+      List<String[]> manualRows = loadManualRows(meal);
+      manualRows.add(food);
+      saveManualRows(meal, manualRows);
+      mealChecked[meal].remove(fk);
+      mealCheckedAmounts[meal].remove(fk);
       savePlan();
-      saveManual(items);
       changed.run();
       sheet.dismiss();
     });
@@ -7066,13 +7602,13 @@ public class Main extends Activity {
     sheet.show();
   }
 
-  private LinearLayout grocery(LinearLayout list, String[] item, boolean done, boolean hasFridge, Runnable redraw) {
+  private LinearLayout grocery(LinearLayout list, BuyItem bi, boolean done, boolean hasFridge, Runnable redraw) {
     LinearLayout row = box(list, true);
     grow(row);
-    row.setMinimumHeight(dp(56));
+    row.setMinimumHeight(dp(simple ? 62 : 56));
     theme.applyCard(row, dp(10), dp(1), theme.framedCard ? dp(1) : 0);
     row.setPadding(dp(4), dp(3), dp(9), dp(3));
-    int id = FoodArt.icon(this, item[0]);
+    int id = FoodArt.icon(this, bi.name);
     int size = Math.min(74, getResources().getConfiguration().screenWidthDp / 6);
     if (id != 0) {
       ImageView picture = new ImageView(this);
@@ -7080,11 +7616,11 @@ public class Main extends Activity {
       picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
       row.addView(picture, dp(size), dp(48));
     } else {
-      String ch = item[0].isEmpty() ? "食" : item[0].substring(0, 1);
+      String ch = bi.name.isEmpty() ? "食" : bi.name.substring(0, 1);
       TextView initial = label(row, ch, theme.framedCard ? 19 : 21, theme.accent);
       initial.setGravity(Gravity.CENTER);
       if (theme.framedCard) {
-        int[] colors = theme.categoryColors(group(item[0]));
+        int[] colors = theme.categoryColors(group(bi.name));
         initial.setTextColor(colors[1]);
         initial.setTypeface(Typeface.DEFAULT_BOLD);
         bg(initial, colors[0], 20);
@@ -7098,44 +7634,38 @@ public class Main extends Activity {
     LinearLayout detail = box(row, false);
     grow(detail);
     pad(detail, 5, 0);
-    TextView name = label(detail, item[0], simple ? 15 : Theme.BODY_SP, done ? theme.muted : theme.ink);
+    TextView name = label(detail, bi.name, simple ? 17 : Theme.BODY_SP, done ? theme.muted : theme.ink);
     name.setTypeface(Typeface.DEFAULT_BOLD);
     if (done) name.setPaintFlags(name.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-    if (!item[1].isEmpty()) label(detail, item[1], 13, theme.muted);
-    if (item.length == 3 && !item[2].isEmpty() && !"手动添加".equals(item[2])) {
-      TextView srcTv = label(detail, item[2], 11, theme.muted);
-      srcTv.setMaxLines(1); srcTv.setEllipsize(TextUtils.TruncateAt.END);
+    if (!bi.showAmt.isEmpty()) label(detail, bi.showAmt, simple ? 15 : 13, theme.muted);
+    if (!bi.note.isEmpty()) {
+      boolean warn = bi.note.contains("需补买");
+      TextView noteTv = label(detail, bi.note, simple ? 13 : 11, warn ? theme.warm : theme.muted);
+      if (warn) noteTv.setTypeface(Typeface.DEFAULT_BOLD);
+      noteTv.setMaxLines(2); noteTv.setEllipsize(TextUtils.TruncateAt.END);
     }
     if (!done && hasFridge)
       label(detail, "家里已有", 12, theme.accent).setTypeface(Typeface.DEFAULT_BOLD);
-    String prevBought = done ? null : topUpFrom(item);
-    if (prevBought != null) {
-      label(detail, "需补买（原已买 " + prevBought + "）", 12, theme.warm).setTypeface(Typeface.DEFAULT_BOLD);
-    }
     View mark = done ? drawing(8, theme.accent) : new View(this);
     if (!done) {
       bg(mark, theme.surface, 10);
       ((GradientDrawable) mark.getBackground()).setStroke(dp(1), theme.muted);
     }
-    row.addView(mark, dp(18), dp(18));
+    row.addView(mark, dp(simple ? 22 : 18), dp(simple ? 22 : 18));
     row.setOnClickListener(v -> {
       if (reviewOldPlan()) return;
       v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-      String k = itemKey(item);
-      if (done) {
-        checkedItems.remove(k);
-        checkedAmounts.remove(k);
-      } else {
-        checkedItems.add(k);
-        if (item.length == 2) checkedAmounts.put(k, item[1]);
-      }
+      setBuyItemChecked(buyScope, bi, !done);
       savePlan();
       redraw.run();
     });
     return row;
   }
 
-  void shoppingPage() {
+  void shoppingPage() { shoppingPage(buyScope); }
+
+  void shoppingPage(int scope) {
+    buyScope = scope;
     LinearLayout head = kitchen(2, "买菜清单", simple ? this::home : this::planDay);
     TextView impBtn = label(head, simple ? "接收清单" : "导入口令", simple ? 16 : Theme.META_SP, theme.accent);
     impBtn.setTypeface(Typeface.DEFAULT_BOLD); impBtn.setSingleLine();
@@ -7143,15 +7673,31 @@ public class Main extends Activity {
     pad(impBtn, 10, 5);
     impBtn.setMinHeight(dp(simple ? 48 : 36)); impBtn.setGravity(Gravity.CENTER);
     impBtn.setOnClickListener(v -> openImportShareDialog());
-    if (!simple && picked.isEmpty() && !hasManualItems()) { emptyDay(); return; }
-    View staleBanner = stalePlanBanner(page, this::shoppingPage);
+    if (!simple && !anyPicked() && !hasManualItems()) { emptyDay(); return; }
+    View staleBanner = stalePlanBanner(page, () -> shoppingPage(scope));
     if (simple && staleBanner != null) return;
-    final java.util.LinkedHashMap<String, String[]> all = choices();
+    LinearLayout scopeWrap = box(page, false);
+    scopeWrap.setPadding(0, dp(2), 0, dp(4));
+    final LinkedHashMap<String, String[]> all = choices();
     final Map<String, Recipe> recipes = recipesById();
-    final List<String[]> items = shoppingItems(all);
     final Set<String> fridge = simple ? Collections.emptySet() : loadFridge();
-    List<String> unknown = new ArrayList<>();
-    Map<String, List<String>> sources = collectShoppingSources(all, recipes, unknown);
+    final int[] selected = {0};
+    final List<BuyItem>[] itemsRef = new List[] {new ArrayList<>()};
+    final Map<String, List<String>>[] sourcesRef = new Map[] {new HashMap<>()};
+    final List<String>[] unknownRef = new List[] {new ArrayList<>()};
+    final Runnable[] refreshData = new Runnable[1];
+    Runnable syncScopeBar = () -> {
+      int ln = buildBuyItems(MEAL_LUNCH, all, recipes).size();
+      int dn = buildBuyItems(MEAL_DINNER, all, recipes).size();
+      int an = buildBuyItems(MEAL_ALL, all, recipes).size();
+      renderMealSwitch(scopeWrap, new String[] {"一起买", "午餐", "晚餐"},
+          scope == MEAL_ALL ? 0 : scope == MEAL_LUNCH ? 1 : 2,
+          new int[] {an, ln, dn}, simple, idx -> {
+            int next = idx == 0 ? MEAL_ALL : idx == 1 ? MEAL_LUNCH : MEAL_DINNER;
+            if (next != buyScope) shoppingPage(next);
+          });
+    };
+    syncScopeBar.run();
     LinearLayout summary = box(page, false);
     pad(summary, 4, 0);
     LinearLayout status = box(summary, true);
@@ -7162,11 +7708,11 @@ public class Main extends Activity {
       TextView fridgeBtn = label(status, fridge.isEmpty() ? "冰箱" : "冰箱(" + fridge.size() + ")", Theme.META_SP, theme.warmInk);
       fridgeBtn.setBackground(theme.ripple(theme.warmSoft, dp(12), theme.border, dp(1)));
       pad(fridgeBtn, 9, 4);
-      fridgeBtn.setOnClickListener(v -> fridgeDialog(this::shoppingPage));
+      fridgeBtn.setOnClickListener(v -> fridgeDialog(() -> shoppingPage(scope)));
       status.addView(new Space(this), dp(8), 1);
       TextView menu = label(status, "今日菜单  ›", Theme.META_SP, theme.accent);
       pad(menu, 2, 6);
-      menu.setOnClickListener(v -> today(this::shoppingPage));
+      menu.setOnClickListener(v -> today(() -> shoppingPage(scope), scope));
     }
     String sharedTitle = buyPrefs().getString("shared_title", "");
     if (!sharedTitle.isEmpty() && hasManualItems()) {
@@ -7188,11 +7734,12 @@ public class Main extends Activity {
     }
     track.addView(fill, -1, -1);
     fill.setScaleX(0);
+    // 完整模式与简洁模式复用同一分类栏与筛选逻辑。
     HorizontalScrollView filters = new HorizontalScrollView(this);
     filters.setHorizontalScrollBarEnabled(false);
-    pad(filters, 0, 3);
+    pad(filters, 0, simple ? 5 : 3);
     filters.setFillViewport(true);
-    if (!simple) page.addView(filters, -1, -2);
+    page.addView(filters, -1, -2);
     LinearLayout tabs = box(null, true);
     filters.addView(tabs);
     FrameLayout panel = new FrameLayout(this);
@@ -7204,22 +7751,21 @@ public class Main extends Activity {
     LinearLayout listBox = box(body, false);
     final Runnable[] redraw = new Runnable[1];
     final TextView[] longTip = new TextView[1];
-    int[] selected = {0};
     int doneTab = GROUPS.length + 1;
     for (int i = 0; i <= doneTab; i++) {
       int index = i;
-      TextView tab = label(tabs, "", Theme.META_SP, theme.ink);
+      TextView tab = label(tabs, "", simple ? 15 : Theme.META_SP, theme.ink);
       tab.setGravity(Gravity.CENTER);
-      tab.setMinHeight(dp(34));
+      tab.setMinHeight(dp(simple ? 44 : 34));
       LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2, 1);
-      if (theme.pillTabs) tlp.rightMargin = dp(5);
+      if (theme.pillTabs || simple) tlp.rightMargin = dp(5);
       tab.setLayoutParams(tlp);
       tab.setOnClickListener(v -> {
         selected[0] = index;
         redraw[0].run();
         scroll.scrollTo(0, 0);
       });
-      pad(tab, theme.pillTabs ? 10 : 8, theme.pillTabs ? 5 : 8);
+      pad(tab, simple ? 12 : (theme.pillTabs ? 10 : 8), simple ? 7 : (theme.pillTabs ? 5 : 8));
     }
     boolean[] narrow = {getResources().getConfiguration().screenWidthDp < 340};
     page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -7230,7 +7776,7 @@ public class Main extends Activity {
       }
     });
     boolean[] seasExpanded = {buyPrefs().getBoolean("seasoning_expanded", false)};
-    java.util.function.BiConsumer<List<String[]>, Boolean> renderGrid = (visible, done) -> {
+    java.util.function.BiConsumer<List<BuyItem>, Boolean> renderGrid = (visible, done) -> {
       for (int i = 0; i < visible.size();) {
         LinearLayout row = box(listBox, true);
         for (int col = 0; col < (simple || narrow[0] ? 1 : 2); col++) {
@@ -7239,28 +7785,34 @@ public class Main extends Activity {
             row.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
             break;
           }
-          String[] item = visible.get(i++);
-          LinearLayout food = grocery(row, item, done, !done && inFridge(fridge, item[0]), redraw[0]);
-          if (!simple || item.length == 3) food.setOnLongClickListener(v -> {
+          BuyItem bi = visible.get(i++);
+          LinearLayout food = grocery(row, bi, done, !done && inFridge(fridge, bi.name), refreshData[0]);
+          if (!simple || bi.manual) food.setOnLongClickListener(v -> {
             if (reviewOldPlan()) return true;
-            boolean manual = item.length == 3;
-            List<String> fromList = sources.getOrDefault(item[0], Collections.emptyList());
-            String message = manual ? "来源：" + item[2]
+            List<String> fromList = sourcesRef[0].getOrDefault(bi.name, Collections.emptyList());
+            String message = bi.manual ? "来源：" + bi.source
                 : "分菜用量：\n" + (fromList.isEmpty() ? "未知" : TextUtils.join("\n", fromList));
-            theme.dialog(this).setTitle(item[0] + (item[1].isEmpty() ? "" : "  " + item[1])).setMessage(message)
+            theme.dialog(this).setTitle(bi.name + (bi.totalAmt.isEmpty() ? "" : "  " + bi.totalAmt)).setMessage(message)
                 .setNegativeButton("取消", null).setPositiveButton("从清单移除", (d, which) -> {
-                  items.remove(item);
-                  String k = itemKey(item);
-                  if (manual) saveManual(items);
-                  else {
-                    Set<String> removed = new HashSet<>(buyPrefs().getStringSet("removed", Collections.emptySet()));
-                    removed.add(k);
-                    buyPrefs().edit().putStringSet("removed", removed).apply();
+                  int[] meals = scope == MEAL_ALL ? new int[] {MEAL_LUNCH, MEAL_DINNER} : new int[] {scope};
+                  for (int meal : meals) {
+                    if (!bi.inMeal[meal]) continue;
+                    if (bi.manual) {
+                      List<String[]> mRows = loadManualRows(meal);
+                      mRows.removeIf(r -> bi.mealKeys[meal].contains(itemKey(r)));
+                      saveManualRows(meal, mRows);
+                    } else {
+                      Set<String> removed = new HashSet<>(rawRemoved(meal));
+                      removed.addAll(bi.mealKeys[meal]);
+                      buyPrefs().edit().putStringSet(removedPrefKey(meal), removed).apply();
+                    }
+                    for (String rk : bi.mealKeys[meal]) {
+                      mealChecked[meal].remove(rk);
+                      mealCheckedAmounts[meal].remove(rk);
+                    }
                   }
-                  checkedItems.remove(k);
-                  checkedAmounts.remove(k);
                   savePlan();
-                  redraw[0].run();
+                  refreshData[0].run();
                 }).show();
             return true;
           });
@@ -7268,33 +7820,29 @@ public class Main extends Activity {
         gap(listBox, 6);
       }
     };
+    refreshData[0] = () -> {
+      itemsRef[0] = buildBuyItems(scope, all, recipes);
+      unknownRef[0] = new ArrayList<>();
+      sourcesRef[0] = collectShoppingSources(scope, all, recipes, unknownRef[0]);
+      syncScopeBar.run();
+      redraw[0].run();
+    };
     redraw[0] = () -> {
       if (staleBanner != null && stalePlanDate.isEmpty()) staleBanner.setVisibility(View.GONE);
       listBox.removeAllViews();
-      List<String[]> bought = new ArrayList<>();
-      List<List<String[]>> groups = new ArrayList<>();
-      for (String title : GROUPS) groups.add(new ArrayList<>());
-      for (String[] item : items) {
-        if (isBought(item)) bought.add(item);
-        else groups.get(group(item[0])).add(item);
+      List<BuyItem> items = itemsRef[0];
+      List<BuyItem> bought = new ArrayList<>();
+      List<List<BuyItem>> groups = new ArrayList<>();
+      for (int i = 0; i < GROUPS.length; i++) groups.add(new ArrayList<>());
+      for (BuyItem bi : items) {
+        if (bi.bought) bought.add(bi);
+        else groups.get(group(bi.name)).add(bi);
       }
-      count.setText("已买 " + bought.size() + " / " + items.size());
+      count.setText(buyScopeName(scope) + " · 已买 " + bought.size() + " / " + items.size());
       fill.setPivotX(0);
       fill.animate().scaleX(items.isEmpty() ? 0 : (float) bought.size() / items.size()).setDuration(180).start();
-      List<String[]> remaining = new ArrayList<>();
-      for (List<String[]> group : groups) remaining.addAll(group);
-      if (simple) {
-        if (items.isEmpty()) {
-          pad(label(listBox, picked.isEmpty() ? "还没有清单，可以选菜或直接添加食材。" : "还没有食材，可手动添加。", 16, theme.muted), 4, 12);
-          action(listBox, "去选菜", false, this::home);
-        }
-        renderGrid.accept(remaining, false);
-        if (!bought.isEmpty()) {
-          label(listBox, "已买 · 点一下可撤销", 16, theme.muted);
-          renderGrid.accept(bought, true);
-        }
-        return;
-      }
+      List<BuyItem> remaining = new ArrayList<>();
+      for (List<BuyItem> g : groups) remaining.addAll(g);
       groups.add(0, remaining);
       groups.add(bought);
       for (int i = 0; i <= doneTab; i++) {
@@ -7304,43 +7852,55 @@ public class Main extends Activity {
         tabStyle(tab, selected[0] == i);
       }
       boolean done = selected[0] == doneTab;
-      List<String[]> visible = groups.get(selected[0]);
+      List<BuyItem> visible = groups.get(selected[0]);
       if (longTip[0] != null) longTip[0].setVisibility(visible.isEmpty() ? View.GONE : View.VISIBLE);
       if (visible.isEmpty()) {
-        if (selected[0] == 0 && !items.isEmpty() && remaining.isEmpty()) {
+        if (items.isEmpty()) {
+          String emptyMsg = scope == MEAL_ALL
+              ? (anyPicked() ? "暂未从文字中识别出食材，可在下方手动添加。" : "还没有清单，可以选菜或直接添加食材。")
+              : (mealPicked[scope].isEmpty() ? mealName(scope) + "还没选菜，也没有待买食材。" : mealName(scope) + "暂未识别出食材，可手动添加。");
+          pad(label(listBox, emptyMsg, simple ? 16 : Theme.BODY_SP, theme.muted), 4, 12);
+          if ((scope == MEAL_ALL && !anyPicked()) || (scope != MEAL_ALL && mealPicked[scope].isEmpty())) {
+            action(listBox, "去选菜", false, () -> {
+              if (scope == MEAL_LUNCH || scope == MEAL_DINNER) pickMeal = scope;
+              home();
+            });
+          }
+        } else if (selected[0] == 0 && remaining.isEmpty()) {
           LinearLayout doneBox = box(listBox, false);
           doneBox.setGravity(Gravity.CENTER_HORIZONTAL);
-          doneBox.setPadding(dp(20), dp(42), dp(20), dp(24));
+          doneBox.setPadding(dp(20), dp(simple ? 28 : 42), dp(20), dp(24));
           LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(56), dp(56));
           blp.bottomMargin = dp(12);
           doneBox.addView(drawing(2, theme.accent), blp);
-          TextView doneTitle = label(doneBox, "今天的食材买齐啦", 18, theme.ink);
+          String doneTitleStr = scope == MEAL_ALL ? "今天的食材买齐啦" : mealName(scope) + "的食材买齐啦";
+          TextView doneTitle = label(doneBox, doneTitleStr, simple ? 20 : 18, theme.ink);
           doneTitle.setTypeface(mediumTitle()); doneTitle.setGravity(Gravity.CENTER);
           gap(doneBox, 6);
-          TextView doneSub = label(doneBox, "共 " + bought.size() + " 项，可在「已买」查看或撤销", Theme.META_SP, theme.muted);
+          TextView doneSub = label(doneBox, "共 " + bought.size() + " 项，可在「已买」查看或撤销", simple ? 15 : Theme.META_SP, theme.muted);
           doneSub.setGravity(Gravity.CENTER);
           gap(doneBox, 18);
-          TextView cookBtn = action(doneBox, "去做饭", true, () -> navigate(3));
+          TextView cookBtn = action(doneBox, "去做饭", true,
+              () -> { if (scope == MEAL_ALL) startCookEntry(all); else startCooking(all, scope, -1, null); });
           cookBtn.setTextSize(Theme.ACTION_SP); cookBtn.setMinimumWidth(dp(148));
         } else {
-          String tip = items.isEmpty() ? "暂未从文字中识别出食材，可在下方手动添加。"
-              : done ? "还没有已买食材。" : remaining.isEmpty() ? "全部买齐了，可在「已买」中查看或撤销。"
+          String tip = done ? "还没有已买食材。" : remaining.isEmpty() ? "全部买齐了，可在「已买」中查看或撤销。"
               : "该分类暂无未买食材。";
-          pad(label(listBox, tip, Theme.BODY_SP, theme.muted), 4, 12);
+          pad(label(listBox, tip, simple ? 16 : Theme.BODY_SP, theme.muted), 4, 12);
         }
-      } else if (selected[0] == 0) {
-        List<String[]> mainItems = new ArrayList<>(), seasItems = new ArrayList<>(), fridgeItems = new ArrayList<>();
-        for (String[] it : visible) {
-          if (inFridge(fridge, it[0])) fridgeItems.add(it);
-          if (group(it[0]) == 3) seasItems.add(it);
-          else mainItems.add(it);
+      } else if (selected[0] == 0 && !simple) {
+        List<BuyItem> mainItems = new ArrayList<>(), seasItems = new ArrayList<>(), fridgeItems = new ArrayList<>();
+        for (BuyItem bi : visible) {
+          if (inFridge(fridge, bi.name)) fridgeItems.add(bi);
+          if (group(bi.name) == 3) seasItems.add(bi);
+          else mainItems.add(bi);
         }
         if (!fridgeItems.isEmpty()) {
           LinearLayout fBar = box(listBox, true); theme.applyCard(fBar, dp(10), dp(1), theme.framedCard ? dp(1) : 0); pad(fBar, 10, 6);
           TextView fl = label(fBar, "冰箱已有（" + fridgeItems.size() + " 项）", 14, theme.accent); fl.setTypeface(Typeface.DEFAULT_BOLD); grow(fl);
           TextView markF = action(fBar, "一键已备", false, () -> {
-            for (String[] f : fridgeItems) { String k = itemKey(f); checkedItems.add(k); if (f.length == 2) checkedAmounts.put(k, f[1]); }
-            savePlan(); say("已将 " + fridgeItems.size() + " 项冰箱已有食材标为已备，可在「已买」撤销"); redraw[0].run();
+            for (BuyItem f : fridgeItems) setBuyItemChecked(scope, f, true);
+            savePlan(); say("已将 " + fridgeItems.size() + " 项冰箱已有食材标为已备，可在「已买」撤销"); refreshData[0].run();
           });
           markF.setTextSize(13); markF.setMinHeight(dp(34)); pad(markF, 12, 4); gap(listBox, 6);
         }
@@ -7361,14 +7921,10 @@ public class Main extends Activity {
             redraw[0].run();
           });
           TextView markAll = action(fold, "调料已有", false, () -> {
-            for (String[] s : seasItems) {
-              String k = itemKey(s);
-              checkedItems.add(k);
-              if (s.length == 2) checkedAmounts.put(k, s[1]);
-            }
+            for (BuyItem bi : seasItems) setBuyItemChecked(scope, bi, true);
             savePlan();
             say("已将 " + seasItems.size() + " 项调料标为已有，可在「已买」撤销");
-            redraw[0].run();
+            refreshData[0].run();
           });
           markAll.setTextSize(13);
           markAll.setMinHeight(dp(36));
@@ -7380,17 +7936,14 @@ public class Main extends Activity {
         renderGrid.accept(visible, done);
       }
     };
+    itemsRef[0] = buildBuyItems(scope, all, recipes);
+    unknownRef[0] = new ArrayList<>();
+    sourcesRef[0] = collectShoppingSources(scope, all, recipes, unknownRef[0]);
     if (simple) {
       redraw[0].run();
-      if (!unknown.isEmpty()) label(body, "请对照原图补充食材：" + TextUtils.join("、", unknown), 15, theme.warm);
-      pair(page, "分享未买", () -> {
-        List<String> names = new ArrayList<>();
-        for (String key : selectedKeys()) {
-          String[] item = all.get(key);
-          if (item != null) names.add(item.length > 3 ? item[3] : item[0]);
-        }
-        shareTodayMenu(all, names);
-      }, "添加食材", () -> { if (!reviewOldPlan()) addFood(items, redraw[0]); });
+      if (!unknownRef[0].isEmpty()) label(body, "请对照原图补充食材：" + TextUtils.join("、", unknownRef[0]), 15, theme.warm);
+      pair(page, "分享未买", () -> shareMenuForScope(scope, all, recipes),
+          "添加食材", () -> { if (!reviewOldPlan()) addFood(scope, refreshData[0]); });
       return;
     }
     LinearLayout add = box(null, true);
@@ -7407,15 +7960,15 @@ public class Main extends Activity {
     addLp.setMarginEnd(dp(16) - page.getPaddingEnd());
     addLp.bottomMargin = dp(theme.floatingNav ? 12 : 16);
     panel.addView(add, addLp);
-    add.setOnClickListener(v -> addFood(items, () -> {
+    add.setOnClickListener(v -> addFood(scope, () -> {
       selected[0] = 0;
       filters.scrollTo(0, 0);
-      redraw[0].run();
+      refreshData[0].run();
     }));
-    if (!unknown.isEmpty()) {
+    if (!unknownRef[0].isEmpty()) {
       LinearLayout warn = card(body);
       label(warn, "以下菜谱未识别出食材，请核对图片或手动补充：", Theme.BODY_SP, theme.warm);
-      for (String name : unknown) label(warn, "· " + name, Theme.BODY_SP, theme.muted);
+      for (String name : unknownRef[0]) label(warn, "· " + name, Theme.BODY_SP, theme.muted);
     }
     longTip[0] = label(body, "长按食材查看来源或移除", 12, theme.muted);
     pad(longTip[0], 4, 8);
@@ -7432,33 +7985,32 @@ public class Main extends Activity {
     pad(copy, 4, 6);
     copy.setOnClickListener(v -> {
       int[] order = {0, 1, 2, 4, 3};
-      List<List<String[]>> grouped = new ArrayList<>();
+      List<List<BuyItem>> grouped = new ArrayList<>();
       for (int i = 0; i < GROUPS.length; i++) grouped.add(new ArrayList<>());
       int n = 0;
-      for (String[] it : items) {
-        if (isBought(it)) continue;
-        grouped.get(group(it[0])).add(it);
+      for (BuyItem bi : itemsRef[0]) {
+        if (bi.bought) continue;
+        grouped.get(group(bi.name)).add(bi);
         n++;
       }
-      if (n == 0) { say(items.isEmpty() ? "暂无食材可复制" : "没有未买的清单项"); return; }
-      StringBuilder sb = new StringBuilder("今日买菜清单");
+      if (n == 0) { say(itemsRef[0].isEmpty() ? "暂无食材可复制" : "没有未买的清单项"); return; }
+      StringBuilder sb = new StringBuilder("今日买菜清单（").append(mealName(scope)).append("）");
       for (int g : order) {
-        List<String[]> list = grouped.get(g);
+        List<BuyItem> list = grouped.get(g);
         if (list.isEmpty()) continue;
         sb.append("\n\n【").append(GROUPS[g]).append("】");
-        for (String[] it : list) {
-          String prev = topUpFrom(it);
-          sb.append("\n□ ").append(it[0]).append(it[1].isEmpty() ? "" : "  ").append(it[1])
-              .append(prev == null ? "" : "（需补买，原已买 " + prev + "）");
+        for (BuyItem bi : list) {
+          sb.append("\n□ ").append(bi.name).append(bi.showAmt.isEmpty() ? "" : "  ").append(bi.showAmt);
+          if (!bi.note.isEmpty() && !bi.note.equals(bi.source)) sb.append("（").append(bi.note).append("）");
         }
       }
-      if (!unknown.isEmpty()) {
+      if (!unknownRef[0].isEmpty()) {
         sb.append("\n\n注：以下菜谱需另核对图片食材：");
-        for (String name : unknown) sb.append("\n- ").append(name);
+        for (String name : unknownRef[0]) sb.append("\n- ").append(name);
       }
-      android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-      cm.setPrimaryClip(android.content.ClipData.newPlainText("买菜清单", sb.toString()));
-      say("已复制 " + n + " 项未买食材，可直接发到微信");
+      ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+      cm.setPrimaryClip(ClipData.newPlainText("买菜清单", sb.toString()));
+      say("已复制 " + n + " 项" + mealName(scope) + "未买食材，可直接发到微信");
     });
   }
 
@@ -7542,16 +8094,27 @@ public class Main extends Activity {
     return (e > s ? raw.substring(s + SHARE_PRE.length(), e) : raw.substring(s + SHARE_PRE.length())).trim();
   }
 
-  private void shareTodayMenu(LinkedHashMap<String, String[]> all, List<String> dishNames) {
-    List<String[]> pending = new ArrayList<>();
-    for (String[] it : shoppingItems(all)) if (!isBought(it)) pending.add(it);
+  private void shareMenuForScope(int scope, LinkedHashMap<String, String[]> all, Map<String, Recipe> recipes) {
+    List<String> dishNames = new ArrayList<>();
+    int[] meals = scope == MEAL_ALL ? new int[] {MEAL_LUNCH, MEAL_DINNER} : new int[] {scope};
+    for (int meal : meals) {
+      for (String key : selectedKeys(meal)) {
+        String[] item = all.get(key);
+        if (item == null) continue;
+        String nm = item.length > 3 ? item[3] : item[0];
+        if (scope == MEAL_ALL) nm = (meal == MEAL_LUNCH ? "午·" : "晚·") + nm;
+        dishNames.add(nm);
+      }
+    }
+    List<BuyItem> pending = new ArrayList<>();
+    for (BuyItem bi : buildBuyItems(scope, all, recipes)) if (!bi.bought) pending.add(bi);
     if ((simple || dishNames.isEmpty()) && pending.isEmpty()) { say(simple ? "暂无待买食材" : "当前没有可分享的菜单或待买食材"); return; }
-    Map<String, List<String>> sources = collectShoppingSources(all, recipesById(), null);
+    Map<String, List<String>> sources = collectShoppingSources(scope, all, recipes, null);
     try {
       JSONArray arr = new JSONArray();
-      for (String[] it : pending) {
-        String src = it.length == 3 ? it[2] : TextUtils.join("、", sources.getOrDefault(it[0], Collections.emptyList()));
-        arr.put(new JSONArray().put(it[0]).put(it[1]).put(src).put(group(it[0])));
+      for (BuyItem bi : pending) {
+        String src = bi.manual ? bi.source : TextUtils.join("、", sources.getOrDefault(bi.name, Collections.emptyList()));
+        arr.put(new JSONArray().put(bi.name).put(bi.showAmt).put(src).put(group(bi.name)));
       }
       byte[] raw = new JSONObject().put("d", new JSONArray(dishNames)).put("i", arr).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
       java.util.zip.Deflater def = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_COMPRESSION);
@@ -7559,10 +8122,11 @@ public class Main extends Activity {
       try { def.setInput(raw); def.finish(); byte[] buf = new byte[512]; while (!def.finished()) out.write(buf, 0, def.deflate(buf)); }
       finally { def.end(); }
       String payload = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING);
-      String msg = "【家常菜谱·今日买菜】" + (dishNames.isEmpty() ? "买菜清单" : TextUtils.join("、", dishNames))
+      String scopeTag = mealName(scope);
+      String msg = "【家常菜谱·" + scopeTag + "买菜】" + (dishNames.isEmpty() ? "买菜清单" : TextUtils.join("、", dishNames))
           + "（共 " + pending.size() + " 项待买）\n复制整段打开「家常菜谱」买菜页导入：" + SHARE_PRE + payload + "#";
-      ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("今日买菜口令", msg));
-      theme.dialog(this).setTitle("已复制买菜口令")
+      ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText(scopeTag + "买菜口令", msg));
+      theme.dialog(this).setTitle("已复制" + scopeTag + "买菜口令")
           .setMessage("包含 " + dishNames.size() + " 道菜、" + pending.size() + " 项待买食材（含分类与分菜来源），可直接粘贴到微信发给家人。")
           .setNegativeButton("知道了", null).setPositiveButton("直接转发", (d, w) -> startActivity(Intent.createChooser(
               new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg), "分享给家人买菜"))).show();
@@ -7613,30 +8177,37 @@ public class Main extends Activity {
     }
     if (incoming.isEmpty()) { say("口令中没有待买食材"); return; }
     String summary = (dishes.isEmpty() ? "" : "菜品：" + TextUtils.join("、", dishes) + "\n") + "共 " + incoming.size() + " 项待买食材（保留分类与分菜来源）。";
-    boolean hasExisting = !picked.isEmpty() || hasManualItems();
+    int targetMeal = buyScope == MEAL_LUNCH ? MEAL_LUNCH : MEAL_DINNER;
+    summary += "\n将导入到「" + mealName(targetMeal) + "」清单。";
+    boolean hasExisting = anyPicked() || hasManualItems();
     if (simple && !stalePlanDate.isEmpty()) summary += "\n合并时会将 " + stalePlanDate + " 的菜单清单沿用到今天。";
     AlertDialog.Builder b = theme.dialog(this).setTitle("识别到家人买菜清单").setMessage(summary).setNegativeButton("取消", null)
-        .setPositiveButton(hasExisting ? "合并导入" : "导入清单", (d, w) -> applyImportedShare(dishes, incoming, false));
-    if (hasExisting) b.setNeutralButton("覆盖当前", (d, w) -> applyImportedShare(dishes, incoming, true));
+        .setPositiveButton(hasExisting ? "合并导入" : "导入清单", (d, w) -> applyImportedShare(targetMeal, dishes, incoming, false));
+    if (hasExisting) b.setNeutralButton("覆盖" + (buyScope == MEAL_ALL ? "今日" : mealName(targetMeal)), (d, w) -> applyImportedShare(targetMeal, dishes, incoming, true));
     b.show();
   }
 
-  private void applyImportedShare(List<String> dishes, List<String[]> incoming, boolean replace) {
+  private void applyImportedShare(int targetMeal, List<String> dishes, List<String[]> incoming, boolean replace) {
     loadPlan();
     if (replace) {
-      picked.clear(); checkedItems.clear(); checkedAmounts.clear(); stalePlanDate = "";
-      buyPrefs().edit().remove("manual").remove("removed").remove("checked_amounts").apply();
+      if (buyScope == MEAL_ALL) {
+        clearPlan(() -> {});
+      } else {
+        clearMealPlan(targetMeal, () -> {});
+      }
     }
-    List<String[]> cur = shoppingItems(choices()); Set<String> seen = new HashSet<>();
-    for (String[] it : cur) seen.add(itemKey(it));
+    List<String[]> cur = loadManualRows(targetMeal);
+    Set<String> seen = new HashSet<>();
+    for (String[] it : mealShoppingRows(choices(), recipesById(), targetMeal)) seen.add(itemKey(it));
     int added = 0;
     for (String[] it : incoming) {
       String k = itemKey(it);
       if (seen.add(k)) { cur.add(it); added++; }
-      checkedItems.remove(k); checkedAmounts.remove(k);
+      mealChecked[targetMeal].remove(k);
+      mealCheckedAmounts[targetMeal].remove(k);
     }
-    saveManual(cur);
+    saveManualRows(targetMeal, cur);
     if (!dishes.isEmpty()) buyPrefs().edit().putString("shared_title", TextUtils.join("、", dishes)).apply();
-    savePlan(); say("已导入 " + added + " 项待买食材"); shoppingPage();
+    savePlan(); say("已导入 " + added + " 项待买食材到" + mealName(targetMeal)); shoppingPage(buyScope);
   }
 }

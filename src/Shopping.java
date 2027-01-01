@@ -192,24 +192,61 @@ final class Shopping {
     }
   }
 
-  /** 比较买菜清单已勾选快照与当前合并用量：仅在数值增大或新增分量描述时返回 true。 */
-  static boolean amountIncreased(String boughtAmt, String currentAmt) {
+  private static String formatAmounts(Map<String, Double> nums, Set<String> loose) {
+    List<String> parts = new ArrayList<>();
+    for (Map.Entry<String, Double> en : nums.entrySet()) {
+      if (en.getValue() <= 0) continue;
+      parts.add(java.math.BigDecimal.valueOf(en.getValue()).setScale(6, java.math.RoundingMode.HALF_UP)
+          .stripTrailingZeros().toPlainString() + en.getKey());
+    }
+    boolean hasOther = !parts.isEmpty();
+    if (!hasOther) for (String s : loose) if (!s.isEmpty() && !s.equals("适量")) { hasOther = true; break; }
+    for (String s : loose) {
+      if (s.isEmpty() || parts.contains(s) || (hasOther && s.equals("适量"))) continue;
+      parts.add(s);
+    }
+    return join(parts);
+  }
+
+  /** 合并两段已格式化的食材用量（同单位相加，无法换算单位与模糊描述保留）。 */
+  static String mergeAmounts(String a, String b) {
+    String sa = a == null ? "" : a.trim(), sb = b == null ? "" : b.trim();
+    if (sa.isEmpty()) return sb;
+    if (sb.isEmpty()) return sa;
+    Map<String, Double> nums = new LinkedHashMap<>();
+    Set<String> loose = new LinkedHashSet<>();
+    parseAmount(sa, nums, loose);
+    parseAmount(sb, nums, loose);
+    return formatAmounts(nums, loose);
+  }
+
+  /** 计算增量补购缺口：仅返回新增或超出的部分，无缺口返回 null，不对适量或异单位强行换算。 */
+  static String diffAmount(String boughtAmt, String currentAmt) {
     String oldS = boughtAmt == null ? "" : boughtAmt.trim();
     String curS = currentAmt == null ? "" : currentAmt.trim();
-    if (oldS.isEmpty() || curS.isEmpty() || oldS.equals(curS)) return false;
+    if (oldS.isEmpty() || curS.isEmpty() || oldS.equals(curS)) return null;
     Map<String, Double> oldNums = new LinkedHashMap<>(), curNums = new LinkedHashMap<>();
     Set<String> oldLoose = new LinkedHashSet<>(), curLoose = new LinkedHashSet<>();
     parseAmount(oldS, oldNums, oldLoose);
     parseAmount(curS, curNums, curLoose);
+    Map<String, Double> diffNums = new LinkedHashMap<>();
+    Set<String> diffLoose = new LinkedHashSet<>();
     for (Map.Entry<String, Double> e : curNums.entrySet()) {
       Double prev = oldNums.get(e.getKey());
-      if (prev == null || e.getValue() > prev + 1e-6) return true;
+      double delta = prev == null ? e.getValue() : e.getValue() - prev;
+      if (delta > 1e-6) diffNums.put(e.getKey(), delta);
     }
     for (String s : curLoose) {
       if (s.equals("适量") && (!oldNums.isEmpty() || !oldLoose.isEmpty())) continue;
-      if (!oldLoose.contains(s)) return true;
+      if (!oldLoose.contains(s)) diffLoose.add(s);
     }
-    return false;
+    String res = formatAmounts(diffNums, diffLoose);
+    return res.isEmpty() ? null : res;
+  }
+
+  /** 比较买菜清单已勾选快照与当前合并用量：仅在数值增大或新增分量描述时返回 true。 */
+  static boolean amountIncreased(String boughtAmt, String currentAmt) {
+    return diffAmount(boughtAmt, currentAmt) != null;
   }
 
   private static void record(Map<String, List<String>> items, String raw, String amount) {
@@ -525,19 +562,8 @@ final class Shopping {
     }
     List<String[]> out = new ArrayList<>();
     for (Map.Entry<String, LinkedHashMap<String, Double>> e : nums.entrySet()) {
-      List<String> parts = new ArrayList<>();
-      for (Map.Entry<String, Double> en : e.getValue().entrySet()) {
-        if (en.getValue() <= 0) continue;
-        parts.add(java.math.BigDecimal.valueOf(en.getValue()).stripTrailingZeros().toPlainString() + en.getKey());
-      }
-      LinkedHashSet<String> extra = loose.get(e.getKey());
-      boolean hasOther = !parts.isEmpty();
-      if (!hasOther) for (String s : extra) if (!s.isEmpty() && !s.equals("适量")) { hasOther = true; break; }
-      for (String s : extra) {
-        if (s.isEmpty() || parts.contains(s) || (hasOther && s.equals("适量"))) continue;
-        parts.add(s);
-      }
-      if (!parts.isEmpty()) out.add(new String[] {e.getKey(), join(parts)});
+      String text = formatAmounts(e.getValue(), loose.get(e.getKey()));
+      if (!text.isEmpty()) out.add(new String[] {e.getKey(), text});
     }
     return out;
   }

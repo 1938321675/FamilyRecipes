@@ -36,6 +36,8 @@ final class CookAssistant {
   private final List<Integer> images;
   private final SharedPreferences prefs;
   private final String key;
+  private String mealLabel = "", mealNote = "", exitLabel = "";
+  private List<int[]> dishServings;
   static final String PREFS = "cook_assistant", KEY_ACTIVE = "_active_timers",
       KEY_VOICE = "_voice_on", KEY_VOL_NAV = "_vol_nav";
   private boolean voiceOn, ttsReady, ttsFailed;
@@ -254,6 +256,44 @@ final class CookAssistant {
       }
     }
     return hit;
+  }
+
+  // 仅取消指定餐次的闹钟与计时字段，另一餐及单菜进度保持不变。
+  static void cancelMealTimers(Context ctx, boolean lunch) {
+    SharedPreferences sp = ctx.getSharedPreferences(PREFS, 0);
+    JSONObject map = activeMap(sp); SharedPreferences.Editor ed = sp.edit();
+    List<String> drop = new ArrayList<>(); Set<String> clear = new HashSet<>();
+    for (Iterator<String> it = map.keys(); it.hasNext();) {
+      String id = it.next(); JSONObject e = map.optJSONObject(id);
+      if (e == null) { drop.add(id); continue; }
+      String k = e.optString("k", "");
+      boolean match = lunch ? k.startsWith("lunch:") : (!k.startsWith("lunch:") && !k.startsWith("single:") && !k.startsWith("_"));
+      if (!match) continue;
+      try { CookTimerReceiver.cancel(ctx, Integer.parseInt(id)); } catch (NumberFormatException ignored) {}
+      drop.add(id); clear.add(k);
+    }
+    if (!drop.isEmpty()) { for (String id : drop) map.remove(id); ed.putString(KEY_ACTIVE, map.toString()); }
+    for (String k : sp.getAll().keySet()) {
+      boolean match = lunch ? k.startsWith("lunch:") : (!k.startsWith("lunch:") && !k.startsWith("single:") && !k.startsWith("_"));
+      if (match) clear.add(k);
+    }
+    for (String k : clear) try {
+      String raw = sp.getString(k, null); if (raw == null) continue;
+      JSONArray d = new JSONArray(raw); if (scanTimers(d, true, 0)) ed.putString(k, d.toString());
+    } catch (Exception ignored) {}
+    ed.apply();
+  }
+
+  CookAssistant setMealInfo(String label, String note, String backText, List<int[]> servings) {
+    mealLabel = label == null ? "" : label;
+    mealNote = note == null ? "" : note;
+    exitLabel = backText == null ? "" : backText;
+    dishServings = servings;
+    return this;
+  }
+
+  private String backLabel() {
+    return !exitLabel.isEmpty() ? exitLabel : (!m.simple && exit == null ? "返回今日菜单" : "返回菜谱");
   }
 
   // recipeId == null 取消全部今日菜单闹钟；非 null 取消该菜谱关联闹钟并清理对应失效进度。
@@ -714,12 +754,13 @@ final class CookAssistant {
     LinearLayout page = m.page;
     page.setKeepScreenOn(true);
     boolean guiding = finished == 0 && current != null && !overview;
-    TextView back = m.icon(head, "←", !m.simple && exit == null ? "返回今日菜单" : "返回菜谱");
+    TextView back = m.icon(head, "←", backLabel());
     back.setTextColor(m.theme.ink);
     back.setMinWidth(m.dp(36));
     back.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
     back.setOnClickListener(v -> backAction.run());
-    TextView topTitle = m.label(head, guiding ? current.dish : "做菜助手", guiding ? (m.simple ? 19 : 18) : 20, m.theme.ink);
+    String baseTitle = guiding ? current.dish : "做菜助手";
+    TextView topTitle = m.label(head, mealLabel.isEmpty() ? baseTitle : mealLabel + " · " + baseTitle, guiding ? (m.simple ? 19 : 18) : 20, m.theme.ink);
     topTitle.setTypeface(guiding ? m.theme.titleTypeface() : Typeface.DEFAULT_BOLD);
     topTitle.setMaxLines(guiding ? 3 : 2);
     topTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -870,7 +911,8 @@ final class CookAssistant {
     if (curIdx >= 0) order.add(curIdx);
     for (int i = 0; i < names.size(); i++) if (i != curIdx) order.add(i);
     for (int idx = 0; idx < order.size(); idx++) {
-      int i = order.get(idx); Recipe r = ownerRecipe(i); String k = itemKey(i); int[] counts = r != null ? r.servings.get(k) : null;
+      int i = order.get(idx); Recipe r = ownerRecipe(i); String k = itemKey(i);
+      int[] counts = dishServings != null && i < dishServings.size() ? dishServings.get(i) : (r != null ? r.servings.get(k) : null);
       if (names.size() > 1 || counts != null) {
         String ht = (names.size() > 1 ? names.get(i) + (i == curIdx ? " · 当前" : "") : "")
             + (counts != null ? (names.size() > 1 ? "  " : "") + "原 " + counts[0] + " 人 → 按 " + counts[1] + " 人" : "");
@@ -1626,12 +1668,17 @@ final class CookAssistant {
   private void summary(LinearLayout body) {
     LinearLayout card = m.card(body);
     m.bg(card, m.theme.accentSoft, 18);
-    TextView cheer = m.label(card, "✦  全部完成，开饭啦！", 24, m.theme.accent);
+    TextView cheer = m.label(card, mealLabel.isEmpty() ? "✦  全部完成，开饭啦！" : "✦  " + mealLabel + "完成，开饭啦！", 24, m.theme.accent);
     cheer.setGravity(Gravity.CENTER);
     cheer.setScaleX(.86f);
     cheer.setScaleY(.86f);
     cheer.animate().scaleX(1).scaleY(1).setDuration(420)
         .setInterpolator(new android.view.animation.OvershootInterpolator()).start();
+    if (!mealNote.isEmpty()) {
+      TextView note = m.label(card, mealNote, m.simple ? 15 : 14, m.theme.muted);
+      note.setGravity(Gravity.CENTER);
+      m.pad(note, 0, 4);
+    }
     if (!m.simple) m.label(card, "实际用时 " + clock(Math.max(0, finished - started) / 1000) + "（分:秒）", 17, m.theme.ink);
     for (int i = 0; i < names.size(); i++) {
       LinearLayout row = m.box(card, true);
@@ -1654,6 +1701,6 @@ final class CookAssistant {
       jump(current);
     });
     m.action(body, "重新开始", true, () -> { reset(); show(); });
-    m.action(body, !m.simple && exit == null ? "返回今日菜单" : "返回菜谱", false, exitAction());
+    m.action(body, backLabel(), false, exitAction());
   }
 }
