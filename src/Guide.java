@@ -7,23 +7,30 @@ import android.widget.*;
 
 /** 首页演示只创建视图，示例不进入菜谱、今日菜单或清单。 */
 final class Guide extends FrameLayout {
-  private static final String KEY = "home_guide_step"; // 0 欢迎，1~6 步骤，-1 已结束
+  private static final String KEY = "home_guide_step"; // 0 欢迎，1~7 步骤，-1 已结束
   private static final String[] TITLES = {
-      "欢迎使用家常菜谱", "添加一道菜", "查找与收藏", "加入今日菜单", "照着清单买菜", "跟着步骤做菜", "设置与帮助"
+      "欢迎使用家常菜谱", "收录菜谱", "查找、筛选与收藏", "分餐选菜",
+      "核对已选菜单", "照着清单买菜", "跟着步骤做菜", "设置与帮助"
   };
   private static final String[] HINTS = {
-      "跟着一道番茄炒蛋，走完从收录到上桌的六步。演示不会改动你的菜谱和菜单。",
-      "点右上角的＋，粘贴链接或文字，也可以自己记录做法。",
-      "输入菜名或食材查找。点菜谱上的爱心收藏，点顶部爱心只看收藏。",
-      "在菜谱里点「加入今日」，再从底部「今日」查看或调整今天要做的菜。",
-      "点「买菜」查看今日菜单需要的食材。家里已有或买到的，勾上就好。",
-      "备好食材后点「做菜」，按提示一步步完成今日菜单。",
-      "点齿轮更换主题、备份菜谱。想再看一遍，打开「帮助与指引」。"
+      "已内置常见家常菜谱，也可以自己收录。跟着番茄炒蛋走完 7 步，演示不会改动你的菜谱和菜单。",
+      "点右上角「＋」收录菜谱或做饭技巧；左上角可切换「菜谱 / 技巧」。",
+      "输入菜名或食材查找，点右侧「筛选」可调整排序、来源、冰箱食材与标签，下方横滑切换分类。点卡片爱心收藏，点顶栏爱心只看收藏。",
+      "先点搜索栏左侧「午餐 ⇄」切换午餐或晚餐，再点示例卡片右下角圆形「+」加入当前餐次（加入后变为「✓」）。",
+      "点底部「今日」查看已选菜单，可切换「全天 / 午餐 / 晚餐」、调整份数、移至或复制到另一餐，也能点「帮我配一桌」。",
+      "点底部「买菜」查看食材清单，支持「一起买 / 午餐 / 晚餐」、分类勾选、常备调料折叠和已买区撤销；底部可「添加食材」，右上角可「分享未买」或「导入口令」。",
+      "点底部「做菜」或菜谱里的「开始做菜」，午餐与晚餐的进度和计时相互独立，按步骤推进并支持一键计时；可在设置开启「做菜时音量键翻步」。",
+      "点右上角齿轮可切换简洁或完整模式，在「主题与立体感」调整外观，设置视频与剪贴板导入，以及打开「备份与恢复」「学习中心」和「帮助与指引」。"
   };
   private static final String[] SAMPLES = {
-      "", "示例菜谱　番茄炒蛋\n番茄 2 个、鸡蛋 3 个、盐少许", "示例搜索　番茄\n♥　番茄炒蛋",
-      "示例今日菜单　共 1 道\n✓　番茄炒蛋", "示例清单\n☑　鸡蛋 3 个　　☐　番茄 2 个",
-      "示例做法　番茄炒蛋\n① 炒蛋盛出　② 炒番茄出汁\n③ 倒回鸡蛋，加盐翻匀", ""
+      "",
+      "示例菜谱　番茄炒蛋\n番茄 2 个、鸡蛋 3 个、盐少许",
+      "示例筛选　番茄　·　来源：全部\n♥　番茄炒蛋",
+      "示例餐次　番茄炒蛋\n✓　已加入当前餐次",
+      "示例已选　1 道菜\n番茄炒蛋　·　可核对菜品与份数",
+      "示例清单\n☑　鸡蛋 3 个　　☐　番茄 2 个",
+      "示例做法　番茄炒蛋\n① 炒蛋盛出　② 炒番茄出汁\n③ 倒回鸡蛋，加盐翻匀",
+      ""
   };
 
   final View[] targets = new View[TITLES.length];
@@ -33,11 +40,16 @@ final class Guide extends FrameLayout {
   private final Path holes = new Path();
   private final Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
   private final ScrollView bubble;
-  private View favorite;
+  private View favorite, mealSwitch;
+  private java.util.function.IntConsumer onStep;
   private int step;
 
   static boolean pending(Main a) {
     return a.getPreferences(Context.MODE_PRIVATE).getInt(KEY, 0) >= 0;
+  }
+
+  private static int clampStep(int s) {
+    return Math.max(0, Math.min(TITLES.length - 1, s));
   }
 
   Guide(Main a, boolean replay, Runnable exit) {
@@ -45,7 +57,7 @@ final class Guide extends FrameLayout {
     this.a = a;
     this.replay = replay;
     this.exit = exit;
-    step = replay ? 0 : a.getPreferences(Context.MODE_PRIVATE).getInt(KEY, 0);
+    step = replay ? 0 : clampStep(a.getPreferences(Context.MODE_PRIVATE).getInt(KEY, 0));
     setClickable(true);
     setWillNotDraw(false);
     outline.setStyle(Paint.Style.STROKE);
@@ -56,17 +68,16 @@ final class Guide extends FrameLayout {
     addView(bubble);
   }
 
-  void open(View add, View search, View favorite, View settings) {
+  void open(View add, View search, View favorite, View settings, View mealSwitch, View pickKnob,
+      View summaryBar, java.util.function.IntConsumer onStep) {
     targets[1] = add;
     targets[2] = search;
     this.favorite = favorite;
-    targets[6] = settings;
-    a.gap(a.page, 12);
-    LinearLayout dish = a.card(a.page);
-    a.label(dish, "示例菜谱", 13, a.theme.accent);
-    a.label(dish, "番茄炒蛋", 19, a.theme.ink);
-    a.label(dish, "番茄 · 鸡蛋 · 盐", 14, a.theme.muted);
-    if (a.simple) targets[3] = a.action(dish, "今天吃", false, () -> {});
+    this.mealSwitch = mealSwitch;
+    targets[3] = pickKnob;
+    if (a.simple) targets[4] = summaryBar;
+    targets[7] = settings;
+    this.onStep = onStep;
     LinearLayout home = (LinearLayout) a.page.getParent();
     home.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
     home.setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
@@ -95,6 +106,7 @@ final class Guide extends FrameLayout {
       a.todayBadge.setText("1");
       a.todayBadge.setVisibility(step >= 3 ? VISIBLE : GONE);
     }
+    if (onStep != null) onStep.accept(step);
     Theme t = a.theme;
     bubble.removeAllViews();
     LinearLayout body = a.box(null, false);
@@ -105,14 +117,18 @@ final class Guide extends FrameLayout {
     TextView title = a.label(heading, stepTitle, 19, t.ink);
     title.setTypeface(t.titleTypeface());
     a.grow(title);
-    if (step > 0) a.label(heading, step + " / 6", 14, t.accent);
+    int last = TITLES.length - 1;
+    if (step > 0) a.label(heading, step + " / " + last, 14, t.accent);
     a.gap(body, 6);
     String hint = HINTS[step];
     if (a.simple) {
-      if (step == 1) hint = "点「导入」，粘贴链接或文字、选择图片，也可以手动记录。";
-      if (step == 2) hint = "输入菜名或食材，横滑选择分类。点图片右上角的爱心，再选「♡收藏」就能找到收藏的菜。";
-      if (step == 3) hint = "点「今天吃」选菜，再点「查看调整」检查已选的菜。";
-      if (step == 6) hint = "点「设置」切换简洁或完整模式、备份菜谱、查看帮助。";
+      if (step == 1) hint = "点右上角「＋」，粘贴链接或文字、从图片导入或手动新建；内置菜谱打开即可直接做。";
+      if (step == 2) hint = "输入菜名或食材，点右侧「来源 ▾」筛选我的或内置菜谱，下方横滑切换分类。点卡片右上角爱心收藏，点顶栏爱心只看收藏。";
+      if (step == 3) hint = "先在顶栏切换「午餐 / 晚餐」，再点示例卡片右下角圆形「+」加入当前餐次（加入后变为「✓」）。";
+      if (step == 4) hint = "选菜后底栏上方会出现已选条，点「查看调整」核对午餐或晚餐的菜品与份数。";
+      if (step == 5) hint = "点底部「买菜」，可切换「一起买 / 午餐 / 晚餐」、分类勾选、常备调料折叠和已买区撤销；底部可「添加食材」，右上角可「分享未买」或「接收清单」。";
+      if (step == 6) hint = "点底部「做菜」或菜谱里的「开始做菜」，午餐与晚餐的进度和计时相互独立，按步骤推进并支持一键计时。";
+      if (step == 7) hint = "点右上角齿轮可切换简洁或完整模式、打开「备份与恢复」或「帮助与指引」。";
     }
     a.label(body, hint, 15, t.body);
     if (!SAMPLES[step].isEmpty()) {
@@ -126,14 +142,17 @@ final class Guide extends FrameLayout {
     LinearLayout row = a.box(body, true);
     button(row, "跳过", false, this::complete);
     if (step > 0) button(row, "上一步", false, this::previous);
-    button(row, step == 0 ? "开始体验" : step == 6 ? "完成" : "下一步", true, () -> {
-      if (step == 6) complete();
+    button(row, step == 0 ? "开始体验" : step == last ? "完成" : "下一步", true, () -> {
+      if (step == last) complete();
       else { step++; render(); }
     });
     bubble.scrollTo(0, 0);
     if (android.os.Build.VERSION.SDK_INT >= 28) bubble.setAccessibilityPaneTitle(stepTitle);
     requestLayout();
     invalidate();
+    post(() -> {
+      if (isAttachedToWindow()) { requestLayout(); invalidate(); }
+    });
   }
 
   private void button(LinearLayout row, String text, boolean primary, Runnable click) {
@@ -144,6 +163,7 @@ final class Guide extends FrameLayout {
   }
 
   private void spotlight(View target, Rect bounds) {
+    if (target == null) return;
     Rect r = new Rect();
     if (!target.getGlobalVisibleRect(r)) return;
     int[] pos = new int[2];
@@ -164,6 +184,7 @@ final class Guide extends FrameLayout {
     Rect bounds = new Rect();
     if (step > 0) spotlight(targets[step], bounds);
     if (step == 2 && favorite != null) spotlight(favorite, bounds);
+    if (step == 3 && mealSwitch != null) spotlight(mealSwitch, bounds);
     if (!bounds.isEmpty()) {
       if (bounds.top - top > bottom - bounds.bottom) bottom = bounds.top - gap;
       else top = bounds.bottom + gap;
