@@ -77,6 +77,8 @@ final class LocalOcr implements AutoCloseable {
     }
     if (yellow != null) {
       String steps = yellowSteps(page, gray, yellow, w, h);
+      if (!steps.isEmpty()) return steps;
+      steps = whiteSteps(page, gray, yellow, dark, w, h);
       yellow = null;
       if (!steps.isEmpty()) return steps;
     }
@@ -287,7 +289,202 @@ final class LocalOcr implements AutoCloseable {
     return fixCookingText(step.toString());
   }
 
+  // 白字黑描边拼图：双侧黑描边定位 + 黑边包裹连通域去噪，按排左后右合为一行一步并保留跨栏末行。
+  private String whiteSteps(Bitmap page, byte[] gray, byte[] ink, int[] dark, int w, int h) {
+    if (h < 300) return "";
+    long nonLight = 0;
+    for (int y = 0; y < h; y++) nonLight += dark[y];
+    if (nonLight < (long) w * h * 45 / 100) return "";
+    Arrays.fill(ink, (byte) 0);
+    int rLim = Math.max(4, w / 180), min = Math.max(12, w / 54), mid = w / 2;
+    int gapHalf = Math.max(8, w / 60), minBand = Math.max(10, w / 90), rowGap = Math.max(24, w / 20);
+    int[] row = new int[w], countL = new int[h], countR = new int[h], countM = new int[h];
+    for (int y = 0; y < h; y++) {
+      page.getPixels(row, 0, w, 0, y, w, 1);
+      for (int x = 0, base = y * w; x < w; x++) {
+        int p = row[x], r = Color.red(p), g = Color.green(p), b = Color.blue(p);
+        int lo = Math.min(r, Math.min(g, b)), hi = Math.max(r, Math.max(g, b));
+        if (lo < 190 || hi - lo > 40) continue;
+        boolean hl = false, hr = false, hu = false, hd = false;
+        int limL = Math.min(rLim, x), limR = Math.min(rLim, w - 1 - x), limU = Math.min(rLim, y), limD = Math.min(rLim, h - 1 - y);
+        for (int d = 1; d <= rLim; d++) {
+          if (!hl && d <= limL && (gray[base + x - d] & 255) < 85) hl = true;
+          if (!hr && d <= limR && (gray[base + x + d] & 255) < 85) hr = true;
+          if (!hu && d <= limU && (gray[base + x - w * d] & 255) < 85) hu = true;
+          if (!hd && d <= limD && (gray[base + x + w * d] & 255) < 85) hd = true;
+          if ((hl && hr) || (hu && hd)) {
+            ink[base + x] = 1;
+            if (x < mid) countL[y]++; else countR[y]++;
+            if (x >= mid - gapHalf && x < mid + gapHalf) countM[y]++;
+            break;
+          }
+        }
+      }
+    }
+    StringBuilder result = new StringBuilder();
+    int start = -1, last = 0, pairBands = 0, steps = 0;
+    for (int y = 0; y <= h; y++) {
+      if (y < h && Math.max(countL[y], countR[y]) >= min) { if (start < 0) start = y; last = y; }
+      if (start < 0 || (y < h && y - last <= rowGap)) continue;
+      int leftRows = 0, rightRows = 0, midInk = 0;
+      for (int yy = start; yy <= last; yy++) {
+        if (countL[yy] >= min) leftRows++;
+        if (countR[yy] >= min) rightRows++;
+        midInk += countM[yy];
+      }
+      if (Math.min(leftRows, rightRows) >= minBand) {
+        if (midInk < (last - start + 1) * w / 300) {
+          String a = whiteCell(page, ink, w, h, start, last, 0, mid, countL, min, false);
+          String b = whiteCell(page, ink, w, h, start, last, mid, w, countR, min, false);
+          if (!a.isEmpty() || !b.isEmpty()) {
+            pairBands++;
+            if (!a.isEmpty()) { steps++; result.append(a).append('\n'); }
+            if (!b.isEmpty()) { steps++; result.append(b).append('\n'); }
+          }
+        } else {
+          int[] both = new int[last - start + 1];
+          for (int yy = start; yy <= last; yy++) both[yy - start] = countL[yy] + countR[yy];
+          String full = whiteCell(page, ink, w, h, start, last, 0, w, both, min, true);
+          if (!full.isEmpty()) { steps++; result.append(full).append('\n'); }
+        }
+      }
+      start = -1;
+    }
+    return (pairBands < 1 || steps < (pairBands >= 2 ? 2 : 3)) ? "" : result.toString().trim();
+  }
+
+  private String whiteCell(Bitmap page, byte[] ink, int w, int h, int start, int last,
+      int from, int to, int[] counts, int min, boolean cross) {
+    List<int[]> lines = new ArrayList<>();
+    int base = cross ? start : 0;
+    for (int y = start; y <= last; y++) {
+      if (counts[y - base] < min) continue;
+      int first = y, end = y;
+      while (y < last && counts[y + 1 - base] >= min) end = ++y;
+      int lh = end - first + 1;
+      if (lh >= Math.max(14, w / 72) && lh <= w / 12) lines.add(new int[] {first, end});
+    }
+    StringBuilder step = new StringBuilder();
+    for (int i = 0; i < lines.size(); i++) {
+      int[] ln = lines.get(i);
+      int first = ln[0], end = ln[1], lh = end - first + 1, gap = Math.max(lh, 24);
+      int left = from, right = from, begin = from, prev = -w;
+      for (int x = from; x < to; x++) {
+        int n = 0;
+        for (int yy = first; yy <= end; yy++) n += ink[yy * w + x];
+        if (n < 3) continue;
+        if (x - prev > gap) begin = x;
+        prev = x;
+        if (x + 1 - begin > right - left) { left = begin; right = x + 1; }
+      }
+      if (right - left < (cross ? w * 20 / 100 : 2 * lh)) continue;
+      int minY = i == 0 ? 0 : (lines.get(i - 1)[1] + first + 1) / 2;
+      int maxY = i + 1 == lines.size() ? h - 1 : (end + lines.get(i + 1)[0]) / 2;
+      int y0 = Math.max(minY, first - Math.max(3, lh / 7)), y1 = Math.min(maxY, end + Math.max(3, lh / 7));
+      int x0 = Math.max(from, left - 6), x1 = Math.min(to, right + 6);
+      int bw = x1 - x0, bh = y1 - y0 + 1;
+      if (bw < 2 || bh < 2 || (long) bw * bh > 200_000) continue;
+      int[] rgb = new int[bw * bh];
+      page.getPixels(rgb, 0, bw, x0, y0, bw, bh);
+      byte[] keep = whiteKeep(rgb, bw, bh, lh);
+      double shear = estimateShear(keep, bw, bh, 1.02);
+      int extra = (int) Math.ceil(Math.abs(shear) * bh * 0.5) + 4, srcW = bw + 2 * extra;
+      float[] src = new float[srcW * bh];
+      Arrays.fill(src, 255f);
+      for (int y = 0; y < bh; y++) {
+        for (int x = 0; x < bw; x++) {
+          int idx = y * bw + x, l = luma(rgb[idx]);
+          if (keep[idx] != 0) src[y * srcW + x + extra] = 255f * (1f - Math.max(0f, Math.min(1f, (l - 130f) / 70f)));
+          else if (l >= 125 && ((x > 0 && keep[idx - 1] != 0) || (x + 1 < bw && keep[idx + 1] != 0)
+              || (y > 0 && keep[idx - bw] != 0) || (y + 1 < bh && keep[idx + bw] != 0)))
+            src[y * srcW + x + extra] = 255f * (1f - Math.max(0f, Math.min(1f, (l - 130f) / 80f)) * 0.85f);
+        }
+      }
+      double scale = Math.max(1.0, Math.min(2.2, 36.0 / bh));
+      int pad = 20, outW = Math.max(1, (int) Math.round(bw * scale)), outH = Math.max(1, (int) Math.round(bh * scale));
+      int stride = outW + pad * 2, th = outH + pad * 2;
+      byte[] img = new byte[stride * th];
+      Arrays.fill(img, (byte) 255);
+      for (int dy = 0; dy < outH; dy++) {
+        double fy = Math.max(0.0, Math.min(bh - 1.0001, (dy + 0.5) / scale - 0.5));
+        int yBase = Math.min(bh - 2, (int) fy);
+        double wy = fy - yBase, shiftX = (bh * 0.5 - fy) * shear + extra;
+        for (int dx = 0; dx < outW; dx++) {
+          double fx = (dx + 0.5) / scale - 0.5 + shiftX;
+          int ix = (int) Math.floor(fx);
+          if (ix < 0 || ix > srcW - 2) continue;
+          double wx = fx - ix;
+          int i0 = yBase * srcW + ix;
+          double v = (src[i0] * (1.0 - wx) + src[i0 + 1] * wx) * (1.0 - wy)
+              + (src[i0 + srcW] * (1.0 - wx) + src[i0 + srcW + 1] * wx) * wy;
+          img[(dy + pad) * stride + dx + pad] = (byte) Math.max(0, Math.min(255, Math.round(v)));
+        }
+      }
+      String line = block(img, stride, th, TessBaseAPI.PageSegMode.PSM_SINGLE_LINE, 45);
+      if (line.isEmpty()) line = block(img, stride, th, TessBaseAPI.PageSegMode.PSM_RAW_LINE, 45);
+      if (hanCount(line) < 2) continue;
+      line = line.replaceFirst("^“(?=用)", "").replaceAll("(?<=[一-龥])[.\\\\](?=[一-龥])", "、");
+      if (step.length() > 0 && "，、。；：".indexOf(step.charAt(step.length() - 1)) < 0) step.append('，');
+      step.append(line);
+    }
+    return step.toString();
+  }
+
+  private static byte[] whiteKeep(int[] rgb, int bw, int bh, int lh) {
+    int n = bw * bh, cid = 0;
+    byte[] bright = new byte[n], keep = new byte[n];
+    for (int i = 0; i < n; i++) {
+      int p = rgb[i], r = Color.red(p), g = Color.green(p), b = Color.blue(p);
+      int lo = Math.min(r, Math.min(g, b)), hi = Math.max(r, Math.max(g, b));
+      if (lo >= 190 && hi - lo <= 32) bright[i] = 1;
+    }
+    int[] comp = new int[n], q = new int[n], dx4 = {-1, 1, 0, 0}, dy4 = {0, 0, -1, 1};
+    for (int sy = 0; sy < bh; sy++) for (int sx = 0; sx < bw; sx++) {
+      int st = sy * bw + sx;
+      if (bright[st] == 0 || comp[st] != 0) continue;
+      int head = 0, tail = 0, bx0 = sx, bx1 = sx, by0 = sy, by1 = sy, peak = 0;
+      boolean touchEdge = false;
+      comp[st] = ++cid; q[tail++] = st;
+      while (head < tail) {
+        int cur = q[head++], cx = cur % bw, cy = cur / bw, p = rgb[cur];
+        int lo = Math.min(Color.red(p), Math.min(Color.green(p), Color.blue(p)));
+        if (lo > peak) peak = lo;
+        if (cx < bx0) bx0 = cx; else if (cx > bx1) bx1 = cx;
+        if (cy < by0) by0 = cy; else if (cy > by1) by1 = cy;
+        if (cx == 0 || cx == bw - 1 || cy == 0 || cy == bh - 1) touchEdge = true;
+        for (int d = 0; d < 4; d++) {
+          int nx = cx + dx4[d], ny = cy + dy4[d];
+          if (nx < 0 || nx >= bw || ny < 0 || ny >= bh) continue;
+          int ni = ny * bw + nx;
+          if (bright[ni] != 0 && comp[ni] == 0) { comp[ni] = cid; q[tail++] = ni; }
+        }
+      }
+      if (tail < 4 || peak < 225) continue;
+      int border = 0, darkBorder = 0;
+      for (int k = 0; k < tail; k++) {
+        int cur = q[k], cx = cur % bw, cy = cur / bw;
+        for (int d = 0; d < 4; d++) {
+          int nx = cx + dx4[d], ny = cy + dy4[d];
+          if (nx < 0 || nx >= bw || ny < 0 || ny >= bh || bright[ny * bw + nx] != 0) continue;
+          border++;
+          if (luma(rgb[ny * bw + nx]) < 95) darkBorder++;
+          else {
+            int nx2 = nx + dx4[d], ny2 = ny + dy4[d];
+            if (nx2 >= 0 && nx2 < bw && ny2 >= 0 && ny2 < bh && luma(rgb[ny2 * bw + nx2]) < 90) darkBorder++;
+          }
+        }
+      }
+      if (border == 0 || darkBorder * 100 < border * 72) continue;
+      if (touchEdge && (bx1 - bx0 + 1 > lh * 3 / 2 || by1 - by0 + 1 > bh * 85 / 100)) continue;
+      for (int k = 0; k < tail; k++) keep[q[k]] = 1;
+    }
+    return keep;
+  }
   private static double estimateShear(byte[] box, int bw, int bh) {
+    return estimateShear(box, bw, bh, 1.06);
+  }
+
+  private static double estimateShear(byte[] box, int bw, int bh, double minRatio) {
     int pad = (int) Math.ceil(bh * 0.25) + 2;
     int[] proj = new int[bw + pad * 2];
     double score0 = shearScore(box, bw, bh, 0.0, proj, pad);
@@ -301,7 +498,7 @@ final class LocalOcr implements AutoCloseable {
         bestS = s;
       }
     }
-    return Math.abs(bestS) >= 0.075 && bestScore >= score0 * 1.06 ? bestS : 0.0;
+    return Math.abs(bestS) >= 0.075 && bestScore >= score0 * minRatio ? bestS : 0.0;
   }
 
   private static double shearScore(byte[] box, int bw, int bh, double s, int[] proj, int pad) {
@@ -635,7 +832,13 @@ final class LocalOcr implements AutoCloseable {
         .replaceAll("([大中小]火)收汗", "$1收汁")
         .replaceAll("^[区管]姜水(?=\\s)", "葱姜水")
         .replaceAll("([葱姜蒜椒])炒[得碍]$", "$1炒香")
-        .replaceAll("([盖后火])[炯烟烂焙][者老煮](?=\\d+(分钟|小时))", "$1焖煮");
+        .replaceAll("([盖后火])[炯烟烂焙][者老煮](?=\\d+(分钟|小时))", "$1焖煮")
+        .replaceAll("([抓匀拌])膝制", "$1腌制")
+        .replaceAll("膝制(?=\\d)", "腌制")
+        .replaceAll("(\\d+)[份纷耸]钟", "$1分钟")
+        .replaceAll("纸中(?=擦干)", "纸巾")
+        .replaceAll("([两双]面都?)[前航秃族]至", "$1煎至")
+        .replaceAll("([大中小]火)[前历](?=$|[，,。！!\\s])", "$1煎");
   }
 
   private static boolean pageLine(String line) {

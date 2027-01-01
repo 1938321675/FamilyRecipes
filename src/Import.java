@@ -571,7 +571,7 @@ final class Import {
   static final class Detail {
     List<String[]> foods = new ArrayList<>(), steps = new ArrayList<>();
     String tips = "", portion = "";
-    boolean fromImage, manualFoods, manualSteps;
+    boolean fromImage, manualFoods, manualSteps, structuredSteps;
 
     boolean empty() { return !manualFoods && !manualSteps && foods.isEmpty() && steps.isEmpty() && tips.isEmpty(); }
 
@@ -653,23 +653,160 @@ final class Import {
     return dishCount(plain) > 1 || plain.contains("合集");
   }
 
+  private static final Pattern EXTRA_OP = Pattern.compile(
+      "翻面|定型|处理干净|抹.{0,6}(?:油|盐|粉|酱|淀粉)|加点?(?:盐|油|水|糖|醋)|去[腥皮鳞脏线籽]");
+  private static final Pattern OP_TOKEN = Pattern.compile(
+      "洗净|冲洗|处理|去腥|擦干|沥干|控干|挤干|腌制?|抓匀|拌匀|搅拌|焯水|抹|裹|切|剁|拍|泡|浸|热锅|油热|下锅|入锅|加|倒|放|翻面|定型|翻炒|爆香|炒|煎|炸|煮|炖|焖|蒸|烤|收汁|出锅|装盘|盛出|撒|淋");
+  private static final Pattern PREP_TERM = Pattern.compile(
+      "处理干净|洗净|冲洗|去腥|去皮|去鳞|去内脏|去虾线|擦干|沥干|控干|挤干|腌制?|抓匀|改刀|切[薄厚细大小]?[成块片段丁丝碎开圈]|拍碎|泡发|浸泡|焯水|抹.{0,6}(?:淀粉|生粉|面粉)|裹.{0,6}(?:淀粉|生粉|面粉)|静置");
+  private static final Pattern TIME_TERM = Pattern.compile(
+      "[0-9一二两三四五六七八九十半]+(?:\\s*[-~～至—]\\s*[0-9一二两三四五六七八九十半]+)?\\s*(?:分钟|min|秒|小时|h)", Pattern.CASE_INSENSITIVE);
+  private static final Pattern HEAT_TERM = Pattern.compile(
+      "[大小中]火|中小火|中大火|微火|油温|[一二三四五六七八九]成热|定型|金黄|起壳|微黄|断生|熟透|冒泡|收汁|微沸|沸腾|油热");
+  private static final Pattern AD_NOISE = Pattern.compile(
+      ".*(?:橱窗|同款链接|点击链接|下方链接|置顶评论|下单|购买|包邮|优惠券|领券|带货|直播间|加微信|加V|私信领取|主页自取|广告推广|已收录到.*合集|小红书号|rednote).*", Pattern.CASE_INSENSITIVE);
+  private static final Pattern CHAT_NOISE = Pattern.compile(
+      ".*(?:拉满|太香了?|巨香|绝绝子|yyds|封神|好吃|真香|安排起来|安排上|秒杀外卖|停不下来|下饭神器|家常做法|也能.*吃|都爱吃|爱吃|刺少|放心吃).*", Pattern.CASE_INSENSITIVE);
+  private static final Pattern PREP_ONLY_OP = Pattern.compile(
+      "处理干净|洗净|冲洗|去腥|去皮|去鳞|去内脏|去虾线|擦干|沥干|控干|挤干|腌制?|泡发|浸泡|焯水|改刀|抹.{0,6}(?:淀粉|生粉|面粉)|裹.{0,6}(?:淀粉|生粉|面粉)");
+  private static final Pattern COOK_OP = Pattern.compile("翻炒|爆炒|煸|煎|炸|炖|焖|蒸|烤|煮开|烧开|收汁|翻面|定型|下锅|入锅|热锅|油热");
+  private static final Pattern FINISH_OP = Pattern.compile("出锅|装盘|盛出|收汁|撒上?|淋上?|点缀");
+  private static final Pattern TIP_CUE = Pattern.compile(
+      "(?:^这(?:样|也)?是.*(?:关键|秘诀|窍门|技巧|原因|要点)|(?:^|[，,。；;])(?:这就是|关键在于|秘诀在于|窍门在于|核心在于).*(?:关键|秘诀|窍门|技巧|不破皮|不粘锅|不发黑|不变色|不碎|不散|去腥|入味|更嫩|更脆|更香)|.*(?:不破皮|不粘锅|不发黑|不变色)的(?:关键|秘诀|窍门|技巧|原因))");
+  private static final Pattern BACK_REF_TIP = Pattern.compile("^这(?:样|也)?是.*(?:关键|秘诀|窍门|技巧|原因|要点)");
+  private static final Pattern INLINE_WATERMARK = Pattern.compile("\\s*(?:[-—–·•|｜]\\s*)?(?:小红书|rednote)(?:号[:：]?\\s*[A-Za-z0-9_]+)?\\s*$", Pattern.CASE_INSENSITIVE);
+  private static String normKey(String raw) { return raw == null ? "" : raw.toLowerCase(Locale.ROOT).replaceAll("[\\s\\p{P}\\p{S}]+", ""); }
+  private static boolean isAdOrWatermark(String line) {
+    if (line == null || line.isEmpty()) return true;
+    String compact = line.replaceAll("[·•.,，。:：]+", "");
+    return TIP_WATERMARK.matcher(line).matches() || TIP_WATERMARK.matcher(compact).matches() || TIP_INTERACT.matcher(line).matches() || AD_NOISE.matcher(line).matches();
+  }
+  private static boolean isChatNoise(String line) { return line != null && (TAIL_CHAT.matcher(line).matches() || CHAT_NOISE.matcher(line).matches()); }
+  private static boolean isTipCue(String line) { return line != null && TIP_CUE.matcher(line).find(); }
+  private static boolean hasAction(String line) { return line != null && (OPERATION.matcher(line).find() || EXTRA_OP.matcher(line).find()); }
+  private static String stripNoiseSuffix(String raw) {
+    String line = stripDecor(raw);
+    return line.isEmpty() ? "" : INLINE_WATERMARK.matcher(TIP_SHARE.matcher(line).replaceAll("").trim()).replaceAll("").trim().replaceAll("(?:\\s*[#＃][^#＃\\s]+[#＃]?)+$", "").trim();
+  }
+  private static String cleanPhotoLine(String raw) {
+    String line = stripNoiseSuffix(raw);
+    if (line.isEmpty() || line.matches("(?:[#＃][^#＃\\s]+[#＃]?\\s*)+") || (isAdOrWatermark(line) && !hasAction(line)) || (isChatNoise(line) && !hasAction(line) && !isTipCue(line))) return "";
+    return line;
+  }
+
+  private static int stepQuality(Detail d) {
+    if (d == null || d.steps.isEmpty()) return Integer.MIN_VALUE / 4;
+    int score = d.structuredSteps ? 3 : 0, valid = 0, prep = 0, heatTime = 0, noise = 0;
+    Set<String> seen = new HashSet<>(), actions = new HashSet<>();
+    for (String[] s : d.steps) {
+      String line = ((s[0] == null ? "" : s[0]) + " " + (s[1] == null ? "" : s[1])).trim();
+      String key = normKey(line);
+      if (key.isEmpty() || !seen.add(key)) continue;
+      boolean hasOp = hasAction(line);
+      if (isAdOrWatermark(line)) { score -= hasOp ? 3 : 4; if (!hasOp) { noise++; continue; } }
+      else if (isChatNoise(line) && !hasOp) { noise++; score -= 4; continue; }
+      if (hasOp) {
+        valid++; score += 3;
+        for (Matcher am = OP_TOKEN.matcher(line); am.find();) actions.add(am.group());
+      } else if (isTipCue(line)) continue;
+      if (PREP_TERM.matcher(line).find()) { prep++; score += 2; }
+      if (TIME_TERM.matcher(line).find()) { heatTime++; score += 2; }
+      if (HEAT_TERM.matcher(line).find()) { heatTime++; score += 2; }
+    }
+    if (valid == 0) return -10 - noise * 4;
+    score += Math.min(actions.size(), 10);
+    return valid == 1 && prep == 0 && heatTime == 0 ? score - 2 : score;
+  }
+
+  private static boolean mergeFoods(Detail target, Detail other) {
+    if (other.foods.isEmpty()) return false;
+    if (target.foods.isEmpty()) {
+      target.foods = other.foods;
+      if (target.portion.isEmpty()) target.portion = other.portion;
+      return true;
+    }
+    Map<String, String[]> byName = new LinkedHashMap<>();
+    for (String[] f : target.foods) byName.put(normKey(f[1]), f);
+    boolean changed = false;
+    for (String[] f : other.foods) {
+      String key = normKey(f[1]);
+      if (key.isEmpty()) continue;
+      String[] prev = byName.get(key);
+      if (prev == null) { target.foods.add(f); byName.put(key, f); changed = true; }
+      else if (prev[2].isEmpty() && !f[2].isEmpty()) { prev[2] = f[2]; changed = true; }
+    }
+    return changed;
+  }
+
+  private static boolean mergeTips(Detail target, String extraTips) {
+    if (extraTips == null || extraTips.trim().isEmpty()) return false;
+    List<String> merged = new ArrayList<>();
+    for (int src = 0; src < 2; src++) {
+      for (String part : (src == 0 ? target.tips : extraTips).split("[\\r\\n]+")) {
+        String line = src == 0 ? stripNoiseSuffix(part) : cleanPhotoLine(part);
+        if (line.isEmpty() || isAdOrWatermark(line)) continue;
+        String key = normKey(line);
+        if (key.isEmpty()) continue;
+        boolean dup = false;
+        for (int i = 0; i < merged.size(); i++) {
+          String existing = normKey(merged.get(i));
+          if (existing.equals(key) || existing.contains(key)) { dup = true; break; }
+          if (key.contains(existing)) { merged.set(i, line); dup = true; break; }
+        }
+        if (!dup) merged.add(line);
+      }
+    }
+    String joined = String.join("\n", merged).trim();
+    if (joined.equals(target.tips.trim())) return false;
+    target.tips = joined;
+    return true;
+  }
+
+  private static boolean hasAnyMatch(Pattern p, String text, String target) {
+    for (Matcher m = p.matcher(text); m.find();) if (target.contains(m.group())) return true;
+    return false;
+  }
+
+  private static boolean supplementEdges(Detail chosen, List<String[]> otherSteps) {
+    if (otherSteps.isEmpty() || (chosen.structuredSteps && chosen.steps.size() >= 2)) return false;
+    StringBuilder all = new StringBuilder();
+    for (String[] s : chosen.steps) all.append(s[0]).append(' ').append(s[1]).append('\n');
+    String chosenText = all.toString();
+    List<String[]> head = new ArrayList<>(), tail = new ArrayList<>();
+    for (String[] s : otherSteps) {
+      String line = s[1] == null ? "" : s[1].trim();
+      if (line.isEmpty() || isAdOrWatermark(line) || isTipCue(line)) continue;
+      boolean isPrep = PREP_ONLY_OP.matcher(line).find() && !COOK_OP.matcher(line).find() && !FINISH_OP.matcher(line).find();
+      boolean isFinish = FINISH_OP.matcher(line).find() && !PREP_ONLY_OP.matcher(line).find()
+          && !line.matches(".*(?:翻炒|爆炒|煸|煎|炸|炖|焖|蒸|烤).*");
+      if (isPrep && !hasAnyMatch(PREP_ONLY_OP, line, chosenText)) { head.add(s); chosenText += line + "\n"; }
+      else if (isFinish && !FINISH_OP.matcher(chosenText).find()) { tail.add(s); chosenText += line + "\n"; }
+    }
+    if (head.isEmpty() && tail.isEmpty()) return false;
+    List<String[]> next = new ArrayList<>(head);
+    next.addAll(chosen.steps); next.addAll(tail);
+    chosen.steps = next;
+    return true;
+  }
+
   static Detail detail(String title, String text, List<String> photos) {
     if (multiple(title) || multiple(text)) return new Detail();
     Detail result = organize(text);
     Detail image = organizePhotos(title, text, photos);
-    if (result.foods.isEmpty() && !image.foods.isEmpty()) {
-      result.foods = image.foods;
-      result.portion = image.portion;
-      result.fromImage = true;
-    }
-    if (result.steps.isEmpty() && !image.steps.isEmpty()) {
+    if (mergeFoods(result, image)) result.fromImage = true;
+    boolean useImageSteps = !image.steps.isEmpty() && (result.steps.isEmpty()
+        || (stepQuality(image) > stepQuality(result) + (result.structuredSteps && result.steps.size() >= 2 ? 3 : 0)
+            && (!result.structuredSteps || image.steps.size() >= result.steps.size())));
+    if (useImageSteps) {
+      List<String[]> bodySteps = result.steps;
       result.steps = image.steps;
+      result.structuredSteps = image.structuredSteps;
+      result.fromImage = true;
+      supplementEdges(result, bodySteps);
+    } else if (supplementEdges(result, image.steps)) {
       result.fromImage = true;
     }
-    if (result.tips.isEmpty() && !image.tips.isEmpty()) {
-      result.tips = image.tips;
-      result.fromImage = true;
-    }
+    if (!image.tips.isEmpty() && mergeTips(result, image.tips)) result.fromImage = true;
     if (result.foods.isEmpty() && !result.steps.isEmpty()) {
       StringBuilder actions = new StringBuilder();
       for (String[] step : result.steps) actions.append(step[1]).append('\n');
@@ -682,17 +819,33 @@ final class Import {
   private static Detail organizePhotos(String title, String text, List<String> photos) {
     // 只接续同菜图片；同一张图的重复识别不再追加。
     Detail result = new Detail();
-    if (photos.isEmpty()) return result;
-    String name = shortName("", title), firstName = "";
+    if (photos == null || photos.isEmpty()) return result;
+    String name = shortName("", title), firstName = "", bodyTrim = text == null ? "" : text.trim();
+    Set<String> seenLines = new HashSet<>();
     StringBuilder joined = new StringBuilder();
+    // 同一页备鱼与下锅的鱼名识别不一致时，仅采信标题、正文共同确认的鱼名。
+    Matcher fish = Pattern.compile("[鱽-鳤]鱼").matcher(title == null ? "" : title);
+    String main = fish.find() ? fish.group() : "";
+    boolean checkFish = !main.isEmpty() && bodyTrim.contains(main) && !fish.find();
     for (String page : new LinkedHashSet<>(photos)) {
-      if (page == null || page.trim().isEmpty() || page.trim().equals(text.trim())) continue;
-      if (multiple(page)) {
-        if (joined.length() > 0) continue;
-        return result;
+      if (page == null || page.trim().isEmpty() || page.trim().equals(bodyTrim)) continue;
+      if (multiple(page)) { if (joined.length() > 0) continue; return result; }
+      if (checkFish) {
+        Matcher pair = Pattern.compile("(?m)^([鱽-鳤]鱼)(?:处理干净|洗净)[\\s\\S]*?下([鱽-鳤]鱼)(?=中?[中大小]火|入锅|，)").matcher(page);
+        if (pair.find() && !pair.group(1).equals(pair.group(2))
+            && !bodyTrim.contains(pair.group(1)) && !bodyTrim.contains(pair.group(2))) {
+          page = page.substring(0, pair.start(1)) + main + page.substring(pair.end(1), pair.start(2))
+              + main + page.substring(pair.end(2));
+        }
       }
-      String first = page.trim().split("[\\r\\n]", 2)[0];
-      if (!OPERATION.matcher(first).find() && !STEP.matcher(first).matches()) {
+      List<String> lines = new ArrayList<>();
+      for (String raw : page.split("[\\r\\n]+")) {
+        String clean = cleanPhotoLine(raw);
+        if (!clean.isEmpty()) lines.add(clean);
+      }
+      if (lines.isEmpty()) continue;
+      String first = lines.get(0);
+      if (!hasAction(first) && !STEP.matcher(first).matches()) {
         String dish = shortName("", first);
         if (!dish.isEmpty()) {
           if (!firstName.isEmpty() && !dish.equals(firstName)) continue;
@@ -700,7 +853,17 @@ final class Import {
           firstName = dish;
         }
       }
-      joined.append(page).append('\n');
+      StringBuilder pageBuf = new StringBuilder();
+      boolean useful = false;
+      for (String line : lines) {
+        boolean heading = FOOD.matcher(line).matches() || METHOD.matcher(line).matches() || TIP.matcher(line).matches();
+        String key = normKey(line);
+        if (!heading && key.length() >= 4 && !seenLines.add(key)) continue;
+        if (hasAction(line) || heading || AMOUNT.matcher(line).matches()) useful = true;
+        pageBuf.append(line).append('\n');
+      }
+      if (!useful && (joined.length() > 0 || !FOOD.matcher(first).matches())) continue;
+      joined.append(pageBuf);
     }
     return joined.length() == 0 ? result : organize(joined.toString());
   }
@@ -710,6 +873,7 @@ final class Import {
 
   private static Detail organize(String source) {
     Detail out = new Detail();
+    if (source == null || source.trim().isEmpty()) return out;
     StringBuilder body = new StringBuilder(), tips = new StringBuilder(), extraFoods = new StringBuilder();
     List<String[]> plain = new ArrayList<>();
     boolean method = false, explicit = false, tip = false, numbered = false, inFood = false, inMidFood = false, ended = false;
@@ -719,6 +883,8 @@ final class Import {
         .split("[\\r\\n]+")) {
       String line = stripDecor(raw);
       if (line.isEmpty() || line.matches("(?:[#＃]|关注我|记得关注|点赞收藏|（#).*")) continue;
+      line = INLINE_WATERMARK.matcher(TIP_SHARE.matcher(line).replaceAll("").trim()).replaceAll("").trim();
+      if (line.isEmpty() || (isAdOrWatermark(line) && !hasAction(line))) continue;
       Matcher portion = PORTION.matcher(line);
       if (portion.matches()) {
         if (!out.portion.isEmpty() || method) continue;
@@ -798,7 +964,16 @@ final class Import {
       if (line.isEmpty()) continue;
       numbered |= STEP.matcher(line).matches();
       // 动作词只定位段落起点，后续字幕可能只有调料或承接上一行动作。
-      if (!numbered && (method || OPERATION.matcher(line).find())) {
+      if (!numbered && (method || hasAction(line))) {
+        if (!explicit && method && !hasAction(line)) {
+          if (isTipCue(line)) {
+            String prev = !plain.isEmpty() && BACK_REF_TIP.matcher(line).find() ? plain.get(plain.size() - 1)[1].replaceFirst("[。；;！!]+$", "") : "";
+            tips.append(prev.isEmpty() ? line : prev + "，" + line).append('\n');
+            continuation = false;
+            continue;
+          }
+          if (isChatNoise(line)) { continuation = false; continue; }
+        }
         if (!method) {
           body.append("做法\n");
           method = true;
@@ -825,6 +1000,7 @@ final class Import {
       }
     }
     out.steps = numbered ? cooking(clean) : plain;
+    out.structuredSteps = numbered || (explicit && !out.steps.isEmpty());
     out.tips = tips.toString().trim();
     return out;
   }
