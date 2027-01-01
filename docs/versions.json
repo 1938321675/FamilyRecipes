@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 84,
-    "versionName": "0.10.11",
+    "versionCode": 85,
+    "versionName": "0.10.12",
     "date": "2027-01-01",
-    "notes": "修复查看菜谱详情返回首页时跳回顶部的问题，修复检查更新在单源命中 CDN 缓存时未自动切换备用源的问题，并优化首页灵感条的文字垂直居中对齐。",
+    "notes": "修复做菜助手完成页底部多个操作按钮贴在一起缺少间距的问题。",
     "size": 26166271,
-    "sha256": "e2339cd5435947c38e1909e4f97ec30bd68e0db2bd5a689ef3f8cc4e787d9471",
+    "sha256": "cf519b09815a8b7a2cffbfec9b3ad03b70c3aacd7c275ac5eaa5fbcb0bb7abd5",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.11/FamilyRecipes-0.10.11.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.12/FamilyRecipes-0.10.12.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 84,
+      "versionName": "0.10.11",
+      "date": "2027-01-01",
+      "notes": "修复查看菜谱详情返回首页时跳回顶部的问题，修复检查更新在单源命中 CDN 缓存时未自动切换备用源的问题，并优化首页灵感条的文字垂直居中对齐。",
+      "size": 26166271,
+      "sha256": "e2339cd5435947c38e1909e4f97ec30bd68e0db2bd5a689ef3f8cc4e787d9471",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.11/FamilyRecipes-0.10.11.apk"
+      ]
+    },
     {
       "versionCode": 83,
       "versionName": "0.10.10",
