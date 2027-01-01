@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 89,
-    "versionName": "0.10.16",
+    "versionCode": 90,
+    "versionName": "0.10.17",
     "date": "2027-01-01",
-    "notes": "新手指引升级为分步联动预览：介绍今日菜单、买菜清单、做菜助手与设置时同步切换对应只读示范界面，同步底栏选中态并放轻预览遮罩，方便直观了解各页操作。",
-    "size": 26182654,
-    "sha256": "0bef7ebdc15d6dbd610c6674b8d4a68a9aa2bf6c158cf2ea0236718b393d7af6",
+    "notes": "修复做菜助手沿用上次步骤进度的问题：取消选菜、清空菜单或重新配一桌时同步清除该餐旧进度，单菜已做完或隔天再次进入改为从第 1 步重新开始。",
+    "size": 26182655,
+    "sha256": "9ebf38dad50917e78687a26d11d1113b1447a9c99ab18aa8b4fb507919c41112",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.16/FamilyRecipes-0.10.16.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.17/FamilyRecipes-0.10.17.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 89,
+      "versionName": "0.10.16",
+      "date": "2027-01-01",
+      "notes": "新手指引升级为分步联动预览：介绍今日菜单、买菜清单、做菜助手与设置时同步切换对应只读示范界面，同步底栏选中态并放轻预览遮罩，方便直观了解各页操作。",
+      "size": 26182654,
+      "sha256": "0bef7ebdc15d6dbd610c6674b8d4a68a9aa2bf6c158cf2ea0236718b393d7af6",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.16/FamilyRecipes-0.10.16.apk"
+      ]
+    },
     {
       "versionCode": 88,
       "versionName": "0.10.15",
