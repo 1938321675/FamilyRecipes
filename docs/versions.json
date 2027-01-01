@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 90,
-    "versionName": "0.10.17",
-    "date": "2027-01-01",
-    "notes": "修复做菜助手沿用上次步骤进度的问题：取消选菜、清空菜单或重新配一桌时同步清除该餐旧进度，单菜已做完或隔天再次进入改为从第 1 步重新开始。",
-    "size": 26182655,
-    "sha256": "9ebf38dad50917e78687a26d11d1113b1447a9c99ab18aa8b4fb507919c41112",
+    "versionCode": 91,
+    "versionName": "0.10.18",
+    "date": "2027-01-02",
+    "notes": "修复做菜助手开启语音播报后无声且无提示的问题：补齐 Android 11+ 系统语音服务查询声明，兼容系统默认中文语音并补充初始化或播报失败时的提示与开关回退。",
+    "size": 26182656,
+    "sha256": "06645ed1d958dc574b8e064a10f4f11ba5d09c1ca2b49ca0b1abb465374ece18",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.17/FamilyRecipes-0.10.17.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.18/FamilyRecipes-0.10.18.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 90,
+      "versionName": "0.10.17",
+      "date": "2027-01-01",
+      "notes": "修复做菜助手沿用上次步骤进度的问题：取消选菜、清空菜单或重新配一桌时同步清除该餐旧进度，单菜已做完或隔天再次进入改为从第 1 步重新开始。",
+      "size": 26182655,
+      "sha256": "9ebf38dad50917e78687a26d11d1113b1447a9c99ab18aa8b4fb507919c41112",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.17/FamilyRecipes-0.10.17.apk"
+      ]
+    },
     {
       "versionCode": 89,
       "versionName": "0.10.16",
