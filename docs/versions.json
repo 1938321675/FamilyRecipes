@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 87,
-    "versionName": "0.10.14",
+    "versionCode": 88,
+    "versionName": "0.10.15",
     "date": "2027-01-01",
-    "notes": "同步更新完整模式与简洁模式的新手指引（升级为 7 步，覆盖内置菜谱、来源与抽屉筛选、午晚餐分餐选菜、已选条与今日菜单、常备调料折叠与外观设置），并对齐「帮助与指引」全部操作说明。",
-    "size": 26166272,
-    "sha256": "146daa761fb7d7dcc85efea58d5be670331ddcee3e98e58271b593442cbfe26c",
+    "notes": "优化简洁模式买菜清单空状态：未选菜且无手动食材时隐藏空进度条、分类栏与分享按钮，改为居中空态并提供「添加食材」与「去选菜」快捷双按钮。",
+    "size": 26166269,
+    "sha256": "ed8dfadd50d5cad762d43b9faf64b229f82b293266b19a644a82092b434de944",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.14/FamilyRecipes-0.10.14.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.15/FamilyRecipes-0.10.15.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 87,
+      "versionName": "0.10.14",
+      "date": "2027-01-01",
+      "notes": "同步更新完整模式与简洁模式的新手指引（升级为 7 步，覆盖内置菜谱、来源与抽屉筛选、午晚餐分餐选菜、已选条与今日菜单、常备调料折叠与外观设置），并对齐「帮助与指引」全部操作说明。",
+      "size": 26166272,
+      "sha256": "146daa761fb7d7dcc85efea58d5be670331ddcee3e98e58271b593442cbfe26c",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.14/FamilyRecipes-0.10.14.apk"
+      ]
+    },
     {
       "versionCode": 86,
       "versionName": "0.10.13",
