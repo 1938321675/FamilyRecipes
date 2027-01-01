@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 78,
-    "versionName": "0.10.5",
+    "versionCode": 79,
+    "versionName": "0.10.6",
     "date": "2027-01-01",
-    "notes": "优化小红书图文菜谱的描边字幕和右侧备菜文字识别，修复多张图片的做法挤在同一步、火候步骤遗漏的问题。",
-    "size": 10796414,
-    "sha256": "dadd2bd98372635a038c27739c34a05b234489942629af5200c2b197a7159e46",
+    "notes": "主界面顶部升级暖釉顶盖与一体式搜索筛选胶囊，新增可调三档界面立体感；新增内置 HowToCook 菜谱并在筛选抽屉支持按来源筛选；统一做菜页与简洁模式买菜/做菜的字号比例，灵感条换一换升级为刷新图标。",
+    "size": 10894862,
+    "sha256": "86d7a2b058c62fe909adaef670816ff4becf66c98b6a2cc1dd819dd91742e557",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.5/FamilyRecipes-0.10.5.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.6/FamilyRecipes-0.10.6.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 78,
+      "versionName": "0.10.5",
+      "date": "2027-01-01",
+      "notes": "优化小红书图文菜谱的描边字幕和右侧备菜文字识别，修复多张图片的做法挤在同一步、火候步骤遗漏的问题。",
+      "size": 10796414,
+      "sha256": "dadd2bd98372635a038c27739c34a05b234489942629af5200c2b197a7159e46",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.5/FamilyRecipes-0.10.5.apk"
+      ]
+    },
     {
       "versionCode": 77,
       "versionName": "0.10.4",
