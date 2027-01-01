@@ -1248,7 +1248,7 @@ public class Main extends Activity {
     for (Recipe r : book) {
       if (r.isTip()) continue;
       dishesOnly.add(r);
-      if (!r.images.isEmpty()) withPhoto.add(r);
+      if (!r.images.isEmpty() || BuiltinRecipes.coverAsset(r) != null) withPhoto.add(r);
     }
     List<Recipe> pool = withPhoto.size() >= 2 ? withPhoto : dishesOnly;
     if (pool.size() <= 2) return pool;
@@ -1270,6 +1270,11 @@ public class Main extends Activity {
     FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(-1, -2);
     hlp.bottomMargin = dp(8);
     slot.addView(hero, hlp);
+    if (!r.images.isEmpty() || BuiltinRecipes.coverAsset(r) != null) {
+      FrameLayout thumb = photo(hero, r, finishedPhoto(r), 40, 30, 7);
+      if (theme.framedCard) thumb.setForeground(theme.shape(Color.TRANSPARENT, dp(7), theme.border, dp(1)));
+      hero.addView(new Space(this), dp(8), 1);
+    }
     TextView badge = label(hero, "✦ 灵感", 11, theme.accent);
     badge.setTypeface(Typeface.DEFAULT_BOLD); badge.setSingleLine();
     badge.setBackground(theme.shape(Theme.withAlpha(theme.surface, theme.dark ? 0x30 : 0xB8), dp(8), 0, 0));
@@ -1389,7 +1394,8 @@ public class Main extends Activity {
     private void bindCard(CardHolder h, HomeCard c) {
       if (c == null) { h.tile.setVisibility(View.INVISIBLE); h.img.setTag(null); h.img.setImageBitmap(null); h.tile.setOnClickListener(null); return; }
       h.tile.setVisibility(View.VISIBLE);
-      boolean hasPhoto = c.coverIdx >= 0 && c.coverIdx < c.r.images.size();
+      boolean hasPhoto = (c.coverIdx >= 0 && c.coverIdx < c.r.images.size())
+          || BuiltinRecipes.coverAsset(c.r) != null;
       h.scrim.setVisibility(hasPhoto ? View.VISIBLE : View.GONE);
       if (hasPhoto) bindThumb(h.img, c.r, c.coverIdx);
       else { h.img.setTag(null); h.img.setImageBitmap(null); }
@@ -1617,7 +1623,7 @@ public class Main extends Activity {
     frame.setClipToOutline(true);
     int size = dp(large ? 50 : 28);
     frame.addView(drawing(3, theme.placeholderIcon), new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
-    if (index < 0 || index >= r.images.size()) return;
+    if ((index < 0 || index >= r.images.size()) && BuiltinRecipes.coverAsset(r) == null) return;
     ImageView photo = new ImageView(this) {
       protected void onAttachedToWindow() {
         super.onAttachedToWindow();
@@ -1642,17 +1648,24 @@ public class Main extends Activity {
     v.post(() -> { if (v.isAttachedToWindow()) bindThumb(v, r, i); });
   }
 
+  private String coverAsset(Recipe r, int i) {
+    return i >= 0 && i < r.images.size() ? null : BuiltinRecipes.coverAsset(r);
+  }
+
   private void bindThumb(ImageView v, Recipe r, int i) {
-    if (i < 0 || i >= r.images.size()) return;
-    String key = r.dir.getName() + "/" + r.images.get(i);
+    boolean user = i >= 0 && i < r.images.size();
+    String asset = user ? null : BuiltinRecipes.coverAsset(r);
+    if (!user && asset == null) { v.setTag(null); v.setImageBitmap(null); return; }
+    String key = user ? r.dir.getName() + "/" + r.images.get(i) : "asset:" + asset;
     v.setTag(key);
     Bitmap hit = thumbs.get(key);
     if (hit != null) { v.setImageBitmap(hit); return; }
     v.setImageBitmap(null);
     if (photoPool.isShutdown()) return;
+    android.content.res.AssetManager assets = user ? null : getAssets();
     try {
       photoPool.execute(() -> {
-        Bitmap b = r.bitmap(i, 384);
+        Bitmap b = user ? r.bitmap(i, 384) : BuiltinRecipes.decodeCover(assets, asset, 384);
         if (b != null) thumbs.put(key, b);
         runOnUiThread(() -> {
           if (b != null && !isFinishing() && !isDestroyed()
@@ -2443,6 +2456,8 @@ public class Main extends Activity {
     Recipe pictures = whole ? r : r.singleImage(Integer.parseInt(child[2]));
     int coverIndex = whole ? finishedPhoto(r) : 0;
     boolean photos = !pictures.images.isEmpty();
+    String builtinCover = whole && !photos ? BuiltinRecipes.coverAsset(r) : null;
+    boolean hasCover = photos || builtinCover != null;
     String raw = compact(text);
     String servingKey = whole ? "" : child[4];
     List<String> readings = r.pages(servingKey, whole ? -1 : Integer.parseInt(child[2]));
@@ -2501,14 +2516,14 @@ public class Main extends Activity {
     boolean hasToday = !readOnly && (!whole || dishes.isEmpty());
     LinearLayout summaryRow = box(intro, true);
     summaryRow.setGravity(Gravity.CENTER_VERTICAL);
-    if (photos) {
-      FrameLayout thumb = photo(summaryRow, pictures, coverIndex, 76, 76, 12);
+    if (hasCover) {
+      FrameLayout thumb = photo(summaryRow, pictures, coverIndex, builtinCover != null ? 88 : 76, builtinCover != null ? 66 : 76, 12);
       if (theme.framedCard) thumb.setForeground(theme.shape(Color.TRANSPARENT, dp(12), theme.border, dp(1)));
-      thumb.setContentDescription("查看原图，点击全屏缩放");
+      thumb.setContentDescription(builtinCover != null ? "查看AI成品示意图，点击全屏缩放" : "查看原图，点击全屏缩放");
       thumb.setOnClickListener(v -> open.run());
-      if (pictures.images.size() > 1) {
+      if (builtinCover != null || pictures.images.size() > 1) {
         TextView badge = new TextView(this);
-        badge.setText((coverIndex + 1) + "/" + pictures.images.size());
+        badge.setText(builtinCover != null ? "示意图" : (coverIndex + 1) + "/" + pictures.images.size());
         badge.setTextSize(10);
         badge.setTextColor(Color.WHITE);
         bg(badge, 0x99000000, 8);
@@ -2521,7 +2536,7 @@ public class Main extends Activity {
     }
     LinearLayout metaCol = box(summaryRow, false);
     grow(metaCol);
-    if (simple && singleDish) { if (!photos) summaryRow.setVisibility(View.GONE); } else if (singleDish) {
+    if (simple && singleDish) { if (!hasCover) summaryRow.setVisibility(View.GONE); } else if (singleDish) {
       int cooked = r.cookCount(servingKey);
       String memo = r.note(servingKey);
       LinearLayout topMeta = box(metaCol, true);
@@ -2576,6 +2591,12 @@ public class Main extends Activity {
       }
     } else {
       label(metaCol, "合集 · 共 " + dishes.size() + " 道", 14, theme.ink).setTypeface(Typeface.DEFAULT_BOLD);
+    }
+    if (builtinCover != null) {
+      if (metaCol.getChildCount() > 0) gap(metaCol, 2);
+      TextView aiHint = label(metaCol, "AI成品示意图 · 点击放大", 12, theme.muted);
+      pad(aiHint, 0, 2);
+      aiHint.setOnClickListener(v -> open.run());
     }
     if (!simple && !r.tag.trim().isEmpty()) {
       gap(metaCol, 2);
@@ -3404,40 +3425,49 @@ public class Main extends Activity {
   }
 
   void view(Recipe r, int i, Runnable exit) {
+    String asset = coverAsset(r, i);
+    boolean aiCover = asset != null;
+    if (!aiCover && (i < 0 || i >= r.images.size())) return;
+    int total = aiCover ? 1 : r.images.size(), pos = aiCover ? 0 : i;
     page = box(null, false);
     show(page, exit);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     LinearLayout header = box(page, true);
     pad(header, 10, 6);
     action(header, "‹ 返回", false, exit);
-    label(header, "   " + (i + 1) + " / " + r.images.size() + "   屏幕常亮", 17, theme.ink);
+    label(header, aiCover ? "   AI成品示意图   屏幕常亮" : "   " + (pos + 1) + " / " + total + "   屏幕常亮", 17, theme.ink);
     LinearLayout controls = box(page, false);
     pad(controls, 10, 4);
-    pair(
-        controls,
-        i == 0 ? "返回菜谱" : "上一张",
-        () -> {
-          if (i == 0) exit.run();
-          else view(r, i - 1, exit);
-        },
-        i + 1 == r.images.size() ? "完成" : "下一张",
-        () -> {
-          if (i + 1 == r.images.size()) exit.run();
-          else view(r, i + 1, exit);
-        });
+    if (aiCover) {
+      action(controls, "返回菜谱", false, exit);
+    } else {
+      pair(
+          controls,
+          pos == 0 ? "返回菜谱" : "上一张",
+          () -> {
+            if (pos == 0) exit.run();
+            else view(r, pos - 1, exit);
+          },
+          pos + 1 == total ? "完成" : "下一张",
+          () -> {
+            if (pos + 1 == total) exit.run();
+            else view(r, pos + 1, exit);
+          });
+    }
     int token = ++viewerToken;
     FrameLayout host = new FrameLayout(this);
-    ZoomImage image = new ZoomImage(null, i > 0 ? () -> view(r, i - 1, exit) : null, i + 1 < r.images.size() ? () -> view(r, i + 1, exit) : null);
+    ZoomImage image = new ZoomImage(null, !aiCover && pos > 0 ? () -> view(r, pos - 1, exit) : null, !aiCover && pos + 1 < total ? () -> view(r, pos + 1, exit) : null);
     host.addView(image, -1, -1);
     TextView loading = new TextView(this);
-    loading.setText("正在加载原图…");
+    loading.setText(aiCover ? "正在加载示意图…" : "正在加载原图…");
     loading.setTextSize(15);
     loading.setTextColor(theme.muted);
     host.addView(loading, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     page.addView(host, new LinearLayout.LayoutParams(-1, 0, 1));
+    android.content.res.AssetManager assets = aiCover ? getAssets() : null;
     if (!photoPool.isShutdown()) try {
       photoPool.execute(() -> {
-        Bitmap b = r.bitmap(i, 2400);
+        Bitmap b = aiCover ? BuiltinRecipes.decodeCover(assets, asset, 2400) : r.bitmap(pos, 2400);
         runOnUiThread(() -> {
           if (token != viewerToken || isFinishing() || isDestroyed() || !image.isAttachedToWindow()) {
             if (b != null && !b.isRecycled()) b.recycle(); return;
@@ -3447,7 +3477,7 @@ public class Main extends Activity {
         });
       });
     } catch (RejectedExecutionException ignored) {}
-    String swipeHint = r.images.size() > 1 ? "原图左右滑动切换，" : "";
+    String swipeHint = total > 1 ? "原图左右滑动切换，" : "";
     TextView hint = label(page, swipeHint + "双指缩放或移动，放大后可单指拖动，双击放大或还原", 13, theme.muted);
     hint.setGravity(Gravity.CENTER);
     pad(hint, 4, 6);

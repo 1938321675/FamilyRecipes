@@ -1,17 +1,61 @@
 package cn.family.cookbook;
 
 import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import java.io.*;
 import java.util.*;
 import org.json.*;
 
 /** 只读随包菜谱。目录名同时用作今日菜单、收藏、备份与删除标记的稳定键。 */
 final class BuiltinRecipes {
+  private static volatile Set<String> covers;
+
+  private static void initCovers(AssetManager assets) {
+    Set<String> found = new HashSet<>();
+    try {
+      String[] names = assets.list("");
+      if (names != null) for (String name : names) {
+        if (name.startsWith("cover-") && name.endsWith(".webp")) {
+          String id = name.substring(6, name.length() - 5);
+          if (id.matches("[a-z0-9]{24}")) found.add("builtin-" + id);
+        }
+      }
+    } catch (IOException ignored) {}
+    covers = Collections.unmodifiableSet(found);
+  }
+
+  /** 用户已有本地照片时返回 null，确保用户实拍优先，且不混入 Recipe.images。 */
+  static String coverAsset(Recipe r) {
+    if (r == null || !r.isBuiltin() || !r.images.isEmpty()) return null;
+    Set<String> c = covers;
+    return c != null && c.contains(r.id) ? "cover-" + r.id.substring(8) + ".webp" : null;
+  }
+
+  static Bitmap decodeCover(AssetManager assets, String assetName, int max) {
+    if (assets == null || assetName == null) return null;
+    try (InputStream in = assets.open(assetName)) {
+      byte[] data = Import.read(in, 2 * 1024 * 1024);
+      BitmapFactory.Options opts = new BitmapFactory.Options();
+      opts.inJustDecodeBounds = true;
+      BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+      if (opts.outWidth < 1 || opts.outHeight < 1) return null;
+      opts.inSampleSize = 1;
+      while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > max)
+        opts.inSampleSize *= 2;
+      opts.inJustDecodeBounds = false;
+      return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+  }
+
   static String read(AssetManager assets, String name) throws IOException {
     return new String(Import.read(assets.open("builtin-" + name), 16 * 1024 * 1024), "UTF-8");
   }
 
   static void append(AssetManager assets, File root, List<Recipe> book, Set<String> occupied) {
+    initCovers(assets);
     try {
       JSONArray entries = new JSONArray(read(assets, "recipes.json"));
       for (int i = 0; i < entries.length(); i++) {

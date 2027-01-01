@@ -51,6 +51,14 @@ Copy-Item "$cache\chi_sim.traineddata" "$out\assets"
 Copy-Item "$ocrCache\licenses\*" "$out\assets\licenses"
 Copy-Item -LiteralPath "$PSScriptRoot\catalog\recipes.json" -Destination "$out\assets\builtin-recipes.json"
 Copy-Item -LiteralPath "$PSScriptRoot\catalog\NOTICE.txt" -Destination "$out\assets\builtin-NOTICE.txt"
+$coverDir="$PSScriptRoot\catalog\covers"
+if(Test-Path -LiteralPath $coverDir -PathType Container){
+    Get-ChildItem -LiteralPath $coverDir -Filter '*.webp' -File | ForEach-Object {
+        if($_.Name -match '^[a-z0-9]{24}\.webp$'){
+            Copy-Item -LiteralPath $_.FullName -Destination "$out\assets\cover-$($_.Name)"
+        }
+    }
+}
 New-Item -ItemType Directory -Force "$out\lib" | Out-Null
 if($Abi -eq 'all'){
     Copy-Item "$ocrCache\lib\*" "$out\lib" -Recurse
