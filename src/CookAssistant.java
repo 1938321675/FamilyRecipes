@@ -754,7 +754,7 @@ final class CookAssistant {
         if (toolRow.getChildCount() == 0) page.removeView(toolRow);
       }
     }
-    m.gap(page, guiding ? 4 : 6);
+    m.gap(page, guiding ? (m.simple ? 4 : 6) : 6);
     LinearLayout progress = m.box(page, true);
     int totalSteps = Math.max(1, plan.size());
     int curPos = guiding ? plan.indexOf(current) : -1;
@@ -796,7 +796,7 @@ final class CookAssistant {
       if (current.waitOnly) mb.append(" · ").append(kind(current));
       else if (current.soupPot) mb.append(" · 汤锅");
       if (dishes.size() > 1) mb.append(" · 总 ").append(curPos + 1).append('/').append(plan.size());
-      TextView metaLabel = m.label(meta, mb.toString(), m.simple ? 13 : 12,
+      TextView metaLabel = m.label(meta, mb.toString(), m.simple ? 13 : Theme.META_SP,
           current.waitOnly ? m.theme.warmInk : m.theme.accent);
       metaLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
       metaLabel.setMaxLines(2);
@@ -813,7 +813,7 @@ final class CookAssistant {
     }
     progress.setContentDescription("进度：已完成 " + done.size() + " 步，共 " + plan.size() + " 步"
         + (curPos >= 0 ? "，当前第 " + (curPos + 1) + " 步" : ""));
-    m.gap(page, guiding ? 6 : 8);
+    m.gap(page, guiding ? (m.simple ? 6 : 8) : 8);
     TextView countdown = new TextView(m);
     if (finished == 0) {
       timerBar(page, countdown);
@@ -1195,7 +1195,7 @@ final class CookAssistant {
     boolean emptyHead = headText.isEmpty() || headText.equals(stepKind)
         || headText.equals("动手") || headText.equals("汤锅动手")
         || headText.equals("等待") || headText.equals("离锅等待") || headText.equals("汤锅慢炖");
-    m.gap(body, 12);
+    m.gap(body, m.simple ? 12 : 10);
     if (emptyHead) {
       if (!m.simple) {
         LinearLayout mRow = m.box(body, true);
@@ -1204,7 +1204,7 @@ final class CookAssistant {
       }
     } else {
       LinearLayout head = m.box(body, true);
-      TextView stepTitle = m.label(head, headText, m.simple ? 28 : 26, m.theme.ink);
+      TextView stepTitle = m.label(head, headText, m.simple ? 28 : Theme.PAGE_SP, m.theme.ink);
       stepTitle.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
       stepTitle.setLineSpacing(m.dp(3), 1f);
       m.grow(stepTitle);
@@ -1212,41 +1212,41 @@ final class CookAssistant {
     }
     String[] parts = splitStepText(s, emptyHead ? "" : headText);
     String ingredients = parts[0], bodyText = parts[1];
-    m.gap(body, emptyHead ? 4 : 12);
+    m.gap(body, emptyHead ? 4 : (m.simple ? 12 : 10));
     List<String[]> seasoningBlock = parseSeasonings(bodyText);
     if (seasoningBlock != null) {
       TextView leadTv = m.label(body, seasoningBlock.get(0)[0], m.simple ? 21 : 18, m.theme.body);
       leadTv.setTypeface(Typeface.DEFAULT);
-      leadTv.setLineSpacing(m.dp(4), 1f);
-      m.gap(body, 12);
+      leadTv.setLineSpacing(m.dp(4), m.simple ? 1f : 1.15f);
+      m.gap(body, m.simple ? 12 : 10);
       renderSeasoningList(body, seasoningBlock);
       String suf = seasoningBlock.get(0)[1];
       if (!suf.isEmpty()) {
-        m.gap(body, 12);
+        m.gap(body, m.simple ? 12 : 10);
         TextView sufTv = m.label(body, suf, m.simple ? 21 : 18, m.theme.body);
         sufTv.setTypeface(Typeface.DEFAULT);
-        sufTv.setLineSpacing(m.dp(4), 1f);
+        sufTv.setLineSpacing(m.dp(4), m.simple ? 1f : 1.15f);
       }
     } else {
-      TextView prose = m.label(body, "", m.simple ? 24 : 21, m.theme.body);
+      TextView prose = m.label(body, "", m.simple ? 24 : 18, m.theme.body);
       prose.setTypeface(Typeface.DEFAULT);
       prose.setText(formatStepBody(bodyText));
-      prose.setLineSpacing(m.dp(6), 1.12f);
+      prose.setLineSpacing(m.dp(m.simple ? 6 : 4), m.simple ? 1.12f : 1.15f);
     }
     // CookPlan.parse 写入首步的是整道菜全部食材，默认折叠置于正文下方以免误导首步全放或挤走正文。
     if (!ingredients.isEmpty()) {
-      m.gap(body, 16);
+      m.gap(body, m.simple ? 16 : 14);
       boolean foodOpen = expandedFoods.contains(s);
       LinearLayout foodCard = m.box(body, false);
       foodCard.setBackground(m.theme.shape(m.theme.surfaceAlt, m.dp(14), 0, 0));
       m.pad(foodCard, 12, 4);
       LinearLayout foodBar = m.box(foodCard, true);
       foodBar.setMinimumHeight(m.dp(48));
-      TextView foodHead = m.label(foodBar, "全菜用料（调味料酌量）", 13, m.theme.warmInk);
+      TextView foodHead = m.label(foodBar, "全菜用料（调味料酌量）", Theme.META_SP, m.theme.warmInk);
       foodHead.setTypeface(Typeface.DEFAULT_BOLD);
       m.grow(foodHead);
-      TextView foodToggle = m.label(foodBar, foodOpen ? "收起 ▾" : "展开 ▸", 13, m.theme.warmInk);
-      TextView foodBody = m.label(foodCard, ingredients.replaceAll("\\s{2,}", " · "), 14, m.theme.body);
+      TextView foodToggle = m.label(foodBar, foodOpen ? "收起 ▾" : "展开 ▸", Theme.META_SP, m.theme.warmInk);
+      TextView foodBody = m.label(foodCard, ingredients.replaceAll("\\s{2,}", " · "), Theme.BODY_SP, m.theme.body);
       foodBody.setLineSpacing(m.dp(4), 1f);
       m.pad(foodBody, 0, 6);
       foodBody.setVisibility(foodOpen ? View.VISIBLE : View.GONE);
@@ -1261,17 +1261,17 @@ final class CookAssistant {
     // 当前 Step/Recipe.steps 无步骤专图字段，images 为整菜成品图，仅通过顶栏“看图”按需全屏查看。
     List<String[]> stepTips = m.simple ? Collections.emptyList() : Import.matchTips(m.book, s.text, 3);
     if (!stepTips.isEmpty()) {
-      m.gap(body, 12);
+      m.gap(body, m.simple ? 12 : 10);
       boolean tipOpen = expandedTips.contains(s);
       LinearLayout tipCard = m.box(body, false);
       tipCard.setBackground(m.theme.shape(m.theme.warmSoft, m.dp(14), 0, 0));
       m.pad(tipCard, 12, 4);
       LinearLayout tipBar = m.box(tipCard, true);
       tipBar.setMinimumHeight(m.dp(48));
-      TextView tipHead = m.label(tipBar, "相关技巧 · " + stepTips.size() + " 条", 13, m.theme.warmInk);
+      TextView tipHead = m.label(tipBar, "相关技巧 · " + stepTips.size() + " 条", Theme.META_SP, m.theme.warmInk);
       tipHead.setTypeface(Typeface.DEFAULT_BOLD);
       m.grow(tipHead);
-      TextView tipToggle = m.label(tipBar, tipOpen ? "收起 ▾" : "展开 ▸", 13, m.theme.warmInk);
+      TextView tipToggle = m.label(tipBar, tipOpen ? "收起 ▾" : "展开 ▸", Theme.META_SP, m.theme.warmInk);
       LinearLayout tipList = m.box(tipCard, false);
       tipList.setVisibility(tipOpen ? View.VISIBLE : View.GONE);
       for (int ti = 0; ti < stepTips.size(); ti++) {
@@ -1283,7 +1283,7 @@ final class CookAssistant {
         String subj = match[2] == null ? "" : match[2].trim();
         String det = match[3] == null ? "" : match[3].trim();
         String line = subj.isEmpty() ? det : subj + " · " + det;
-        TextView tv = m.label(row, line, 13, m.theme.body);
+        TextView tv = m.label(row, line, Theme.META_SP, m.theme.body);
         tv.setMaxLines(2);
         tv.setEllipsize(TextUtils.TruncateAt.END);
         m.grow(tv);
@@ -1305,7 +1305,7 @@ final class CookAssistant {
         tipToggle.setText(open ? "收起 ▾" : "展开 ▸");
       });
     }
-    m.gap(body, 22);
+    m.gap(body, m.simple ? 22 : 18);
     boolean timed = timers.containsKey(s), paused = !timed && pausedTimers.containsKey(s), completed = done.contains(s);
     if (completed) {
       String doneText = s.seconds > 0 ? "✓ 已完成 · " + duration(s) : "✓ 已完成";
@@ -1314,7 +1314,7 @@ final class CookAssistant {
     } else if (!timed && !paused && timerTotal(s) <= 0) {
       LinearLayout addRow = m.box(body, true);
       TextView addBtn = m.action(addRow, "＋  添加计时", false, () -> addTimerDialog(s));
-      addBtn.setTextSize(15);
+      addBtn.setTextSize(m.simple ? 15 : Theme.ACTION_SP);
       addBtn.setTypeface(Typeface.DEFAULT_BOLD);
       addBtn.setTextColor(m.theme.accent);
       addBtn.setMinHeight(m.dp(48));
@@ -1347,12 +1347,13 @@ final class CookAssistant {
       String stText = overdue ? "时间到" : running ? "计时中" : paused ? "已暂停"
           : (s.estimated && !timerTotals.containsKey(s) ? "预估用时" : "建议用时");
       activeTimerState = m.label(timeCol, stText, 12, overdue ? m.theme.danger : running ? m.theme.accent : m.theme.muted);
+      int timerSp = m.simple ? 30 : 28;
       countdown.setFontFeatureSettings("tnum");
       countdown.setIncludeFontPadding(false);
       countdown.setTypeface(Typeface.DEFAULT_BOLD);
-      countdown.setTextSize(30);
+      countdown.setTextSize(timerSp);
       countdown.setSingleLine();
-      countdown.setAutoSizeTextTypeUniformWithConfiguration(20, 30, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+      countdown.setAutoSizeTextTypeUniformWithConfiguration(20, timerSp, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
       countdown.setText(clock(shownSec));
       countdown.setTextColor(running || overdue ? accentColor : m.theme.ink);
       timeCol.addView(countdown, -1, -2);
@@ -1393,7 +1394,7 @@ final class CookAssistant {
       LinearLayout btnRow = m.box(timerCard, true);
       String btnText = overdue ? "取消" : running ? "暂停" : paused ? "继续" : "▷  开始计时";
       TextView mainBtn = m.action(btnRow, btnText, false, () -> toggleTimer(s));
-      mainBtn.setTextSize(15); mainBtn.setTypeface(Typeface.DEFAULT_BOLD);
+      mainBtn.setTextSize(m.simple ? 15 : Theme.ACTION_SP); mainBtn.setTypeface(Typeface.DEFAULT_BOLD);
       mainBtn.setMinHeight(m.dp(48)); m.pad(mainBtn, 16, 8);
       if (overdue) {
         mainBtn.setTextColor(m.theme.danger);
@@ -1428,7 +1429,7 @@ final class CookAssistant {
         m.pad(hintTv, 2, 0);
       }
     }
-    m.gap(body, 16);
+    m.gap(body, m.simple ? 16 : 14);
     body.addView(new View(m), new LinearLayout.LayoutParams(1, 0, 1f));
     Step following = completed ? (at >= 0 && at + 1 < plan.size() ? plan.get(at + 1) : null) : next(s);
     if (following != null) {
@@ -1446,16 +1447,16 @@ final class CookAssistant {
       LinearLayout nextCol = m.box(nextRow, false);
       m.grow(nextCol);
       TextView nextHead = m.label(nextCol, sameDish ? "下一步" : "下一步 · " + following.dish,
-          m.simple ? 13 : 12, sameDish ? m.theme.accent : m.theme.warmInk);
+          m.simple ? 13 : Theme.META_SP, sameDish ? m.theme.accent : m.theme.warmInk);
       nextHead.setTypeface(Typeface.DEFAULT_BOLD);
       nextHead.setSingleLine();
-      TextView preview = m.label(nextCol, following.text.replace('\n', ' '), m.simple ? 15 : 14, m.theme.muted);
+      TextView preview = m.label(nextCol, following.text.replace('\n', ' '), m.simple ? 15 : Theme.BODY_SP, m.theme.muted);
       preview.setSingleLine();
       preview.setEllipsize(TextUtils.TruncateAt.END);
       m.label(nextRow, "  ›", 16, m.theme.muted);
       nextRow.setOnClickListener(v -> jump(following));
     }
-    m.gap(page, 6);
+    m.gap(page, m.simple ? 6 : 8);
     LinearLayout nav = m.box(page, true);
     TextView prev = m.action(nav, "‹  上一步", false, () -> jump(plan.get(at - 1)));
     prev.setBackground(m.theme.ripple(Color.TRANSPARENT, m.dp(12), 0, 0));
@@ -1487,10 +1488,11 @@ final class CookAssistant {
     m.grow(forward);
     forward.setBackground(m.theme.ripple(m.theme.accent, m.dp(14), 0, 0));
     forward.setTextColor(m.theme.onAccent);
+    int fwdSp = m.simple ? 18 : Theme.ACTION_SP;
     forward.setMinHeight(m.dp(m.simple ? 56 : 52));
     forward.setSingleLine();
-    forward.setTextSize(18);
-    forward.setAutoSizeTextTypeUniformWithConfiguration(14, 18, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+    forward.setTextSize(fwdSp);
+    forward.setAutoSizeTextTypeUniformWithConfiguration(m.simple ? 14 : 13, fwdSp, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
     forward.setTypeface(Typeface.DEFAULT_BOLD);
   }
 

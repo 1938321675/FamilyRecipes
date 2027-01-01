@@ -15,6 +15,7 @@ import android.widget.PopupMenu;
 
 final class Theme {
   private static final String PREFS = "app_settings", KEY = "theme";
+  static final int PAGE_SP = 21, BODY_SP = 14, META_SP = 13, ACTION_SP = 16;
 
   final String id, name, desc;
   final int bg, bgBottom, surface, surfaceAlt, navBg, border, divider;
