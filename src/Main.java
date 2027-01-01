@@ -8201,6 +8201,33 @@ public class Main extends Activity {
     pad(impBtn, 10, 5);
     impBtn.setMinHeight(dp(36)); impBtn.setGravity(Gravity.CENTER);
     impBtn.setOnClickListener(v -> openImportShareDialog());
+    if (!simple && !anyPicked() && !hasManualItems()) { emptyDay(); return; }
+    View staleBanner = stalePlanBanner(page, () -> shoppingPage(scope));
+    if (simple && staleBanner != null) return;
+    if (simple && !anyPicked() && !hasManualItems()) {
+      gap(page, 30);
+      page.addView(drawing(2, theme.accent), -1, dp(64));
+      TextView tip = label(page, "今天还没选菜", 17, theme.ink);
+      tip.setTypeface(mediumTitle());
+      tip.setGravity(Gravity.CENTER);
+      gap(page, 6);
+      TextView sub = label(page, "选菜自动生成清单，或直接添加要买的食材", Theme.META_SP, theme.muted);
+      sub.setGravity(Gravity.CENTER);
+      gap(page, 18);
+      LinearLayout btns = box(page, true);
+      TextView addBtn = action(btns, "添加食材", false, () -> {
+        if (reviewOldPlan()) return;
+        addFood(scope, () -> shoppingPage(scope));
+      });
+      grow(addBtn);
+      btns.addView(new Space(this), dp(10), 1);
+      TextView pickBtn = action(btns, "去选菜", true, () -> {
+        if (scope == MEAL_LUNCH || scope == MEAL_DINNER) pickMeal = scope;
+        home();
+      });
+      grow(pickBtn);
+      return;
+    }
     if (simple) {
       head.addView(new Space(this), dp(8), 1);
       LinearLayout share = box(head, true);
@@ -8211,9 +8238,7 @@ public class Main extends Activity {
       label(share, "  分享未买", Theme.META_SP, theme.accent);
       pad(share, 4, 6);
       share.setOnClickListener(v -> shareMenuForScope(scope, choices(), recipesById()));
-    } else if (!anyPicked() && !hasManualItems()) { emptyDay(); return; }
-    View staleBanner = stalePlanBanner(page, () -> shoppingPage(scope));
-    if (simple && staleBanner != null) return;
+    }
     LinearLayout scopeWrap = box(page, false);
     scopeWrap.setPadding(0, dp(2), 0, dp(4));
     final LinkedHashMap<String, String[]> all = choices();
