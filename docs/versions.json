@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 86,
-    "versionName": "0.10.13",
+    "versionCode": 87,
+    "versionName": "0.10.14",
     "date": "2027-01-01",
-    "notes": "优化设置界面布局：按功能重新分组并统一卡片分隔线，将外观主题与界面立体感收拢至独立二级页，使用模式改用轻量分段切换，整体更清爽易用。",
-    "size": 26166271,
-    "sha256": "c9eb32afafadbfc8dbd8974c3e0dddc501bcfcaf60d7b8ca4fc67c44d4cab25f",
+    "notes": "同步更新完整模式与简洁模式的新手指引（升级为 7 步，覆盖内置菜谱、来源与抽屉筛选、午晚餐分餐选菜、已选条与今日菜单、常备调料折叠与外观设置），并对齐「帮助与指引」全部操作说明。",
+    "size": 26166272,
+    "sha256": "146daa761fb7d7dcc85efea58d5be670331ddcee3e98e58271b593442cbfe26c",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.13/FamilyRecipes-0.10.13.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.14/FamilyRecipes-0.10.14.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 86,
+      "versionName": "0.10.13",
+      "date": "2027-01-01",
+      "notes": "优化设置界面布局：按功能重新分组并统一卡片分隔线，将外观主题与界面立体感收拢至独立二级页，使用模式改用轻量分段切换，整体更清爽易用。",
+      "size": 26166271,
+      "sha256": "c9eb32afafadbfc8dbd8974c3e0dddc501bcfcaf60d7b8ca4fc67c44d4cab25f",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.13/FamilyRecipes-0.10.13.apk"
+      ]
+    },
     {
       "versionCode": 85,
       "versionName": "0.10.12",
