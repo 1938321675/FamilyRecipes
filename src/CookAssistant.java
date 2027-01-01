@@ -867,7 +867,7 @@ final class CookAssistant {
     LinearLayout body = m.box(null, false);
     scroll.addView(body);
     if (finished != 0) { stopSpeech(); summary(body); }
-    else if (overview && m.simple) { m.label(body, "暂无可用步骤，请返回菜谱补充做法。", 15, m.theme.ink); m.action(body, "返回菜谱", true, backAction); } else if (overview) timeline(body, page);
+    else if (overview && m.simple) { m.label(body, "暂无可用步骤，请返回菜谱补充做法。", 15, m.theme.ink); m.gap(body, 12); m.action(body, "返回菜谱", true, backAction); } else if (overview) timeline(body, page);
     else {
       guide(body, page, current, countdown);
       if (voiceOn && current != lastSpoken) {
@@ -1694,13 +1694,18 @@ final class CookAssistant {
         btn.setTextSize(13); btn.setMinHeight(m.dp(34)); m.pad(btn, 12, 4);
       }
     }
-    m.gap(body, 12);
-    if (!m.simple && current != null) m.action(body, "撤销完成 · " + title(current), false, () -> {
-      done.remove(current);
-      finished = 0;
-      jump(current);
-    });
+    m.gap(body, 14);
+    if (!m.simple && current != null) {
+      m.action(body, "撤销完成 · " + title(current), false, () -> {
+        done.remove(current);
+        finished = 0;
+        jump(current);
+      });
+      m.gap(body, 10);
+    }
     m.action(body, "重新开始", true, () -> { reset(); show(); });
+    m.gap(body, 10);
     m.action(body, backLabel(), false, exitAction());
+    m.gap(body, 12);
   }
 }
