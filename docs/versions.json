@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 72,
-    "versionName": "0.9.42",
+    "versionCode": 73,
+    "versionName": "0.10.0",
     "date": "2027-01-01",
-    "notes": "统一菜谱、今日、买菜和做菜的字号与间距，今日菜单一屏可看更多菜品，买齐后可直接去做饭，保留做菜步骤和倒计时的醒目显示。",
-    "size": 10763648,
-    "sha256": "e98422adb1df9925a23668278d66fda793adfb51126e98b81987f6ae98e2f17f",
+    "notes": "午餐和晚餐可分别选菜、调整人数，做菜步骤与计时各自独立。食材可一起买或分餐买，自动计算还缺多少。简洁模式新增食材分类和已买撤销，原有菜单保留在晚餐。",
+    "size": 10780030,
+    "sha256": "1c173f28dfb3a83e5ecbe0807e29be548912900aaedb63fc0586e761d7acf6b5",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.42/FamilyRecipes-0.9.42.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.0/FamilyRecipes-0.10.0.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 72,
+      "versionName": "0.9.42",
+      "date": "2027-01-01",
+      "notes": "统一菜谱、今日、买菜和做菜的字号与间距，今日菜单一屏可看更多菜品，买齐后可直接去做饭，保留做菜步骤和倒计时的醒目显示。",
+      "size": 10763648,
+      "sha256": "e98422adb1df9925a23668278d66fda793adfb51126e98b81987f6ae98e2f17f",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.42/FamilyRecipes-0.9.42.apk"
+      ]
+    },
     {
       "versionCode": 71,
       "versionName": "0.9.41",
