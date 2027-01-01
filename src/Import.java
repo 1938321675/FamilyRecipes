@@ -644,7 +644,7 @@ final class Import {
       + "(?:小贴士|小提示|贴士|小技巧|制作小技巧|烹饪技巧|技巧|注意事项|温馨提示|提示|好吃秘诀|秘诀|小窍门|窍门|小\\s*Tips|Tips)】?\\s*(?:[:：]\\s*(.*))?$", Pattern.CASE_INSENSITIVE);
   private static final Pattern OPERATION = Pattern.compile(
       "洗净|冲洗|泡发|浸泡|切[薄厚细大小]?[成块片段丁丝碎开圈]|平铺|擦干|打散|打入|过筛|抓匀|拌匀|搅拌|焯水|沸水|腌制?|热锅|锅中|入锅|下锅|放入|加入|倒入|加水|加盐|剪[掉去]|开背|按压|裹(?!满)|卷进|撕条|煎(?:到|至|熟|一下)"
-          + "|翻炒|爆香|炒香|炒熟|炒匀|炒软|炒透|炒至|炒好|勾芡|炸至|煮熟|煮开|烧开|炖煮|盖上|[大中小]火|收汁|关火|出锅|装盘|盛出|[淋撒](?=[^，。；]*[油葱蒜盐汁])|[蒸煮焖炖烤腌]\\s*[0-9一二三四五六七八九十半]");
+          + "|翻炒|爆香|炒香|炒熟|炒匀|炒软|炒透|炒[至到]|炒好|勾芡|炸至|煮熟|煮开|烧开|炖煮|盖上|[大中小]火|收汁|关火|出锅|装盘|盛出|[淋撒](?=[^，。；]*[油葱蒜盐汁])|[蒸煮焖炖烤腌]\\s*[0-9一二三四五六七八九十半]");
 
   private static boolean multiple(String source) {
     if (source == null || source.isEmpty()) return false;
@@ -821,14 +821,15 @@ final class Import {
     if (photos == null || photos.isEmpty()) return result;
     String name = shortName("", title), firstName = "", bodyTrim = text == null ? "" : text.trim();
     Set<String> seenLines = new HashSet<>();
-    StringBuilder joined = new StringBuilder();
+    List<String> pages = new ArrayList<>();
+    int lastStep = 0, numberedPages = 0;
     // 同一页备鱼与下锅的鱼名识别不一致时，仅采信标题、正文共同确认的鱼名。
     Matcher fish = Pattern.compile("[鱽-鳤]鱼").matcher(title == null ? "" : title);
     String main = fish.find() ? fish.group() : "";
     boolean checkFish = !main.isEmpty() && bodyTrim.contains(main) && !fish.find();
     for (String page : new LinkedHashSet<>(photos)) {
       if (page == null || page.trim().isEmpty() || page.trim().equals(bodyTrim)) continue;
-      if (multiple(page)) { if (joined.length() > 0) continue; return result; }
+      if (multiple(page)) { if (!pages.isEmpty()) continue; return result; }
       if (checkFish) {
         Matcher pair = Pattern.compile("(?m)^([鱽-鳤]鱼)(?:处理干净|洗净)[\\s\\S]*?下([鱽-鳤]鱼)(?=中?[中大小]火|入锅|，)").matcher(page);
         if (pair.find() && !pair.group(1).equals(pair.group(2))
@@ -854,16 +855,43 @@ final class Import {
       }
       StringBuilder pageBuf = new StringBuilder();
       boolean useful = false;
+      int pageStep = 0;
       for (String line : lines) {
         boolean heading = FOOD.matcher(line).matches() || METHOD.matcher(line).matches() || TIP.matcher(line).matches();
         String key = normKey(line);
         if (!heading && key.length() >= 4 && !seenLines.add(key)) continue;
         if (hasAction(line) || heading || AMOUNT.matcher(line).matches()) useful = true;
+        Matcher step = STEP.matcher(line);
+        if (!heading && step.matches()) pageStep = stepNumber(step);
         pageBuf.append(line).append('\n');
       }
-      if (!useful && (joined.length() > 0 || !FOOD.matcher(first).matches())) continue;
-      joined.append(pageBuf);
+      if (!useful) continue;
+      pages.add(pageBuf.toString());
+      if (pageStep > 0) {
+        lastStep = pageStep;
+        numberedPages = pages.size();
+      }
     }
+    // 只给最后一张编号图之后的动作图续号，编号之间的跨图续句仍按原文处理。
+    for (int i = numberedPages; lastStep > 0 && i < pages.size(); i++) {
+      String page = pages.get(i);
+      StringBuilder caption = new StringBuilder();
+      int end = 0;
+      for (String line : page.split("\n")) {
+        if (FOOD.matcher(line).matches() || METHOD.matcher(line).matches() || INLINE_METHOD.matcher(line).matches()
+            || TIP.matcher(line).matches() || END.matcher(line).matches() || EMOJI_LINE.matcher(line).matches()) break;
+        end += line.length() + 1;
+        if (hanCount(line) == 0 && !line.matches("(?i)[0-9./~～-]+\\s*(?:kg|g|ml|l|min|h|s|℃|%)?[，。、]?")
+            && !line.matches("[）)。，；]+")) continue;
+        caption.append(line);
+      }
+      if (hasAction(caption.toString())) {
+        pages.set(i, (++lastStep) + "、" + caption + "\n" + page.substring(end));
+      }
+      if (end < page.length()) break; // 进入食材、技巧等新章节后不再续号。
+    }
+    StringBuilder joined = new StringBuilder();
+    for (String page : pages) joined.append(page);
     return joined.length() == 0 ? result : organize(joined.toString());
   }
 

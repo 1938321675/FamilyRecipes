@@ -294,14 +294,22 @@ final class LocalOcr implements AutoCloseable {
     if (h < 300) return "";
     long nonLight = 0;
     for (int y = 0; y < h; y++) nonLight += dark[y];
-    if (nonLight < (long) w * h * 45 / 100) return "";
+    if (nonLight < (long) w * h * 15 / 100) return "";
+    boolean photo = nonLight >= (long) w * h * 45 / 100;
     Arrays.fill(ink, (byte) 0);
-    int rLim = Math.max(4, w / 180), min = Math.max(12, w / 54), mid = w / 2;
+    // 同一次扫描保留拼图原半径的笔画，另统计大字字幕的宽笔画。
+    int small = Math.max(4, w / 180), rLim = Math.max(5, w / 85), min = Math.max(12, w / 54), mid = w / 2;
+    int[] captions = new int[h];
     int gapHalf = Math.max(8, w / 60), minBand = Math.max(10, w / 90), rowGap = Math.max(24, w / 20);
     int[] row = new int[w], countL = new int[h], countR = new int[h], countM = new int[h];
     for (int y = 0; y < h; y++) {
+      if (!photo) {
+        int black = 0;
+        for (int x = mid; x < w; x++) if ((gray[y * w + x] & 255) < 85) black++;
+        if (black < w / 40) continue;
+      }
       page.getPixels(row, 0, w, 0, y, w, 1);
-      for (int x = 0, base = y * w; x < w; x++) {
+      for (int x = photo ? 0 : mid, base = y * w; x < w; x++) {
         int p = row[x], r = Color.red(p), g = Color.green(p), b = Color.blue(p);
         int lo = Math.min(r, Math.min(g, b)), hi = Math.max(r, Math.max(g, b));
         if (lo < 190 || hi - lo > 40) continue;
@@ -313,9 +321,12 @@ final class LocalOcr implements AutoCloseable {
           if (!hu && d <= limU && (gray[base + x - w * d] & 255) < 85) hu = true;
           if (!hd && d <= limD && (gray[base + x + w * d] & 255) < 85) hd = true;
           if ((hl && hr) || (hu && hd)) {
-            ink[base + x] = 1;
-            if (x < mid) countL[y]++; else countR[y]++;
-            if (x >= mid - gapHalf && x < mid + gapHalf) countM[y]++;
+            captions[y]++;
+            ink[base + x] = (byte) (d <= small ? 1 : 2);
+            if (d <= small) {
+              if (x < mid) countL[y]++; else countR[y]++;
+              if (x >= mid - gapHalf && x < mid + gapHalf) countM[y]++;
+            }
             break;
           }
         }
@@ -334,8 +345,8 @@ final class LocalOcr implements AutoCloseable {
       }
       if (Math.min(leftRows, rightRows) >= minBand) {
         if (midInk < (last - start + 1) * w / 300) {
-          String a = whiteCell(page, ink, w, h, start, last, 0, mid, countL, min, false);
-          String b = whiteCell(page, ink, w, h, start, last, mid, w, countR, min, false);
+          String a = whiteCell(page, ink, w, h, start, last, 0, mid, countL, min, false, false);
+          String b = whiteCell(page, ink, w, h, start, last, mid, w, countR, min, false, false);
           if (!a.isEmpty() || !b.isEmpty()) {
             pairBands++;
             if (!a.isEmpty()) { steps++; result.append(a).append('\n'); }
@@ -344,17 +355,18 @@ final class LocalOcr implements AutoCloseable {
         } else {
           int[] both = new int[last - start + 1];
           for (int yy = start; yy <= last; yy++) both[yy - start] = countL[yy] + countR[yy];
-          String full = whiteCell(page, ink, w, h, start, last, 0, w, both, min, true);
+          String full = whiteCell(page, ink, w, h, start, last, 0, w, both, min, true, false);
           if (!full.isEmpty()) { steps++; result.append(full).append('\n'); }
         }
       }
       start = -1;
     }
-    return (pairBands < 1 || steps < (pairBands >= 2 ? 2 : 3)) ? "" : result.toString().trim();
+    if (pairBands >= 1 && steps >= (pairBands >= 2 ? 2 : 3)) return result.toString().trim();
+    return whiteCell(page, ink, w, h, 0, h - 1, photo ? 0 : mid, w, captions, Math.max(12, w / 45), true, true);
   }
 
   private String whiteCell(Bitmap page, byte[] ink, int w, int h, int start, int last,
-      int from, int to, int[] counts, int min, boolean cross) {
+      int from, int to, int[] counts, int min, boolean cross, boolean caption) {
     List<int[]> lines = new ArrayList<>();
     int base = cross ? start : 0;
     for (int y = start; y <= last; y++) {
@@ -362,8 +374,11 @@ final class LocalOcr implements AutoCloseable {
       int first = y, end = y;
       while (y < last && counts[y + 1 - base] >= min) end = ++y;
       int lh = end - first + 1;
-      if (lh >= Math.max(14, w / 72) && lh <= w / 12) lines.add(new int[] {first, end});
+      if (caption && (lh < Math.max(18, w / 28) || (from == 0 && first > h / 3 && end < h * 2 / 3))) continue;
+      if (lh >= Math.max(14, w / 72) && lh <= w / (caption ? 9 : 12)) lines.add(new int[] {first, end});
     }
+    if (caption && (lines.size() > 10 || (from > 0 && lines.size() < 2))) return "";
+    int previous = -1, recognized = 0;
     StringBuilder step = new StringBuilder();
     for (int i = 0; i < lines.size(); i++) {
       int[] ln = lines.get(i);
@@ -371,23 +386,35 @@ final class LocalOcr implements AutoCloseable {
       int left = from, right = from, begin = from, prev = -w;
       for (int x = from; x < to; x++) {
         int n = 0;
-        for (int yy = first; yy <= end; yy++) n += ink[yy * w + x];
+        for (int yy = first; yy <= end; yy++) {
+          byte stroke = ink[yy * w + x];
+          if (stroke == 1 || (caption && stroke == 2)) n++;
+        }
         if (n < 3) continue;
         if (x - prev > gap) begin = x;
         prev = x;
         if (x + 1 - begin > right - left) { left = begin; right = x + 1; }
       }
+      if (caption && from == 0 && recognized == 0 && right - left < w / 2) continue;
       if (right - left < (cross ? w * 20 / 100 : 2 * lh)) continue;
       int minY = i == 0 ? 0 : (lines.get(i - 1)[1] + first + 1) / 2;
       int maxY = i + 1 == lines.size() ? h - 1 : (end + lines.get(i + 1)[0]) / 2;
       int y0 = Math.max(minY, first - Math.max(3, lh / 7)), y1 = Math.min(maxY, end + Math.max(3, lh / 7));
-      int x0 = Math.max(from, left - 6), x1 = Math.min(to, right + 6);
+      int margin = caption ? Math.max(6, lh / 4) : 6;
+      int x0 = Math.max(from, left - margin), x1 = Math.min(to, right + margin);
       int bw = x1 - x0, bh = y1 - y0 + 1;
       if (bw < 2 || bh < 2 || (long) bw * bh > 200_000) continue;
       int[] rgb = new int[bw * bh];
       page.getPixels(rgb, 0, bw, x0, y0, bw, bh);
       byte[] keep = whiteKeep(rgb, bw, bh, lh);
-      double shear = estimateShear(keep, bw, bh, 1.02);
+      // 反白标题的字间空洞、食材高光也可能形成投影，要求去噪后仍有足够的笔画。
+      if (caption) {
+        int strokes = 0;
+        for (byte v : keep) strokes += v;
+        int area = (right - left) * lh;
+        if (strokes < area / 10 || strokes > area / 2) continue;
+      }
+      double shear = caption ? 0 : estimateShear(keep, bw, bh, 1.02);
       int extra = (int) Math.ceil(Math.abs(shear) * bh * 0.5) + 4, srcW = bw + 2 * extra;
       float[] src = new float[srcW * bh];
       Arrays.fill(src, 255f);
@@ -401,6 +428,11 @@ final class LocalOcr implements AutoCloseable {
         }
       }
       double scale = Math.max(1.0, Math.min(2.2, 36.0 / bh));
+      if (caption) {
+        // 按笔画实际高度归一化：右栏小字、照片特大字和常规字幕。
+        double target = from > 0 ? 38 : lh > w / 11 ? 32 : 44;
+        scale = Math.min(2.2, target / lh);
+      }
       int pad = 20, outW = Math.max(1, (int) Math.round(bw * scale)), outH = Math.max(1, (int) Math.round(bh * scale));
       int stride = outW + pad * 2, th = outH + pad * 2;
       byte[] img = new byte[stride * th];
@@ -424,10 +456,17 @@ final class LocalOcr implements AutoCloseable {
       if (line.isEmpty()) line = block(img, stride, th, TessBaseAPI.PageSegMode.PSM_RAW_LINE, 45);
       if (hanCount(line) < 2) continue;
       line = line.replaceFirst("^“(?=用)", "").replaceAll("(?<=[一-龥])[.\\\\](?=[一-龥])", "、");
-      if (step.length() > 0 && "，、。；：".indexOf(step.charAt(step.length() - 1)) < 0) step.append('，');
+      if (caption) {
+        if (previous >= 0 && (first - previous > lh || line.matches("^\\d+[、.．].*"))) step.append('\n');
+        previous = end;
+        recognized++;
+        line = line.replaceAll("\\s+", "");
+      } else if (step.length() > 0 && "，、。；：".indexOf(step.charAt(step.length() - 1)) < 0) step.append('，');
       step.append(line);
     }
-    return step.toString();
+    String text = step.toString();
+    if (caption && (hanCount(text) < 5 || (from > 0 && recognized < 2))) return "";
+    return text;
   }
 
   private static byte[] whiteKeep(int[] rgb, int bw, int bh, int lh) {
