@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 80,
-    "versionName": "0.10.7",
+    "versionCode": 81,
+    "versionName": "0.10.8",
     "date": "2027-01-01",
-    "notes": "修复首页菜谱列表与分类栏滚动越界遮挡问题，优化无图菜谱占位卡片显示效果。",
-    "size": 10894861,
-    "sha256": "57c9577148326b01cb703882317a1f06e1866cbea908fe78b9a5c247a52311a8",
+    "notes": "修复菜谱详情页人数调节条挤占食材标题导致出现大段空白的问题，优化首页配一桌与顶部胶囊按钮的文字垂直居中对齐。",
+    "size": 10894862,
+    "sha256": "aeb5e53a1cb02bf3fc83565bcd9a548e11161f40a52c896ee5ba8dd76ad58de6",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.7/FamilyRecipes-0.10.7.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.8/FamilyRecipes-0.10.8.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 80,
+      "versionName": "0.10.7",
+      "date": "2027-01-01",
+      "notes": "修复首页菜谱列表与分类栏滚动越界遮挡问题，优化无图菜谱占位卡片显示效果。",
+      "size": 10894861,
+      "sha256": "57c9577148326b01cb703882317a1f06e1866cbea908fe78b9a5c247a52311a8",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.7/FamilyRecipes-0.10.7.apk"
+      ]
+    },
     {
       "versionCode": 79,
       "versionName": "0.10.6",
