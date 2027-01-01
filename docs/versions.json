@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 81,
-    "versionName": "0.10.8",
+    "versionCode": 82,
+    "versionName": "0.10.9",
     "date": "2027-01-01",
-    "notes": "修复菜谱详情页人数调节条挤占食材标题导致出现大段空白的问题，优化首页配一桌与顶部胶囊按钮的文字垂直居中对齐。",
-    "size": 10894862,
-    "sha256": "aeb5e53a1cb02bf3fc83565bcd9a548e11161f40a52c896ee5ba8dd76ad58de6",
+    "notes": "为250道内置菜谱配齐离线成品示意图，支持列表、详情与灵感展示及点击放大，优先展示个人实拍照片。",
+    "size": 26166270,
+    "sha256": "601c363f80e6f6b7c126943e96532aba1e10e4dce4108932d3cb26e6095be350",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.8/FamilyRecipes-0.10.8.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.9/FamilyRecipes-0.10.9.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 81,
+      "versionName": "0.10.8",
+      "date": "2027-01-01",
+      "notes": "修复菜谱详情页人数调节条挤占食材标题导致出现大段空白的问题，优化首页配一桌与顶部胶囊按钮的文字垂直居中对齐。",
+      "size": 10894862,
+      "sha256": "aeb5e53a1cb02bf3fc83565bcd9a548e11161f40a52c896ee5ba8dd76ad58de6",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.8/FamilyRecipes-0.10.8.apk"
+      ]
+    },
     {
       "versionCode": 80,
       "versionName": "0.10.7",
