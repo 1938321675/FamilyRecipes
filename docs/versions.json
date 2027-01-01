@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 85,
-    "versionName": "0.10.12",
+    "versionCode": 86,
+    "versionName": "0.10.13",
     "date": "2027-01-01",
-    "notes": "修复做菜助手完成页底部多个操作按钮贴在一起缺少间距的问题。",
+    "notes": "优化设置界面布局：按功能重新分组并统一卡片分隔线，将外观主题与界面立体感收拢至独立二级页，使用模式改用轻量分段切换，整体更清爽易用。",
     "size": 26166271,
-    "sha256": "cf519b09815a8b7a2cffbfec9b3ad03b70c3aacd7c275ac5eaa5fbcb0bb7abd5",
+    "sha256": "c9eb32afafadbfc8dbd8974c3e0dddc501bcfcaf60d7b8ca4fc67c44d4cab25f",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.12/FamilyRecipes-0.10.12.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.13/FamilyRecipes-0.10.13.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 85,
+      "versionName": "0.10.12",
+      "date": "2027-01-01",
+      "notes": "修复做菜助手完成页底部多个操作按钮贴在一起缺少间距的问题。",
+      "size": 26166271,
+      "sha256": "cf519b09815a8b7a2cffbfec9b3ad03b70c3aacd7c275ac5eaa5fbcb0bb7abd5",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.12/FamilyRecipes-0.10.12.apk"
+      ]
+    },
     {
       "versionCode": 84,
       "versionName": "0.10.11",
