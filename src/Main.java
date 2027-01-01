@@ -7400,6 +7400,40 @@ public class Main extends Activity {
     refresh.run();
   }
 
+  private void confirmClearMenu(int scope, Runnable refresh) {
+    boolean all = scope == MEAL_ALL;
+    String title = all ? "清空今日菜单？" : "清空" + mealName(scope) + "菜单？";
+    String msg = all ? "将移除午晚餐已选菜品和手动补充的食材，菜谱会保留。"
+        : "将移除" + mealName(scope) + "已选菜品和手动补充的食材，另一餐的菜单、进度和菜谱会保留。";
+    theme.dialog(this).setTitle(title).setMessage(msg)
+        .setNegativeButton("取消", null)
+        .setPositiveButton("清空", (d, w) -> { if (all) clearPlan(refresh); else clearMealPlan(scope, refresh); })
+        .show();
+  }
+
+  // 与 UiKit.drawing 同一 24 单位圆头描边风格，仅本页使用不扩展公共图标表。
+  private View trashIcon(int color) {
+    return new View(this) {
+      final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+      final Path path = new Path();
+      protected void onDraw(Canvas canvas) {
+        int s = Math.min(getWidth(), getHeight());
+        canvas.translate((getWidth() - s) / 2f, (getHeight() - s) / 2f); canvas.scale(s / 24f, s / 24f);
+        pen.setStyle(Paint.Style.STROKE); pen.setStrokeCap(Paint.Cap.ROUND);
+        pen.setStrokeJoin(Paint.Join.ROUND); pen.setStrokeWidth(1.85f); pen.setColor(color);
+        path.reset();
+        path.moveTo(9.2f, 7f); path.lineTo(9.2f, 4.8f); path.quadTo(9.2f, 4f, 10.2f, 4f);
+        path.lineTo(13.8f, 4f); path.quadTo(14.8f, 4f, 14.8f, 4.8f); path.lineTo(14.8f, 7f);
+        path.moveTo(6.5f, 7f); path.lineTo(7.3f, 19f); path.quadTo(7.5f, 20.5f, 9f, 20.5f);
+        path.lineTo(15f, 20.5f); path.quadTo(16.5f, 20.5f, 16.7f, 19f); path.lineTo(17.5f, 7f);
+        canvas.drawLine(4.5f, 7f, 19.5f, 7f, pen);
+        canvas.drawLine(10.3f, 11f, 10.5f, 16.8f, pen);
+        canvas.drawLine(13.7f, 11f, 13.5f, 16.8f, pen);
+        canvas.drawPath(path, pen);
+      }
+    };
+  }
+
   // 旧菜单在用户明确选择沿用或清空前，不能因勾选新菜自动改成今天。
   private boolean reviewOldPlan() {
     if (!simple || todayKey().equals(buyPrefs().getString("date", ""))) return false;
@@ -7790,6 +7824,22 @@ public class Main extends Activity {
           .setNegativeButton("取消", null).show();
     });
     repick.setTextSize(Theme.META_SP); repick.setMinHeight(dp(38)); pad(repick, 11, 6);
+    gap(list, 16);
+    LinearLayout clearWrap = box(list, true);
+    clearWrap.setGravity(Gravity.CENTER);
+    String clearText = scope == MEAL_ALL ? "清空今日菜单" : "清空" + mealName(scope) + "菜单";
+    LinearLayout clearBtn = box(null, true);
+    clearBtn.setGravity(Gravity.CENTER);
+    clearBtn.setMinimumHeight(dp(36));
+    pad(clearBtn, 14, 6);
+    clearBtn.setBackground(theme.ripple(Color.TRANSPARENT, dp(10), 0, 0));
+    clearBtn.addView(trashIcon(theme.muted), dp(14), dp(14));
+    clearBtn.addView(new Space(this), dp(5), 1);
+    label(clearBtn, clearText, 12, theme.muted);
+    clearBtn.setContentDescription(clearText);
+    clearBtn.setOnClickListener(v -> confirmClearMenu(scope, () -> today(prev, scope)));
+    clearWrap.addView(clearBtn, -2, -2);
+    gap(list, 8);
     LinearLayout buttons = box(page, true);
     pad(buttons, 0, 6);
     LinearLayout buy = box(buttons, true);
@@ -7868,15 +7918,9 @@ public class Main extends Activity {
             savePlan();
             today(prev, menuScope);
           } else if (act.equals("清空" + mealName(meal))) {
-            theme.dialog(this).setTitle("清空" + mealName(meal) + "？")
-                .setMessage("另一餐的菜单和进度会保留。")
-                .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) ->
-                    clearMealPlan(meal, () -> today(prev, menuScope))).show();
+            confirmClearMenu(meal, () -> today(prev, menuScope));
           } else {
-            theme.dialog(this).setTitle("清空今天的选择？")
-                .setMessage("将移除午晚餐全部菜品，菜谱会保留。")
-                .setNegativeButton("取消", null).setPositiveButton("清空", (d, w) ->
-                    clearPlan(() -> today(prev, menuScope))).show();
+            confirmClearMenu(MEAL_ALL, () -> today(prev, menuScope));
           }
         }).show();
       };
