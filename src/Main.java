@@ -659,7 +659,7 @@ public class Main extends Activity {
     HorizontalScrollView scroll = new HorizontalScrollView(this);
     scroll.setHorizontalScrollBarEnabled(false);
     scroll.setHorizontalFadingEdgeEnabled(true); scroll.setFadingEdgeLength(dp(18));
-    noClip(scroll);
+    scroll.setClipToPadding(false);
     parent.addView(scroll, -1, -2);
     LinearLayout row = box(null, true);
     noClip(row);
@@ -909,7 +909,7 @@ public class Main extends Activity {
     ListView listView = new ListView(this);
     listView.setDivider(null); listView.setDividerHeight(0); listView.setSelector(android.R.color.transparent);
     listView.setVerticalScrollBarEnabled(false); listView.setClipToPadding(false);
-    noClip(listHost); noClip(listView); noClip(heroWrap); listView.setPadding(dp(2), dp(3), dp(2), dp(18));
+    noClip(heroWrap); listView.setPadding(dp(4), dp(4), dp(4), dp(18));
     listView.addHeaderView(heroWrap, null, false);
     ScrollView emptyScroll = new ScrollView(this); LinearLayout emptyBox = box(null, false); emptyScroll.addView(emptyBox);
     listHost.addView(listView, -1, -1); listHost.addView(emptyScroll, -1, -1);
@@ -1311,7 +1311,7 @@ public class Main extends Activity {
 
   private final class CardHolder {
     final LinearLayout tile; final FrameLayout heart, pick;
-    final ImageView img; final TextView pill, title, meta;
+    final ImageView img; final View scrim; final TextView pill, title, meta;
     CardHolder(LinearLayout parent, int imgHeight) {
       tile = box(parent, false); grow(tile);
       applySoftCard(tile, 15, 4); tile.setClipToOutline(true);
@@ -1322,7 +1322,7 @@ public class Main extends Activity {
       frame.addView(drawing(3, theme.placeholderIcon), new FrameLayout.LayoutParams(psz, psz, Gravity.CENTER));
       img = new ImageView(Main.this); img.setScaleType(ImageView.ScaleType.CENTER_CROP);
       frame.addView(img, -1, -1);
-      View scrim = new View(Main.this);
+      scrim = new View(Main.this);
       scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
           new int[] {0x00000000, theme.dark ? 0x9E000000 : 0x7A1E140D}));
       frame.addView(scrim, new FrameLayout.LayoutParams(-1, dp(Math.max(40, imgHeight * 2 / 5)), Gravity.BOTTOM));
@@ -1385,7 +1385,9 @@ public class Main extends Activity {
     private void bindCard(CardHolder h, HomeCard c) {
       if (c == null) { h.tile.setVisibility(View.INVISIBLE); h.img.setTag(null); h.img.setImageBitmap(null); h.tile.setOnClickListener(null); return; }
       h.tile.setVisibility(View.VISIBLE);
-      if (c.coverIdx >= 0 && c.coverIdx < c.r.images.size()) bindThumb(h.img, c.r, c.coverIdx);
+      boolean hasPhoto = c.coverIdx >= 0 && c.coverIdx < c.r.images.size();
+      h.scrim.setVisibility(hasPhoto ? View.VISIBLE : View.GONE);
+      if (hasPhoto) bindThumb(h.img, c.r, c.coverIdx);
       else { h.img.setTag(null); h.img.setImageBitmap(null); }
       if (theme.framedCard) { h.pill.setVisibility(View.VISIBLE); h.pill.setText(c.pillText); }
       renderHeart(h.heart, c.tip ? c.r.star : c.r.starred(c.dish));
