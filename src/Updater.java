@@ -145,7 +145,7 @@ final class Updater {
     Thread t = new Thread(() -> {
       Info info = null; int local = 0; Exception err = null;
       try {
-        info = fetchManifest(silent, cancelled); local = localCode();
+        local = localCode(); info = fetchManifest(silent, local, cancelled);
       } catch (Exception e) {
         err = e;
       } finally {
@@ -352,8 +352,9 @@ final class Updater {
     } catch (Exception e) { return ""; }
   }
 
-  private Info fetchManifest(boolean silent, AtomicBoolean cancel) throws Exception {
+  private Info fetchManifest(boolean silent, int local, AtomicBoolean cancel) throws Exception {
     Exception last = null;
+    Info best = null; boolean sawNull = false;
     for (String url : MANIFEST_URLS) {
       if (isCancelled(cancel)) throw new InterruptedIOException("已取消");
       if (silent && !resumed) break;
@@ -363,20 +364,27 @@ final class Updater {
         JSONObject root = new JSONObject(new String(Import.read(c.getInputStream(), MAX_MANIFEST), "UTF-8"));
         if (isCancelled(cancel)) throw new InterruptedIOException("已取消");
         JSONObject j = root.optJSONObject("latest");
-        if (j == null) { if (root.has("latest") && root.isNull("latest")) return null; throw new IOException("版本清单格式无效"); }
+        if (j == null) {
+          if (root.has("latest") && root.isNull("latest")) { sawNull = true; continue; }
+          throw new IOException("版本清单格式无效");
+        }
         int code = j.getInt("versionCode"); String name = j.optString("versionName", "").trim();
         String sha = j.getString("sha256").trim().toLowerCase(Locale.ROOT);
         if (code <= 0 || !sha.matches("[0-9a-f]{64}")) throw new IOException("版本清单格式无效");
         JSONArray a = j.getJSONArray("urls"); List<String> urls = new ArrayList<>();
         for (int i = 0; i < a.length(); i++) { String u = a.optString(i, "").trim(); if (!u.isEmpty()) urls.add(u); }
         if (urls.isEmpty()) throw new IOException("版本清单缺少下载地址");
-        return new Info(code, name.isEmpty() ? String.valueOf(code) : name, j.optString("date", "").trim(),
+        Info info = new Info(code, name.isEmpty() ? String.valueOf(code) : name, j.optString("date", "").trim(),
             j.optString("notes", "").trim(), j.optLong("size", 0L), sha, urls);
+        if (best == null || info.code > best.code) best = info;
+        if (best.code > local) return best;
       } catch (Exception e) {
         last = e;
         if (isCancelled(cancel)) throw e;
       } finally { if (activeConn == c) activeConn = null; if (c != null) c.disconnect(); }
     }
+    if (best != null) return best;
+    if (sawNull) return null;
     throw last != null ? last : new IOException("无法获取版本信息");
   }
 
@@ -391,6 +399,7 @@ final class Updater {
       activeConn = c;
       if (isCancelled(cancel)) { c.disconnect(); activeConn = null; throw new InterruptedIOException("已取消"); }
       c.setConnectTimeout(8000); c.setReadTimeout(15000); c.setUseCaches(false);
+      c.setRequestProperty("Cache-Control", "no-cache");
       c.setInstanceFollowRedirects(false); c.setRequestProperty("User-Agent", "FamilyRecipes/1.0 (Android)");
       int code = c.getResponseCode();
       if (isCancelled(cancel)) { c.disconnect(); activeConn = null; throw new InterruptedIOException("已取消"); }

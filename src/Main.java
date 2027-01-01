@@ -65,7 +65,7 @@ public class Main extends Activity {
   LinearLayout page;
   Runnable back;
   String query = "", homeType = "全部", homeTag = "", homeTipType = "全部", homeSource = "全部来源";
-  int homeSort, heroIndex, importMode;
+  int homeSort, heroIndex, importMode, homeScrollPos, homeScrollTop;
   boolean favorites, busy, homeTips, homeFridge;
   volatile boolean simple;
   TextView todayBadge;
@@ -816,7 +816,7 @@ public class Main extends Activity {
         item.setOnClickListener(v -> {
           if (homeTips == isTipsTab) return;
           v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-          homeTips = isTipsTab; homeTag = ""; home();
+          homeTips = isTipsTab; homeTag = ""; homeScrollPos = homeScrollTop = 0; home();
         });
       }
     }
@@ -836,7 +836,7 @@ public class Main extends Activity {
     FrameLayout searchIcon = !simple && guide == null ? homeIcon(head, 4, theme.ink, 19, "搜索", true, () -> {}) : null;
     View searchDot = searchIcon != null && searchIcon.getChildCount() > 1 ? searchIcon.getChildAt(1) : null;
     if (searchIcon != null) searchIcon.setVisibility(View.GONE);
-    View favorite = homeIcon(head, favorites ? 6 : 5, favorites ? theme.warm : theme.ink, 21, favorites ? "查看全部" : "只看收藏", false, () -> { favorites = !favorites; home(); });
+    View favorite = homeIcon(head, favorites ? 6 : 5, favorites ? theme.warm : theme.ink, 21, favorites ? "查看全部" : "只看收藏", false, () -> { favorites = !favorites; homeScrollPos = homeScrollTop = 0; home(); });
     View add = homeIcon(head, 9, theme.accent, 22, tips ? "导入做饭技巧" : "导入菜谱", false, this::addPage);
     View settingsBox = homeIcon(head, 12, theme.ink, 21, "设置", needBackupRemind(), this::settingsPage);
     LinearLayout canopy = (LinearLayout) head.getParent();
@@ -895,6 +895,7 @@ public class Main extends Activity {
         favorites = false;
         homeType = "全部"; homeSource = "全部来源";
         query = "";
+        homeScrollPos = homeScrollTop = 0;
         home();
       });
       View srcSep = new View(this);
@@ -993,6 +994,8 @@ public class Main extends Activity {
     }
     HomeAdapter adapter = new HomeAdapter(count, heroWrap, listView, emptyScroll, emptyBox);
     listView.setAdapter(adapter);
+    final int restorePos = homeScrollPos, restoreTop = homeScrollTop;
+    final boolean[] scrollReady = {false};
     final boolean[] searchShown = {false};
     Runnable syncSearchIcon = () -> {
       if (searchIcon == null) return;
@@ -1003,6 +1006,7 @@ public class Main extends Activity {
     Runnable rebuildOnly = adapter::rebuild;
     Runnable refresh = () -> {
       if (!simple && search.hasFocus()) search.clearFocus();
+      homeScrollPos = homeScrollTop = 0;
       adapter.rebuild();
       listView.setSelection(0);
       syncSearchIcon.run();
@@ -1010,6 +1014,7 @@ public class Main extends Activity {
     if (searchIcon != null) {
       searchIcon.setOnClickListener(v -> {
         v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        homeScrollPos = homeScrollTop = 0;
         listView.setSelection(0);
         search.post(() -> {
           search.requestFocus();
@@ -1018,15 +1023,24 @@ public class Main extends Activity {
           if (imm != null) imm.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
         });
       });
-      listView.setOnScrollListener(new AbsListView.OnScrollListener() {
-        @Override public void onScrollStateChanged(AbsListView view, int scrollState) {}
-        @Override public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
+      syncSearchIcon.run();
+    }
+    listView.setOnScrollListener(new AbsListView.OnScrollListener() {
+      @Override public void onScrollStateChanged(AbsListView view, int scrollState) {
+        if (scrollState != SCROLL_STATE_IDLE) scrollReady[0] = true;
+      }
+      @Override public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
+        if (scrollReady[0] && totalItemCount > 0) {
+          View first = view.getChildAt(0);
+          homeScrollPos = firstVisibleItem;
+          homeScrollTop = first == null ? 0 : first.getTop() - view.getPaddingTop();
+        }
+        if (searchIcon != null) {
           boolean show = firstVisibleItem > 0;
           if (searchShown[0] != show) { searchShown[0] = show; syncSearchIcon.run(); }
         }
-      });
-      syncSearchIcon.run();
-    }
+      }
+    });
     if (!homeTips) {
       final LinearLayout mealHost = mealWrap;
       final TextView mealBtn = mealPill;
@@ -1099,9 +1113,20 @@ public class Main extends Activity {
     }
     homeReloadUi = () -> { if (homeMealRefresh != null) homeMealRefresh.run(); if (count != null) selectedBar(count, false); if (syncFilters != null) syncFilters.run(); syncSource.run(); syncSearchIcon.run(); rebuildOnly.run(); };
     page.addView(listHost, new LinearLayout.LayoutParams(-1, 0, 1));
-    refresh.run();
+    adapter.rebuild();
+    int itemCount = listView.getCount();
+    if ((restorePos > 0 || restoreTop != 0) && itemCount > 0) {
+      int clamped = Math.min(restorePos, itemCount - 1);
+      listView.setSelectionFromTop(clamped, restoreTop);
+      if (searchIcon != null) { searchShown[0] = clamped > 0; syncSearchIcon.run(); }
+    } else {
+      listView.setSelection(0);
+      if (searchIcon != null) syncSearchIcon.run();
+    }
+    listView.post(() -> scrollReady[0] = true);
     // 标准模式搜索框位于 ListView Header 内，输入时不可调用 setSelection(0) 以免丢焦点收起键盘
-    Runnable searchRefresh = simple ? () -> { adapter.rebuild(); listView.setSelection(0); } : rebuildOnly;
+    Runnable searchRefresh = simple ? () -> { homeScrollPos = homeScrollTop = 0; adapter.rebuild(); listView.setSelection(0); }
+        : () -> { homeScrollPos = homeScrollTop = 0; rebuildOnly.run(); };
     final Runnable[] pendingSearch = new Runnable[1];
     search.addTextChangedListener(
         new TextWatcher() {
@@ -1386,12 +1411,16 @@ public class Main extends Activity {
     }
     TextView badge = label(hero, "✦ 灵感", 11, theme.accent);
     badge.setTypeface(Typeface.DEFAULT_BOLD); badge.setSingleLine();
+    badge.setGravity(Gravity.CENTER);
+    badge.setLineSpacing(0, 1); badge.setIncludeFontPadding(false);
     badge.setBackground(theme.shape(Theme.withAlpha(theme.surface, theme.dark ? 0x30 : 0xB8), dp(8), 0, 0));
-    pad(badge, 6, 2);
+    pad(badge, 6, 4);
     hero.addView(new Space(this), dp(6), 1);
     TextView nameView = label(hero, r.name(), 13, theme.ink);
     nameView.setTypeface(Typeface.DEFAULT_BOLD);
     nameView.setSingleLine(); nameView.setEllipsize(TextUtils.TruncateAt.END);
+    nameView.setGravity(Gravity.CENTER_VERTICAL);
+    nameView.setLineSpacing(0, 1); nameView.setIncludeFontPadding(false);
     grow(nameView);
     hero.addView(new Space(this), dp(6), 1);
     FrameLayout swap = new FrameLayout(this);
@@ -1648,6 +1677,7 @@ public class Main extends Activity {
         if (fridgeEmpty) { gap(emptyBox, 6); action(emptyBox, "管理冰箱食材", true, () -> fridgeDialog(Main.this::home)); }
         if (!simple && total > 0) action(emptyBox, "清除筛选", false, () -> {
           query = ""; favorites = false; homeTag = ""; homeFridge = false;
+          homeScrollPos = homeScrollTop = 0;
           if (homeTips) homeTipType = "全部"; else { homeType = "全部"; homeSource = "全部来源"; homeSort = 0; }
           home();
         });
@@ -5906,7 +5936,7 @@ public class Main extends Activity {
         homeTips = favorites = homeFridge = false;
         homeTag = query = "";
         homeType = homeTipType = "全部"; homeSource = "全部来源";
-        homeSort = 0;
+        homeSort = 0; homeScrollPos = homeScrollTop = 0;
         settingsPage();
       });
       choice.setSelected(simple == basic);
