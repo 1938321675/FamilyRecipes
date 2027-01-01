@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 83,
-    "versionName": "0.10.10",
+    "versionCode": 84,
+    "versionName": "0.10.11",
     "date": "2027-01-01",
-    "notes": "优化首页顶部空间布局（简洁模式合并餐次与来源入口、标准模式支持搜索与灵感区随列表滚走并保留顶栏快捷搜索），同时为内置菜谱补充清晰的分阶段步骤展示。",
-    "size": 26166272,
-    "sha256": "799950f0d721f87fdea8b72cc33fb54e4e025f3bc8a0f48c26bc0e39cad85725",
+    "notes": "修复查看菜谱详情返回首页时跳回顶部的问题，修复检查更新在单源命中 CDN 缓存时未自动切换备用源的问题，并优化首页灵感条的文字垂直居中对齐。",
+    "size": 26166271,
+    "sha256": "e2339cd5435947c38e1909e4f97ec30bd68e0db2bd5a689ef3f8cc4e787d9471",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.10/FamilyRecipes-0.10.10.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.11/FamilyRecipes-0.10.11.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 83,
+      "versionName": "0.10.10",
+      "date": "2027-01-01",
+      "notes": "优化首页顶部空间布局（简洁模式合并餐次与来源入口、标准模式支持搜索与灵感区随列表滚走并保留顶栏快捷搜索），同时为内置菜谱补充清晰的分阶段步骤展示。",
+      "size": 26166272,
+      "sha256": "799950f0d721f87fdea8b72cc33fb54e4e025f3bc8a0f48c26bc0e39cad85725",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.10/FamilyRecipes-0.10.10.apk"
+      ]
+    },
     {
       "versionCode": 82,
       "versionName": "0.10.9",
