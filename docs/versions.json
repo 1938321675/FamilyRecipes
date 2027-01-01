@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 70,
-    "versionName": "0.9.40",
-    "date": "2026-12-31",
-    "notes": "优化简洁模式首页界面，统一顶栏图标、搜索、分类、双列菜谱卡片、底部已选缩略图栏与导航字号，界面更清爽耐看。",
+    "versionCode": 71,
+    "versionName": "0.9.41",
+    "date": "2027-01-01",
+    "notes": "优化首页分类栏窄屏排版，360dp 屏幕一排完整展示全部分类并新增边缘柔和渐隐；未选中分类去重底色更清爽，今日灵感「换一换」改为纯中文消除部分机型缺字留白。",
     "size": 10763648,
-    "sha256": "e7b20c885f9584f172c02fa0464ece0942b6dbcf94f356d6b94eefe871b890a2",
+    "sha256": "9a0942e47d70876a84a6345a2493fd42ebd8cfb4b0b8b74324d4ba956c7735fa",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.40/FamilyRecipes-0.9.40.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.41/FamilyRecipes-0.9.41.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 70,
+      "versionName": "0.9.40",
+      "date": "2026-12-31",
+      "notes": "优化简洁模式首页界面，统一顶栏图标、搜索、分类、双列菜谱卡片、底部已选缩略图栏与导航字号，界面更清爽耐看。",
+      "size": 10763648,
+      "sha256": "e7b20c885f9584f172c02fa0464ece0942b6dbcf94f356d6b94eefe871b890a2",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.9.40/FamilyRecipes-0.9.40.apk"
+      ]
+    },
     {
       "versionCode": 69,
       "versionName": "0.9.39",
