@@ -58,13 +58,19 @@ final class UiKit {
     return v;
   }
 
+  static final Object CANOPY_TAG = "edge_top_canopy";
+
   static TextView action(Theme theme, LinearLayout p, String s, boolean primary, Runnable r) {
     Context c = p.getContext();
     TextView v = label(p, s, 15, primary ? theme.onAccent : theme.accent);
     v.setGravity(Gravity.CENTER); v.setMinHeight(dp(c, 46)); pad(v, 12, 8);
-    if (c instanceof Main && ((Main) c).simple) { v.setTextSize(Theme.ACTION_SP); v.setMinHeight(dp(c, 50)); }
     v.setTypeface(Typeface.DEFAULT_BOLD);
-    v.setBackground(theme.ripple(primary ? theme.accent : theme.accentSoft, dp(c, 15), 0, 0));
+    if (primary) {
+      v.setBackground(theme.tactileRipple(theme.accent, dp(c, 15)));
+      theme.applyAccentShadow(v, dp(c, 2));
+    } else {
+      v.setBackground(theme.ripple(theme.accentSoft, dp(c, 15), theme.framedCard ? Theme.withAlpha(theme.accent, 0x26) : 0, theme.framedCard ? dp(c, 1) : 0));
+    }
     pressFeedback(v, 0.97f);
     v.setOnClickListener(x -> r.run());
     return v;
@@ -122,7 +128,13 @@ final class UiKit {
     Context c = v.getContext(); v.setSelected(on); v.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
     if (theme.pillTabs) {
       v.setTextColor(on ? theme.onAccent : theme.muted); v.setCompoundDrawables(null, null, null, null);
-      v.setBackground(theme.ripple(on ? theme.accent : (theme.dark ? theme.surface : theme.surfaceAlt), dp(c, 18), theme.dark && !on ? theme.border : 0, theme.dark && !on ? dp(c, 1) : 0));
+      if (on) {
+        v.setBackground(theme.tactileRipple(theme.accent, dp(c, 18)));
+        theme.applyAccentShadow(v, dp(c, 2));
+      } else {
+        v.setBackground(theme.ripple(theme.dark ? theme.surface : theme.surfaceAlt, dp(c, 18), theme.dark ? theme.border : 0, theme.dark ? dp(c, 1) : 0));
+        v.setElevation(0);
+      }
       return;
     }
     v.setBackground(null); v.setTextColor(on ? theme.accent : theme.ink);
@@ -140,7 +152,7 @@ final class UiKit {
       TextView b = label(row, type, theme.pillTabs ? 14 : 16, theme.ink); b.setGravity(Gravity.CENTER);
       if (theme.pillTabs) { pad(b, 13, 6); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.rightMargin = dp(c, 6); b.setLayoutParams(lp); }
       else { b.setMinWidth(dp(c, (c.getResources().getConfiguration().screenWidthDp - 22) / 6)); pad(b, 8, 10); }
-      if (c instanceof Main && ((Main) c).simple) { b.setTextSize(16); b.setMinHeight(dp(c, 48)); }
+      if (c instanceof Main && ((Main) c).simple) { b.setTextSize(14); b.setMinHeight(dp(c, 38)); }
       b.setOnClickListener(x -> { for (int i = 0; i < row.getChildCount(); i++) tabStyle(theme, (TextView) row.getChildAt(i), row.getChildAt(i) == x); change.accept(type); });
       tabStyle(theme, b, type.equals(selected));
       if (b.isSelected()) scroll.post(() -> scroll.scrollTo(b.getLeft() - scroll.getWidth() / 2, 0));
@@ -168,7 +180,7 @@ final class UiKit {
     LinearLayout card = box(c, row, false); grow(card); pad(card, 10, 10);
     int cardStroke = on ? dp(c, 2) : (cur.dark ? dp(c, 1) : 0);
     card.setBackground(cur.ripple(cur.surface, dp(c, 16), on ? cur.accent : cur.border, cardStroke));
-    card.setElevation(dp(c, on ? 3 : (cur.dark ? 1 : 2)));
+    cur.applyShadow(card, dp(c, on ? 3 : (cur.dark ? 1 : 2)));
     LinearLayout preview = box(c, card, false); preview.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(c, 74))); pad(preview, 8, 8);
     GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {t.bg, t.bgBottom});
     bg.setCornerRadius(dp(c, 9)); bg.setStroke(dp(c, 1), t.border); preview.setBackground(bg);
@@ -259,6 +271,12 @@ final class UiKit {
             }
             path.close(); break;
           case 13: path.moveTo(4, 20); path.lineTo(8.5f, 19); path.lineTo(19, 8.5f); path.lineTo(15.5f, 5); path.lineTo(5, 15.5f); path.close(); canvas.drawLine(13.5f, 7, 17, 10.5f, pen); canvas.drawLine(4, 21.5f, 20, 21.5f, pen); break;
+          case 14:
+            canvas.drawArc(4.5f, 4.5f, 19.5f, 19.5f, -150f, 125f, false, pen);
+            path.moveTo(19.2f, 5.3f); path.lineTo(18.8f, 8.8f); path.lineTo(15.4f, 8.4f);
+            canvas.drawArc(4.5f, 4.5f, 19.5f, 19.5f, 30f, 125f, false, pen);
+            path.moveTo(4.8f, 18.7f); path.lineTo(5.2f, 15.2f); path.lineTo(8.6f, 15.6f);
+            break;
         }
         canvas.drawPath(path, pen);
       }
@@ -282,7 +300,17 @@ final class UiKit {
   static void applyCachedInsets(ViewGroup host) {
     if (!(host.getTag() instanceof int[])) return;
     int[] p = (int[]) host.getTag();
-    for (int i = 0; i < host.getChildCount(); i++) host.getChildAt(i).setPadding(p[0], p[1], p[2], p[3]);
+    for (int i = 0; i < host.getChildCount(); i++) {
+      View child = host.getChildAt(i);
+      View canopy = child.findViewWithTag(CANOPY_TAG);
+      if (canopy != null) {
+        child.setPadding(p[0], 0, p[2], p[3]);
+        canopy.setPadding(canopy.getPaddingLeft(), p[1] + dp(canopy.getContext(), 4),
+            canopy.getPaddingRight(), canopy.getPaddingBottom());
+      } else {
+        child.setPadding(p[0], p[1], p[2], p[3]);
+      }
+    }
   }
 
   // API 33+ 预测性返回手势注册与注销（独立内部类隔离新类引用，避免低版本 VerifyError）。

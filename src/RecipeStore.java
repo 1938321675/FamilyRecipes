@@ -19,19 +19,30 @@ final class RecipeStore {
   private boolean loading;
   private int generation;
 
-  RecipeStore(File root) { this.root = root; }
+  private final android.content.res.AssetManager assets;
+  RecipeStore(File root, android.content.res.AssetManager assets) { this.root = root; this.assets = assets; }
   boolean isReady() { return loaded && !dirty; }
   void shutdown() { io.shutdownNow(); }
   void markFullReload() { dirty = true; generation++; estMins.clear(); estVer.clear(); foodSet.clear(); foodVer.clear(); }
 
-  private static List<Recipe> scanDisk(File dir) {
+  private List<Recipe> scanDisk(File dir) {
     List<Recipe> fresh = new ArrayList<>();
+    Set<String> occupied = new HashSet<>();
     File[] dirs = dir.listFiles();
-    if (dirs != null) for (File f : dirs) if (f.isDirectory()) {
+    if (dirs != null) for (File f : dirs) {
+      if (!f.isDirectory()) { occupied.add(f.getName()); continue; }
       Recipe r = new Recipe(f);
-      try { r.load(); fresh.add(r); } catch (Exception ignored) {}
+      try {
+        r.load(); fresh.add(r); occupied.add(f.getName());
+        // 备份恢复遇到目录冲突时可能分配新目录，仍按原稳定 ID 去重。
+        if (r.isBuiltin()) occupied.add(r.id);
+      } catch (Exception ignored) {
+        // 草稿图片目录不算已保存；损坏的本地记录仍保留其位置，避免覆盖。
+        if (r.data().getBaseFile().exists()) occupied.add(f.getName());
+      }
     }
-    fresh.sort((a, b) -> Long.compare(b.data().getBaseFile().lastModified(), a.data().getBaseFile().lastModified()));
+    fresh.sort(Comparator.comparing(Recipe::isBuiltin).thenComparing((a, b) -> Long.compare(b.version, a.version)));
+    BuiltinRecipes.append(assets, dir, fresh, occupied);
     return fresh;
   }
 
@@ -75,7 +86,10 @@ final class RecipeStore {
   void upsert(Recipe r, List<Recipe> targetBook) {
     if (r == null) return;
     String id = r.dir.getName();
-    list.removeIf(old -> id.equals(old.dir.getName())); list.add(0, r); byId.put(id, r);
+    list.removeIf(old -> id.equals(old.dir.getName()));
+    int index = 0;
+    if (r.isBuiltin()) while (index < list.size() && !list.get(index).isBuiltin()) index++;
+    list.add(index, r); byId.put(id, r);
     syncAndInvalidate(id, targetBook);
   }
 

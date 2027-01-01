@@ -760,7 +760,7 @@ final class CookAssistant {
     back.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
     back.setOnClickListener(v -> backAction.run());
     String baseTitle = guiding ? current.dish : "做菜助手";
-    TextView topTitle = m.label(head, mealLabel.isEmpty() ? baseTitle : mealLabel + " · " + baseTitle, guiding ? 18 : 20, m.theme.ink);
+    TextView topTitle = m.label(head, mealLabel.isEmpty() ? baseTitle : mealLabel + " · " + baseTitle, guiding ? 17 : 19, m.theme.ink);
     topTitle.setTypeface(guiding ? m.theme.titleTypeface() : Typeface.DEFAULT_BOLD);
     topTitle.setMaxLines(guiding ? 3 : 2);
     topTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -867,7 +867,7 @@ final class CookAssistant {
     LinearLayout body = m.box(null, false);
     scroll.addView(body);
     if (finished != 0) { stopSpeech(); summary(body); }
-    else if (overview && m.simple) { m.label(body, "暂无可用步骤，请返回菜谱补充做法。", 18, m.theme.ink); m.action(body, "返回菜谱", true, backAction); } else if (overview) timeline(body, page);
+    else if (overview && m.simple) { m.label(body, "暂无可用步骤，请返回菜谱补充做法。", 15, m.theme.ink); m.action(body, "返回菜谱", true, backAction); } else if (overview) timeline(body, page);
     else {
       guide(body, page, current, countdown);
       if (voiceOn && current != lastSpoken) {
@@ -1096,7 +1096,7 @@ final class CookAssistant {
     List<String[]> items = sb.subList(1, sb.size());
     float fontScale = m.getResources().getConfiguration().fontScale;
     int colPx = (m.getResources().getDisplayMetrics().widthPixels - m.dp(52)) / 2;
-    float sizeSp = 16f;
+    float sizeSp = 15f;
     Paint tp = new Paint();
     tp.setTextSize(android.util.TypedValue.applyDimension(
         android.util.TypedValue.COMPLEX_UNIT_SP, sizeSp, m.getResources().getDisplayMetrics()));
@@ -1246,7 +1246,7 @@ final class CookAssistant {
       }
     } else {
       LinearLayout head = m.box(body, true);
-      TextView stepTitle = m.label(head, headText, Theme.PAGE_SP, m.theme.ink);
+      TextView stepTitle = m.label(head, headText, 18, m.theme.ink);
       stepTitle.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
       stepTitle.setLineSpacing(m.dp(3), 1f);
       m.grow(stepTitle);
@@ -1257,7 +1257,7 @@ final class CookAssistant {
     m.gap(body, emptyHead ? 4 : (m.simple ? 12 : 10));
     List<String[]> seasoningBlock = parseSeasonings(bodyText);
     if (seasoningBlock != null) {
-      TextView leadTv = m.label(body, seasoningBlock.get(0)[0], 18, m.theme.body);
+      TextView leadTv = m.label(body, seasoningBlock.get(0)[0], 16, m.theme.body);
       leadTv.setTypeface(Typeface.DEFAULT);
       leadTv.setLineSpacing(m.dp(4), 1.15f);
       m.gap(body, m.simple ? 12 : 10);
@@ -1265,12 +1265,12 @@ final class CookAssistant {
       String suf = seasoningBlock.get(0)[1];
       if (!suf.isEmpty()) {
         m.gap(body, m.simple ? 12 : 10);
-        TextView sufTv = m.label(body, suf, 18, m.theme.body);
+        TextView sufTv = m.label(body, suf, 16, m.theme.body);
         sufTv.setTypeface(Typeface.DEFAULT);
         sufTv.setLineSpacing(m.dp(4), 1.15f);
       }
     } else {
-      TextView prose = m.label(body, "", 18, m.theme.body);
+      TextView prose = m.label(body, "", 16, m.theme.body);
       prose.setTypeface(Typeface.DEFAULT);
       prose.setText(formatStepBody(bodyText));
       prose.setLineSpacing(m.dp(4), 1.15f);
@@ -1505,9 +1505,9 @@ final class CookAssistant {
     prev.setTextColor(m.theme.muted);
     prev.setTypeface(Typeface.DEFAULT);
     prev.setMinWidth(m.dp(m.simple ? 96 : 84));
-    prev.setMinHeight(m.dp(m.simple ? 56 : 52));
+    prev.setMinHeight(m.dp(48));
     m.pad(prev, 10, 8);
-    prev.setTextSize(16);
+    prev.setTextSize(15);
     prev.setSingleLine();
     prev.setEnabled(at > 0);
     if (at == 0) prev.setAlpha(.4f);
@@ -1530,8 +1530,8 @@ final class CookAssistant {
     m.grow(forward);
     forward.setBackground(m.theme.ripple(m.theme.accent, m.dp(14), 0, 0));
     forward.setTextColor(m.theme.onAccent);
-    int fwdSp = Theme.ACTION_SP;
-    forward.setMinHeight(m.dp(m.simple ? 56 : 52));
+    int fwdSp = 15;
+    forward.setMinHeight(m.dp(48));
     forward.setSingleLine();
     forward.setTextSize(fwdSp);
     forward.setAutoSizeTextTypeUniformWithConfiguration(13, fwdSp, 1, android.util.TypedValue.COMPLEX_UNIT_SP);

@@ -49,6 +49,8 @@ if(!$cacheOk){
 }
 Copy-Item "$cache\chi_sim.traineddata" "$out\assets"
 Copy-Item "$ocrCache\licenses\*" "$out\assets\licenses"
+Copy-Item -LiteralPath "$PSScriptRoot\catalog\recipes.json" -Destination "$out\assets\builtin-recipes.json"
+Copy-Item -LiteralPath "$PSScriptRoot\catalog\NOTICE.txt" -Destination "$out\assets\builtin-NOTICE.txt"
 New-Item -ItemType Directory -Force "$out\lib" | Out-Null
 if($Abi -eq 'all'){
     Copy-Item "$ocrCache\lib\*" "$out\lib" -Recurse

@@ -18,6 +18,18 @@ final class Recipe {
   List<String[]> manualTipPoints;
 
   boolean isTip() { return "tip".equals(kind); }
+  boolean isBuiltin() { return id.startsWith("builtin-"); }
+  boolean virtual; // 仅随包原件，尚无本地保存记录。
+
+  // 编辑和单道导出不直接操作内存中的原件；放弃修改时无需从磁盘回读。
+  Recipe virtualCopy(File target) {
+    Recipe copy = new Recipe(target);
+    copy.virtual = true;
+    copy.id = id; copy.title = title; copy.url = url; copy.category = category; copy.text = text;
+    copy.foods.put("", copyRows(foods.get("")));
+    copy.steps.put("", copyRows(steps.get("")));
+    return copy;
+  }
 
   String type(String display) {
     if (isTip()) return TIP_TYPES.contains(category) ? category : Import.tipType(display, text + "\n" + photoText());
@@ -182,8 +194,15 @@ final class Recipe {
     return copy;
   }
 
+  static final String TIPS_HEADER = "\n\n小贴士：\n";
+
   private Import.Detail baseDetail(String key, String sourceTitle, String body, List<String> pages) {
-    Import.Detail d = Import.detail(sourceTitle, body, pages);
+    Import.Detail d;
+    if (isBuiltin() && foods.containsKey(key) && steps.containsKey(key)) {
+      d = new Import.Detail();
+      int start = body.indexOf(TIPS_HEADER);
+      if (start >= 0) d.tips = body.substring(start + TIPS_HEADER.length()).trim();
+    } else d = Import.detail(sourceTitle, body, pages);
     d.manualFoods = foods.containsKey(key);
     d.manualSteps = steps.containsKey(key);
     if (d.manualFoods) {
@@ -261,7 +280,7 @@ final class Recipe {
   List<String[]> children() {
     if (cCache != null && cVer == version && cImgs == images.size() && cReads == readings.size()
         && Objects.equals(cTitle, title) && Objects.equals(cText, text) && Objects.equals(cKind, kind)) return cCache;
-    if (isTip()) return Collections.emptyList();
+    if (isTip() || isBuiltin()) return Collections.emptyList();
     List<String[]> parts = Import.dishes(title, text);
     boolean photo = parts.isEmpty();
     if (photo && !videoSource && images.size() >= 3 && !new File(dir, "video.mp4").isFile())
@@ -309,6 +328,7 @@ final class Recipe {
   }
 
   String searchableTitle() {
+    if (isBuiltin()) return title + " " + alias;
     if (isTip()) {
       String disp = Import.tipTitle(title, text);
       String base = disp.isEmpty() ? title : title + " " + disp;
@@ -324,6 +344,7 @@ final class Recipe {
       if (!s.isEmpty()) return s;
       return title.trim().isEmpty() ? "做饭技巧" : title.trim();
     }
+    if (isBuiltin()) return alias.isEmpty() ? title : alias;
     if (url.isEmpty()) return title;
     if (!alias.isEmpty()) return alias;
     if (title.isEmpty() && text.isEmpty()) return "";
@@ -516,6 +537,7 @@ final class Recipe {
       file.failWrite(out);
       throw e;
     }
+    virtual = false;
     clean(false);
     bumpVersion();
   }
