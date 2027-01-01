@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 76,
-    "versionName": "0.10.3",
+    "versionCode": 77,
+    "versionName": "0.10.4",
     "date": "2027-01-01",
-    "notes": "优化简洁模式买菜清单排版与字号比例，单行展示食材与用量，顶栏支持分享与接收清单；优化视频做饭技巧导入识别与整理效果。",
+    "notes": "简洁模式买菜清单视觉对齐完整版，支持双列紧凑卡片与常备调料折叠；收小主界面午餐/晚餐切换条字号与高度。",
     "size": 10796413,
-    "sha256": "d727525fd2654bd44f0e7e22c520dcf8cd6f3a3c71b4db4c432f0772f5284616",
+    "sha256": "daa8bde4fbe4f0c50c4a813d33d773f36250d4212f545fec77a4e531a6dfc8f5",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.3/FamilyRecipes-0.10.3.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.4/FamilyRecipes-0.10.4.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 76,
+      "versionName": "0.10.3",
+      "date": "2027-01-01",
+      "notes": "优化简洁模式买菜清单排版与字号比例，单行展示食材与用量，顶栏支持分享与接收清单；优化视频做饭技巧导入识别与整理效果。",
+      "size": 10796413,
+      "sha256": "d727525fd2654bd44f0e7e22c520dcf8cd6f3a3c71b4db4c432f0772f5284616",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.3/FamilyRecipes-0.10.3.apk"
+      ]
+    },
     {
       "versionCode": 75,
       "versionName": "0.10.2",
