@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 77,
-    "versionName": "0.10.4",
+    "versionCode": 78,
+    "versionName": "0.10.5",
     "date": "2027-01-01",
-    "notes": "简洁模式买菜清单视觉对齐完整版，支持双列紧凑卡片与常备调料折叠；收小主界面午餐/晚餐切换条字号与高度。",
-    "size": 10796413,
-    "sha256": "daa8bde4fbe4f0c50c4a813d33d773f36250d4212f545fec77a4e531a6dfc8f5",
+    "notes": "优化小红书图文菜谱的描边字幕和右侧备菜文字识别，修复多张图片的做法挤在同一步、火候步骤遗漏的问题。",
+    "size": 10796414,
+    "sha256": "dadd2bd98372635a038c27739c34a05b234489942629af5200c2b197a7159e46",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.4/FamilyRecipes-0.10.4.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.5/FamilyRecipes-0.10.5.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 77,
+      "versionName": "0.10.4",
+      "date": "2027-01-01",
+      "notes": "简洁模式买菜清单视觉对齐完整版，支持双列紧凑卡片与常备调料折叠；收小主界面午餐/晚餐切换条字号与高度。",
+      "size": 10796413,
+      "sha256": "daa8bde4fbe4f0c50c4a813d33d773f36250d4212f545fec77a4e531a6dfc8f5",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.4/FamilyRecipes-0.10.4.apk"
+      ]
+    },
     {
       "versionCode": 76,
       "versionName": "0.10.3",
