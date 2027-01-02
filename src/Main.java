@@ -65,7 +65,7 @@ public class Main extends Activity {
   LinearLayout page;
   Runnable back;
   String query = "", homeType = "全部", homeTag = "", homeTipType = "全部", homeSource = "全部来源";
-  int homeSort, heroIndex, importMode, homeScrollPos, homeScrollTop;
+  int homeSort, heroIndex, importMode, homeScrollPos, homeScrollTop, homeFridgeMode;
   boolean favorites, busy, homeTips, homeFridge;
   volatile boolean simple;
   TextView todayBadge;
@@ -1465,7 +1465,7 @@ public class Main extends Activity {
     if (!homeTips && !homeSource.equals("全部来源")) addChip.accept(homeSource, () -> homeSource = "全部来源");
     if (!homeTips && homeSort == 1) addChip.accept("最常做", () -> homeSort = 0);
     if (!homeTips && homeSort == 2) addChip.accept("15分快手", () -> homeSort = 0);
-    if (!homeTips && homeFridge) addChip.accept("看冰箱做菜", () -> homeFridge = false);
+    if (!homeTips && homeFridge) addChip.accept(homeFridgeMode == Fridge.MODE_ALL ? "看冰箱做菜" : "冰箱·" + Fridge.modeLabel(homeFridgeMode), () -> { homeFridge = false; homeFridgeMode = Fridge.MODE_ALL; });
     if (!homeTag.isEmpty()) addChip.accept("#" + homeTag, () -> homeTag = "");
     TextView clearAll = label(row, "清除", 12, theme.muted);
     clearAll.setSingleLine(); clearAll.setGravity(Gravity.CENTER);
@@ -1473,7 +1473,7 @@ public class Main extends Activity {
     clearAll.setBackground(theme.ripple(Color.TRANSPARENT, dp(10), 0, 0));
     clearAll.setOnClickListener(v -> {
       homeTag = "";
-      if (!homeTips) { homeSource = "全部来源"; homeSort = 0; homeFridge = false; }
+      if (!homeTips) { homeSource = "全部来源"; homeSort = 0; homeFridge = false; homeFridgeMode = Fridge.MODE_ALL; }
       syncHomeFilterUi(filterBtn, bar, row, refresh);
       refresh.run();
     });
@@ -1497,7 +1497,7 @@ public class Main extends Activity {
     }
   }
 
-  private int countFilteredHome(int sort, boolean fridgeOn, String tag, String source) {
+  private int countFilteredHome(int sort, boolean fridgeOn, int fridgeMode, String tag, String source) {
     String q = query.trim().toLowerCase(Locale.ROOT);
     int total = 0;
     if (homeTips) {
@@ -1520,10 +1520,10 @@ public class Main extends Activity {
     boolean useFridge = fridgeOn && !fridge.isEmpty();
     for (Recipe r : book) {
       if (r.isTip() || (!tag.isEmpty() && !Recipe.splitTags(r.tag).contains(tag))) continue;
-      List<String[]> matched = matches(r, r.children(), q, homeType, favorites, source);
+      List<String[]> matched = matches(r, r.children(), q, homeType, favorites, source, useFridge);
       if (sort == 2) matched.removeIf(d -> !CookPlan.isQuickDish(estMins(r, d)));
       if (!useFridge) total += matched.size();
-      else for (String[] d : matched) if (!Fridge.match(fridge, store.ingredients(r, d)).isEmpty()) total++;
+      else for (String[] d : matched) if (Fridge.evaluate(fridge, store.ingredients(r, d)).accepts(fridgeMode)) total++;
     }
     return total;
   }
@@ -1532,6 +1532,7 @@ public class Main extends Activity {
     List<String> tags = allTags();
     int[] tmpSort = {homeSort};
     boolean[] tmpFridge = {homeFridge};
+    int[] tmpFridgeMode = {homeFridgeMode};
     String[] tmpTag = {homeTag}, tmpSource = {homeSource};
     Dialog sheet = new Dialog(this);
     sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -1561,13 +1562,13 @@ public class Main extends Activity {
     LinearLayout footer = box(form, true);
     Runnable[] redraw = new Runnable[1];
     TextView resetBtn = action(footer, "重置", false, () -> {
-      tmpSort[0] = 0; tmpFridge[0] = false; tmpTag[0] = ""; tmpSource[0] = "全部来源";
+      tmpSort[0] = 0; tmpFridge[0] = false; tmpFridgeMode[0] = Fridge.MODE_ALL; tmpTag[0] = ""; tmpSource[0] = "全部来源";
       redraw[0].run();
     });
     resetBtn.setMinHeight(dp(42)); pad(resetBtn, 16, 6);
     footer.addView(new Space(this), dp(10), 1);
     TextView okBtn = action(footer, "确定", true, () -> {
-      if (!homeTips) { homeSort = tmpSort[0]; homeFridge = tmpFridge[0]; homeSource = tmpSource[0]; }
+      if (!homeTips) { homeSort = tmpSort[0]; homeFridge = tmpFridge[0]; homeFridgeMode = tmpFridge[0] ? tmpFridgeMode[0] : Fridge.MODE_ALL; homeSource = tmpSource[0]; }
       homeTag = tmpTag[0];
       sheet.dismiss();
       syncFilters.run();
@@ -1630,10 +1631,21 @@ public class Main extends Activity {
         fMgr.setSingleLine(); pad(fMgr, 9, 5); fMgr.setMinHeight(dp(30)); fMgr.setGravity(Gravity.CENTER);
         fMgr.setBackground(theme.ripple(Theme.withAlpha(theme.warm, theme.dark ? 0x26 : 0x16), dp(10), 0, 0));
         fMgr.setOnClickListener(v -> Fridge.showDialog(this, theme, () -> {
-          if (Fridge.load(this).isEmpty()) tmpFridge[0] = false;
+          if (Fridge.load(this).isEmpty()) { tmpFridge[0] = false; tmpFridgeMode[0] = Fridge.MODE_ALL; }
           redraw[0].run();
           if (homeFridge) { syncFilters.run(); refresh.run(); }
         }));
+        if (tmpFridge[0] && !fridge.isEmpty()) {
+          gap(body, 8);
+          LinearLayout fmRow = box(body, true);
+          for (int mode : new int[] {Fridge.MODE_ALL, Fridge.MODE_READY, Fridge.MODE_ONE}) {
+            TextView b = label(fmRow, Fridge.modeLabel(mode), 13, theme.body);
+            b.setSingleLine(); pad(b, 12, 6); b.setMinHeight(dp(34)); b.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.rightMargin = dp(8); b.setLayoutParams(lp);
+            homeFilterStyle(b, tmpFridgeMode[0] == mode);
+            b.setOnClickListener(v -> { tmpFridgeMode[0] = mode; redraw[0].run(); });
+          }
+        }
       }
       if (!tags.isEmpty()) {
         gap(body, 14);
@@ -1642,7 +1654,7 @@ public class Main extends Activity {
         LinearLayout tagHost = box(body, false);
         fillFlowChips(tagHost, tags, tmpTag, redraw[0]);
       }
-      int hit = countFilteredHome(tmpSort[0], tmpFridge[0], tmpTag[0], tmpSource[0]);
+      int hit = countFilteredHome(tmpSort[0], tmpFridge[0], tmpFridgeMode[0], tmpTag[0], tmpSource[0]);
       okBtn.setText(homeTips ? "查看 " + hit + " 条技巧" : "查看 " + hit + " 道菜谱");
     };
     redraw[0].run();
@@ -1733,12 +1745,16 @@ public class Main extends Activity {
 
   private static final class HomeCard {
     final Recipe r; final String[] dish; final boolean tip, collection, fridgeHit;
-    final String display, pillText, sub, pickId; final int coverIdx, hitCount;
+    final String display, pillText, sub, pickId; final int coverIdx, hitCount, missingCount;
     HomeCard(Recipe r, String[] dish, boolean tip, boolean collection, String display,
         String pillText, String sub, int coverIdx, String pickId, int hitCount) {
+      this(r, dish, tip, collection, display, pillText, sub, coverIdx, pickId, hitCount, 0);
+    }
+    HomeCard(Recipe r, String[] dish, boolean tip, boolean collection, String display,
+        String pillText, String sub, int coverIdx, String pickId, int hitCount, int missingCount) {
       this.r = r; this.dish = dish; this.tip = tip; this.collection = collection; this.display = display;
       this.pillText = pillText; this.sub = sub; this.coverIdx = coverIdx; this.pickId = pickId;
-      this.hitCount = hitCount; this.fridgeHit = hitCount > 0;
+      this.hitCount = hitCount; this.missingCount = missingCount; this.fridgeHit = hitCount > 0;
     }
   }
 
@@ -1833,8 +1849,9 @@ public class Main extends Activity {
       h.title.setText(c.display);
       h.meta.setVisibility(c.r.isBuiltin() || !simple && !c.sub.isEmpty() ? View.VISIBLE : View.GONE);
       if (c.r.isBuiltin() || !c.sub.isEmpty()) {
+        h.meta.setMaxLines(c.fridgeHit ? 2 : 1);
         h.meta.setText(c.r.isBuiltin() ? "内置 · " + (c.sub.isEmpty() || simple ? "HowToCook" : c.sub) : c.sub);
-        h.meta.setTextColor(c.fridgeHit ? theme.accent : theme.muted);
+        h.meta.setTextColor(c.fridgeHit ? (c.missingCount == 0 ? theme.accent : theme.warmInk) : theme.muted);
       }
       if (c.tip) { h.pick.setVisibility(View.GONE); h.tile.setOnClickListener(v -> detail(c.r)); return; }
       h.pick.setVisibility(View.VISIBLE);
@@ -1915,23 +1932,23 @@ public class Main extends Activity {
         if (homeSort == 1) { ordered = new ArrayList<>(book); ordered.sort((a, b) -> Integer.compare(b.totalCookCount(), a.totalCookCount())); }
         for (Recipe r : ordered) {
           if (r.isTip() || (!homeTag.isEmpty() && !Recipe.splitTags(r.tag).contains(homeTag))) continue;
-          List<String[]> ds = r.children(), matched = matches(r, ds, q, homeType, favorites);
+          List<String[]> ds = r.children(), matched = matches(r, ds, q, homeType, favorites, homeSource, useFridge);
           if (homeSort == 2) matched.removeIf(d -> !CookPlan.isQuickDish(estMins(r, d)));
           for (String[] dish : matched) {
-            List<String> hits = useFridge ? Fridge.match(fridge, store.ingredients(r, dish)) : Collections.emptyList();
-            if (useFridge && hits.isEmpty()) continue;
+            Fridge.Match fm = useFridge ? Fridge.evaluate(fridge, store.ingredients(r, dish)) : null;
+            if (fm != null && !fm.accepts(homeFridgeMode)) continue;
             boolean collection = dish == null && !ds.isEmpty();
             String display = dish == null ? r.name() : dish[0], type = dish == null ? r.type(display) : Import.type(display, dish[1]);
-            String sub = useFridge ? "已有：" + Fridge.joinHits(hits) : theme.framedCard
+            String sub = fm != null ? fm.summary() : theme.framedCard
                 ? (dish != null ? r.name() : (!r.tag.isEmpty() && !type.equals(r.tag) ? r.tag : ""))
                 : ((collection ? "合集 · " + ds.size() + " 道" : type) + (dish != null ? " · " + r.name() : !r.tag.isEmpty() && !type.equals(r.tag) ? "  " + r.tag : ""));
-            if (!useFridge && homeSort == 1) { int cc = dish == null ? r.totalCookCount() : r.cookCount(dish[4]); if (cc > 0) sub = "已做 " + cc + " 次" + (sub.isEmpty() ? "" : " · " + sub); }
-            else if (!useFridge && homeSort == 2) { int m = estMins(r, dish); if (m > 0) sub = "约 " + m + " 分钟" + (sub.isEmpty() ? "" : " · " + sub); }
+            if (fm == null && homeSort == 1) { int cc = dish == null ? r.totalCookCount() : r.cookCount(dish[4]); if (cc > 0) sub = "已做 " + cc + " 次" + (sub.isEmpty() ? "" : " · " + sub); }
+            else if (fm == null && homeSort == 2) { int m = estMins(r, dish); if (m > 0) sub = "约 " + m + " 分钟" + (sub.isEmpty() ? "" : " · " + sub); }
             int cov = dish == null ? finishedPhoto(r) : childCover(r, display, dish[2], ds);
-            cards.add(new HomeCard(r, dish, false, collection, display, collection ? "合集 · " + ds.size() + " 道" : type, sub, cov, dish == null ? r.dir.getName() : dish[3], hits.size()));
+            cards.add(new HomeCard(r, dish, false, collection, display, collection ? "合集 · " + ds.size() + " 道" : type, sub, cov, dish == null ? r.dir.getName() : dish[3], fm == null ? 0 : fm.hits.size(), fm == null ? 0 : fm.missing.size()));
           }
         }
-        if (useFridge) cards.sort((a, b) -> Integer.compare(b.hitCount, a.hitCount));
+        if (useFridge) cards.sort((a, b) -> { int cmp = Integer.compare(a.missingCount, b.missingCount); return cmp != 0 ? cmp : Integer.compare(b.hitCount, a.hitCount); });
       }
       for (int i = 0; i < cards.size(); i += 2) rows.add(new HomeCard[] {cards.get(i), i + 1 < cards.size() ? cards.get(i + 1) : null});
       if (emptyScroll != null) {
@@ -1945,15 +1962,15 @@ public class Main extends Activity {
         gap(emptyBox, 38);
         boolean fridgeEmpty = !homeTips && homeFridge && total > 0;
         label(emptyBox, homeTips ? (total == 0 ? "先收下第一条做饭技巧" : "没有匹配的做饭技巧")
-            : total == 0 ? "先收下第一道喜欢的菜" : fridgeEmpty ? "冰箱食材暂未匹配到菜谱" : "没有匹配的菜谱", 21, theme.ink);
+            : total == 0 ? "先收下第一道喜欢的菜" : fridgeEmpty ? (homeFridgeMode == Fridge.MODE_ALL ? "冰箱食材暂未匹配到菜谱" : "暂无" + Fridge.modeLabel(homeFridgeMode) + "的菜谱") : "没有匹配的菜谱", 21, theme.ink);
         gap(emptyBox, 10);
         label(emptyBox, simple ? (total == 0 ? "点右上角「＋」添加链接、图片或手写菜谱。" : favorites && q.isEmpty() ? "点菜谱图片右上角的爱心，就能在这里找到它。" : "试试其他分类或关键词。") : homeTips ? (total == 0 ? "点右上角「＋」粘贴小红书技巧链接或文字，做菜时会自动关联提醒。" : "换个关键词，或查看全部技巧。")
             : total == 0 ? "在小红书复制分享文案，点右上角「＋」导入。也可以从系统分享面板发送给家常菜谱。"
-            : fridgeEmpty ? "可补充冰箱食材，或关闭「看冰箱做菜」查看全部。" : "换个关键词，或查看全部菜谱。", 16, theme.muted);
+            : fridgeEmpty ? (homeFridgeMode == Fridge.MODE_ALL ? "可补充冰箱食材，或关闭「看冰箱做菜」查看全部。" : "可补充冰箱食材，或在筛选中切回「全部命中」。") : "换个关键词，或查看全部菜谱。", 16, theme.muted);
         if (simple && total == 0) action(emptyBox, "导入菜谱", true, Main.this::addPage);
         if (fridgeEmpty) { gap(emptyBox, 6); action(emptyBox, "管理冰箱食材", true, () -> Fridge.showDialog(Main.this, theme, Main.this::home)); }
         if (!simple && total > 0) action(emptyBox, "清除筛选", false, () -> {
-          query = ""; favorites = false; homeTag = ""; homeFridge = false;
+          query = ""; favorites = false; homeTag = ""; homeFridge = false; homeFridgeMode = Fridge.MODE_ALL;
           homeScrollPos = homeScrollTop = 0;
           if (homeTips) homeTipType = "全部"; else { homeType = "全部"; homeSource = "全部来源"; homeSort = 0; }
           home();
@@ -1975,11 +1992,11 @@ public class Main extends Activity {
   }
 
   // null 表示整篇。普通浏览只列整篇，搜索、分类和收藏可直接打开命中的子菜。
-  private List<String[]> matches(Recipe r, List<String[]> ds, String q, String filter, boolean favorites) {
-    return matches(r, ds, q, filter, favorites, homeSource);
+  private List<String[]> matches(Recipe r, List<String[]> ds, String q, String filter, boolean favorites, String source) {
+    return matches(r, ds, q, filter, favorites, source, false);
   }
 
-  private List<String[]> matches(Recipe r, List<String[]> ds, String q, String filter, boolean favorites, String source) {
+  private List<String[]> matches(Recipe r, List<String[]> ds, String q, String filter, boolean favorites, String source, boolean singleOnly) {
     List<String[]> rows = new ArrayList<>();
     if (!source.equals("全部来源") && r.isBuiltin() != source.equals("内置")) return rows;
     boolean all = filter.equals("全部");
@@ -1990,15 +2007,16 @@ public class Main extends Activity {
     String[] terms = searchTerms(norm);
     boolean multi = terms.length > 1;
     boolean titleHit = multi ? containsAll(meta, terms) : meta.toLowerCase(Locale.ROOT).contains(norm);
-    if (favorites || !norm.isEmpty() || !all) for (String[] d : ds) {
+    if (singleOnly || favorites || !norm.isEmpty() || !all) for (String[] d : ds) {
       if (favorites && !r.starred(d)) continue;
       String child = Import.type(d[0], d[1]);
       if (!all && !filter.equals(child)) continue;
       String childText = d[0] + " " + d[1] + " " + child;
       if (simple && !norm.isEmpty()) childText += editedIngredients(r, d[4]);
       boolean childHit = multi ? containsAll(childText, terms) : childText.toLowerCase(Locale.ROOT).contains(norm);
-      if (childHit || (titleHit && (favorites || !all))) rows.add(d);
+      if (childHit || (titleHit && (singleOnly || favorites || !all))) rows.add(d);
     }
+    if (singleOnly && !ds.isEmpty()) return rows;
     boolean bodyHit = !titleHit && rows.isEmpty() && (multi
         ? containsAll(meta + " " + r.text + " " + r.photoText(), terms)
         : r.text.toLowerCase(Locale.ROOT).contains(norm) || r.photoText().toLowerCase(Locale.ROOT).contains(norm));
@@ -6263,7 +6281,7 @@ public class Main extends Activity {
       simple = basic;
       syncOfficialTarget();
       getPreferences(MODE_PRIVATE).edit().putBoolean("simple_mode", simple).apply();
-      homeTips = favorites = homeFridge = false;
+      homeTips = favorites = homeFridge = false; homeFridgeMode = Fridge.MODE_ALL;
       homeTag = query = "";
       homeType = homeTipType = "全部"; homeSource = "全部来源";
       homeSort = 0; homeScrollPos = homeScrollTop = 0;

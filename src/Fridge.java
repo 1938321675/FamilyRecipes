@@ -6,14 +6,50 @@ import android.text.TextUtils;
 import android.widget.*;
 import java.util.*;
 
-/** 冰箱常备食材库：读写、标准化、匹配与管理弹窗。 */
+/** 冰箱常备食材库：读写、标准化、别名精确匹配、缺料评估与管理弹窗。 */
 final class Fridge {
+  static final int MODE_ALL = 0, MODE_READY = 1, MODE_ONE = 2;
   static final String[] QUICK = {"鸡蛋", "番茄", "土豆", "青椒", "豆腐", "五花肉", "鸡胸肉", "牛肉", "大虾", "葱", "姜", "蒜"};
   private static final String PREF_KEY = "fridge_items";
+  // 仅保留明确同义/形态别名，避免宽松子串把鸡蛋干=鸡蛋、牛肉丸=牛肉等不同食材误判为命中。
+  private static final String[][] ALIAS_GROUPS = {
+      {"虾", "大虾", "鲜虾"},
+      {"鸡肉", "鸡腿肉", "鸡块"},
+      {"鸡翅", "鸡翅中"},
+      {"瘦肉", "肉丝"},
+      {"五花肉", "猪五花"},
+      {"番茄", "西红柿"},
+      {"土豆", "马铃薯"},
+  };
+
+  static final class Match {
+    final List<String> hits, missing;
+    Match(List<String> hits, List<String> missing) { this.hits = hits; this.missing = missing; }
+    boolean accepts(int mode) {
+      if (hits.isEmpty()) return false;
+      return mode == MODE_READY ? missing.isEmpty() : mode == MODE_ONE ? missing.size() == 1 : true;
+    }
+    String summary() {
+      return missing.isEmpty() ? "食材齐" : "还缺" + missing.size() + "种：" + join(missing);
+    }
+  }
+
+  static String modeLabel(int mode) {
+    return mode == MODE_READY ? "食材齐" : mode == MODE_ONE ? "仅差一种" : "全部命中";
+  }
 
   static String norm(String s) {
     String c = Shopping.canonicalName(s == null ? "" : s.trim());
     return "西红柿".equals(c) ? "番茄" : "马铃薯".equals(c) ? "土豆" : c;
+  }
+
+  private static boolean isAlias(String a, String b) {
+    for (String[] g : ALIAS_GROUPS) {
+      boolean hasA = false, hasB = false;
+      for (String x : g) { if (x.equals(a)) hasA = true; if (x.equals(b)) hasB = true; }
+      if (hasA && hasB) return true;
+    }
+    return false;
   }
 
   static Set<String> load(Activity a) {
@@ -30,24 +66,33 @@ final class Fridge {
   }
 
   static boolean contains(Set<String> fridge, String food) {
-    if (fridge.isEmpty()) return false;
+    if (fridge == null || fridge.isEmpty()) return false;
     String n = norm(food);
     if (n.isEmpty()) return false;
     if (fridge.contains(n)) return true;
-    if (n.length() >= 2) for (String f : fridge) if (f.length() >= 2 && (f.contains(n) || n.contains(f))) return true;
+    for (String f : fridge) {
+      String fn = norm(f);
+      if (fn.equals(n) || isAlias(fn, n)) return true;
+    }
     return false;
   }
 
-  static List<String> match(Set<String> fridge, Set<String> foods) {
-    List<String> hits = new ArrayList<>();
-    for (String f : foods) if (contains(fridge, f)) hits.add(f);
-    return hits;
+  static Match evaluate(Set<String> fridge, Set<String> foods) {
+    List<String> hits = new ArrayList<>(), missing = new ArrayList<>();
+    Set<String> seenMissing = new HashSet<>();
+    if (foods != null) for (String f : foods) {
+      String n = norm(f);
+      if (n.isEmpty()) continue;
+      if (contains(fridge, f)) hits.add(f);
+      else if (seenMissing.add(n)) missing.add(f);
+    }
+    return new Match(hits, missing);
   }
 
-  static String joinHits(List<String> hits) {
+  private static String join(List<String> items) {
     StringBuilder sb = new StringBuilder();
-    for (int i = 0; i < Math.min(3, hits.size()); i++) { if (i > 0) sb.append('、'); sb.append(hits.get(i)); }
-    return hits.size() > 3 ? sb.append("等").append(hits.size()).append("种").toString() : sb.toString();
+    for (int i = 0; i < Math.min(3, items.size()); i++) { if (i > 0) sb.append('、'); sb.append(items.get(i)); }
+    return items.size() > 3 ? sb.append('等').toString() : sb.toString();
   }
 
   static void showDialog(Activity a, Theme theme, Runnable after) {
