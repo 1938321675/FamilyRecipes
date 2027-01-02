@@ -40,6 +40,8 @@ final class CookAssistant {
   private final String key;
   private String mealLabel = "", mealNote = "", exitLabel = "";
   private List<int[]> dishServings;
+  private Runnable onMealComplete, onSaveSet;
+  private boolean completionNotified;
   static final String PREFS = "cook_assistant", KEY_ACTIVE = "_active_timers",
       KEY_VOICE = "_voice_on", KEY_VOL_NAV = "_vol_nav";
   private boolean voiceOn, ttsReady, ttsFailed;
@@ -403,6 +405,12 @@ final class CookAssistant {
     return this;
   }
 
+  CookAssistant setMealLibrary(Runnable onComplete, Runnable onSaveSet) {
+    this.onMealComplete = onComplete;
+    this.onSaveSet = onSaveSet;
+    return this;
+  }
+
   private String backLabel() {
     return !exitLabel.isEmpty() ? exitLabel : (!m.simple && exit == null ? "返回今日菜单" : "返回菜谱");
   }
@@ -476,6 +484,7 @@ final class CookAssistant {
     expandedFoods.clear();
     started = System.currentTimeMillis();
     finished = 0;
+    completionNotified = false;
     current = null;
     lastSpoken = null;
     LAST_SPOKEN.remove(key);
@@ -522,6 +531,7 @@ final class CookAssistant {
     recorded.clear();
     for (int i = 0; i < dishes.size(); i++)
       if (!dishes.get(i).isEmpty() && done.containsAll(dishes.get(i))) recorded.add(i);
+    completionNotified = finished != 0;
     schedule();
   }
 
@@ -540,7 +550,13 @@ final class CookAssistant {
     boolean complete = !plan.isEmpty() && done.size() == plan.size();
     for (List<Step> dish : dishes) if (dish.isEmpty()) complete = false;
     if (!complete) finished = 0;
-    else if (finished == 0) finished = System.currentTimeMillis();
+    else if (finished == 0) {
+      finished = System.currentTimeMillis();
+      if (!completionNotified && onMealComplete != null) {
+        completionNotified = true;
+        onMealComplete.run();
+      }
+    }
   }
 
   // 启动等待后只穿插其他菜，不能直接推荐本菜的收尾或另一道汤锅操作。
@@ -1813,8 +1829,13 @@ final class CookAssistant {
       m.action(body, "撤销完成 · " + title(current), false, () -> {
         done.remove(current);
         finished = 0;
+        completionNotified = false;
         jump(current);
       });
+      m.gap(body, 10);
+    }
+    if (!m.simple && onSaveSet != null) {
+      m.action(body, "收藏为套餐", false, onSaveSet);
       m.gap(body, 10);
     }
     m.action(body, "重新开始", true, () -> { reset(); show(); });

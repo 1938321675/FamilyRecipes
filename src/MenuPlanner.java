@@ -29,7 +29,7 @@ final class MenuPlanner {
     String[] toRow() { return new String[] {key, type, recent ? "1" : "0", String.valueOf(est), String.valueOf(missingCount)}; }
   }
 
-  private static Set<String> extractFoods(Recipe r, String[] item, boolean child, String servingKey) {
+  static Set<String> extractFoods(Recipe r, String[] item, boolean child, String servingKey) {
     LinkedHashSet<String> out = new LinkedHashSet<>();
     List<String[]> manual = r.foods.get(servingKey);
     if (manual != null) for (String[] row : manual) {

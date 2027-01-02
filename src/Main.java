@@ -7335,7 +7335,7 @@ public class Main extends Activity {
     String prevDate = sp.getString("date", "");
     boolean dateChanged = !todayKey().equals(prevDate);
     SharedPreferences.Editor edit = sp.edit();
-    boolean[] mealChanged = new boolean[2];
+    boolean[] mealChanged = new boolean[2], servingsChanged = new boolean[2];
     if (!wasV2) {
       // 首次写入 v2 时将旧版晚餐手动项与已移除项一并无损迁移。
       if (!sp.contains("manual_1") && sp.contains("manual")) edit.putString("manual_1", sp.getString("manual", ""));
@@ -7359,16 +7359,28 @@ public class Main extends Activity {
           try { servs.put(e.getKey(), new JSONArray().put(p[0]).put(p[1])); } catch (Exception ignored) {}
       }
       String prevKeys = wasV2 ? sp.getString("keys_" + i, "") : (i == MEAL_DINNER ? sp.getString("keys", "") : "");
+      String prevServs = wasV2 ? sp.getString("servings_" + i, "") : "";
+      String curServs = servs.length() == 0 ? "" : servs.toString();
       Set<String> prevSet = new HashSet<>();
       if (!prevKeys.isEmpty()) for (String old : prevKeys.split("\n")) if (!old.isEmpty()) prevSet.add(old);
       if (!prevSet.equals(mealPicked[i])) mealChanged[i] = true;
+      if (!prevServs.equals(curServs)) servingsChanged[i] = true;
       if (!k.toString().equals(prevKeys)) edit.remove(removedPrefKey(i));
       edit.putString("keys_" + i, k.toString()).putString("checked_" + i, c.toString())
           .putString("checked_amounts_" + i, amts.length() == 0 ? "" : amts.toString())
-          .putString("servings_" + i, servs.length() == 0 ? "" : servs.toString());
+          .putString("servings_" + i, curServs);
     }
     edit.putInt("plan_v", 2).putString("date", todayKey()).apply();
     stalePlanDate = "";
+    // 仅在菜品集合或人数覆写变化且非空时记录历史，避免每次购物勾选重写历史。
+    Map<String, String[]> snapChoices = null;
+    Map<String, Recipe> snapRecipes = null;
+    for (int i = 0; i < 2; i++) {
+      if ((dateChanged || mealChanged[i] || servingsChanged[i]) && !mealPicked[i].isEmpty()) {
+        if (snapChoices == null) { snapChoices = choices(); snapRecipes = recipesById(); }
+        MenuLibrary.recordPlan(this, todayKey(), i, mealPicked[i], mealServings[i], snapChoices, snapRecipes);
+      }
+    }
     // 仅清理选菜集合发生变化的餐次进度与计时器，改晚餐绝不重置午餐。
     if (dateChanged) CookAssistant.cancelTimers(this, null);
     else {
@@ -7450,15 +7462,17 @@ public class Main extends Activity {
     };
   }
 
-  // 旧菜单在用户明确选择沿用或清空前，不能因勾选新菜自动改成今天。
-  private boolean reviewOldPlan() {
-    if (!simple || todayKey().equals(buyPrefs().getString("date", ""))) return false;
+  // 旧菜单在用户明确选择沿用或清空前，不能因勾选新菜或复用菜单自动改成今天。
+  private boolean reviewOldPlan() { return reviewOldPlan(false, this::home); }
+
+  private boolean reviewOldPlan(boolean force, Runnable after) {
+    if ((!force && !simple) || todayKey().equals(buyPrefs().getString("date", ""))) return false;
     loadPlan();
     if (stalePlanDate.isEmpty()) return false;
     theme.dialog(this).setTitle("还有 " + stalePlanDate + " 的菜单清单")
         .setMessage("沿用后可继续调整；清空会移除已选菜和手动补充的食材。")
-        .setNegativeButton("取消", null).setNeutralButton("清空重选", (d, w) -> clearPlan(this::home))
-        .setPositiveButton("沿用到今天", (d, w) -> { savePlan(); home(); }).show();
+        .setNegativeButton("取消", null).setNeutralButton("清空重选", (d, w) -> clearPlan(after))
+        .setPositiveButton("沿用到今天", (d, w) -> { savePlan(); after.run(); }).show();
     return true;
   }
 
@@ -7571,6 +7585,96 @@ public class Main extends Activity {
     navigate(1);
   }
 
+  LinkedHashMap<String, String[]> menuChoices() { return choices(); }
+  Map<String, Recipe> menuRecipes() { return recipesById(); }
+
+  private void openMenuLibrary(Runnable prev, int defaultMeal) {
+    MenuLibrary.open(this, () -> today(prev, menuScope), defaultMeal, (items, target) -> applyReusedMenu(items, target, prev));
+  }
+
+  private void quickReuseMenu(Runnable prev) {
+    MenuLibrary.promptQuickReuse(this, theme, activePickMeal(), choices(), recipesById(),
+        Fridge.load(this), (items, target) -> applyReusedMenu(items, target, prev));
+  }
+
+  private boolean alreadyCovered(int meal, MenuLibrary.DishRef ref) {
+    if (ref.key.endsWith("#all")) {
+      String pre = ref.recipeId + "#";
+      for (String k : mealPicked[meal]) if (k.equals(ref.key) || k.startsWith(pre)) return true;
+      return false;
+    }
+    return included(meal, ref.key, ref.recipeId);
+  }
+
+  private void commitReuse(List<MenuLibrary.DishRef> items, int target, boolean replace, Runnable prev) {
+    Set<String> prevKeys = new HashSet<>(mealPicked[target]);
+    String prevServ = buyPrefs().getString("servings_" + target, "");
+    if (replace) {
+      mealPicked[target].clear();
+      mealServings[target].clear();
+      mealChecked[target].removeIf(k -> !k.startsWith("m:"));
+      mealCheckedAmounts[target].keySet().removeIf(k -> !k.startsWith("m:"));
+      buyPrefs().edit().remove(removedPrefKey(target)).apply();
+      CookAssistant.cancelMealTimers(this, target == MEAL_LUNCH);
+    }
+    for (MenuLibrary.DishRef ref : items) {
+      if (!replace && alreadyCovered(target, ref)) continue;
+      selectDish(mealPicked[target], ref.key, true);
+      if (ref.hasServ()) mealServings[target].put(ref.key, new int[] {ref.baseServ, ref.targetServ});
+    }
+    pickMeal = target;
+    savePlan();
+    if (prevKeys.equals(mealPicked[target]) && prevServ.equals(buyPrefs().getString("servings_" + target, "")))
+      MenuLibrary.recordPlan(this, todayKey(), target, mealPicked[target], mealServings[target], choices(), recipesById());
+    say((replace ? "已替换" : "已追加到") + mealName(target));
+    today(prev, target);
+  }
+
+  private void applyReusedMenu(List<MenuLibrary.DishRef> items, int target, Runnable prev) {
+    if (items == null || items.isEmpty()) { say("没有可应用的有效菜品"); return; }
+    if (reviewOldPlan(true, () -> today(prev, menuScope))) return;
+    if (mealPicked[target].isEmpty()) { commitReuse(items, target, false, prev); return; }
+    theme.dialog(this).setTitle(mealName(target) + "已有 " + mealPicked[target].size() + " 道菜")
+        .setMessage("追加会去重并保留已有菜的份数；替换会清空" + mealName(target) + "原有菜品与菜品购菜状态（保留手动补买和另一餐）。")
+        .setNegativeButton("取消", null)
+        .setNeutralButton("追加", (d, w) -> commitReuse(items, target, false, prev))
+        .setPositiveButton("替换", (d, w) -> theme.dialog(this).setTitle("确认替换" + mealName(target) + "？")
+            .setMessage("旧菜品勾选与做菜进度将被清理，手动补买和" + mealName(otherMeal(target)) + "保持不变。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确认替换", (d2, w2) -> commitReuse(items, target, true, prev)).show())
+        .show();
+  }
+
+  private void saveCurrentAsSet(int scope) {
+    LinkedHashMap<String, String[]> all = choices();
+    Map<String, Recipe> recipes = recipesById();
+    if (scope == MEAL_LUNCH || scope == MEAL_DINNER) {
+      MenuLibrary.promptSaveSet(this, theme, todayKey() + " " + mealName(scope),
+          MenuLibrary.snapshot(mealPicked[scope], mealServings[scope], all, recipes), null);
+      return;
+    }
+    List<String> opts = new ArrayList<>(); List<Runnable> acts = new ArrayList<>();
+    for (int m = 0; m < 2; m++) if (!mealPicked[m].isEmpty()) {
+      final int meal = m;
+      opts.add(mealName(meal) + "（" + mealPicked[meal].size() + " 道）");
+      acts.add(() -> MenuLibrary.promptSaveSet(this, theme, todayKey() + " " + mealName(meal),
+          MenuLibrary.snapshot(mealPicked[meal], mealServings[meal], all, recipes), null));
+    }
+    if (!mealPicked[0].isEmpty() && !mealPicked[1].isEmpty()) {
+      opts.add("全天合计");
+      acts.add(() -> {
+        List<MenuLibrary.DishRef> merged = new ArrayList<>(MenuLibrary.snapshot(mealPicked[0], mealServings[0], all, recipes));
+        Set<String> seen = new HashSet<>(mealPicked[0]);
+        for (MenuLibrary.DishRef d : MenuLibrary.snapshot(mealPicked[1], mealServings[1], all, recipes))
+          if (seen.add(d.key)) merged.add(d);
+        MenuLibrary.promptSaveSet(this, theme, todayKey() + " 全天套餐", merged, null);
+      });
+    }
+    if (acts.size() == 1) { acts.get(0).run(); return; }
+    theme.dialog(this).setTitle("收藏哪一餐为套餐？").setItems(opts.toArray(new String[0]), (d, i) -> acts.get(i).run())
+        .setNegativeButton("取消", null).show();
+  }
+
   private void emptyDay() {
     emptyMealView(MEAL_ALL, false);
   }
@@ -7584,7 +7688,13 @@ public class Main extends Activity {
     tip.setGravity(Gravity.CENTER);
     gap(page, 18);
     Runnable goPick = () -> { if (meal == MEAL_LUNCH || meal == MEAL_DINNER) pickMeal = meal; home(); };
-    if (simple) { action(page, "去选菜", true, goPick); return; }
+    if (simple) {
+      LinearLayout btns = box(page, true);
+      grow(action(btns, "去选菜", true, goPick));
+      btns.addView(new Space(this), dp(10), 1);
+      grow(action(btns, "再来一桌", false, () -> quickReuseMenu(this::home)));
+      return;
+    }
     LinearLayout btns = box(page, true);
     TextView pickBtn = action(btns, "去选菜", false, goPick);
     grow(pickBtn);
@@ -7730,9 +7840,17 @@ public class Main extends Activity {
   private void today(Runnable prev, int scope) {
     menuScope = scope;
     LinearLayout head = kitchen(1, "今日菜单", prev);
-    if (simple) action(head, "返回", false, prev).setTextSize(Theme.META_SP);
-    if (!simple) glyph(head, 1, theme.accent, 18, "日期");
-    if (!simple) label(head, "  " + new java.text.SimpleDateFormat("M月d日 E", Locale.CHINA).format(new Date()), Theme.BODY_SP, theme.ink);
+    if (simple) {
+      action(head, "再来一桌", false, () -> quickReuseMenu(prev)).setTextSize(Theme.META_SP);
+      head.addView(new Space(this), dp(6), 1);
+      action(head, "返回", false, prev).setTextSize(Theme.META_SP);
+    } else {
+      glyph(head, 1, theme.accent, 16, "日期");
+      label(head, " " + new java.text.SimpleDateFormat("M月d日", Locale.CHINA).format(new Date()), Theme.META_SP, theme.muted);
+      head.addView(new Space(this), dp(8), 1);
+      TextView libBtn = action(head, "菜单库", false, () -> openMenuLibrary(prev, scope == MEAL_ALL ? activePickMeal() : scope));
+      libBtn.setTextSize(Theme.META_SP); libBtn.setMinHeight(dp(34)); pad(libBtn, 10, 4);
+    }
     stalePlanBanner(page, () -> today(prev, scope));
     if (simple && !stalePlanDate.isEmpty()) return;
     if (!anyPicked()) { emptyDay(); return; }
@@ -7843,6 +7961,9 @@ public class Main extends Activity {
     gap(list, 16);
     LinearLayout clearWrap = box(list, true);
     clearWrap.setGravity(Gravity.CENTER);
+    TextView saveSetBtn = action(clearWrap, "存为套餐", false, () -> saveCurrentAsSet(scope));
+    saveSetBtn.setTextSize(12); saveSetBtn.setMinHeight(dp(36)); pad(saveSetBtn, 14, 6);
+    clearWrap.addView(new Space(this), dp(14), 1);
     String clearText = scope == MEAL_ALL ? "清空今日菜单" : "清空" + mealName(scope) + "菜单";
     LinearLayout clearBtn = box(null, true);
     clearBtn.setGravity(Gravity.CENTER);
@@ -8017,8 +8138,12 @@ public class Main extends Activity {
     int other = otherMeal(meal);
     String keepNote = !mealPicked[other].isEmpty() ? mealName(other) + "菜单与采购清单已保留" : "";
     Runnable exitTo = simple ? this::home : () -> today(this::home, meal);
+    final String cookDate = todayKey();
+    final List<MenuLibrary.DishRef> cookSnap = MenuLibrary.snapshot(mealPicked[meal], mealServings[meal], all, recipes);
     CookAssistant ca = new CookAssistant(this, dishes, names, sources, images, planKey, owners, itemKeys, exitTo)
-        .setMealInfo(mealName(meal), keepNote, simple ? "返回菜谱" : "返回今日菜单", dishServings);
+        .setMealInfo(mealName(meal), keepNote, simple ? "返回菜谱" : "返回今日菜单", dishServings)
+        .setMealLibrary(() -> MenuLibrary.markCompleted(this, cookDate, meal, cookSnap),
+            simple ? null : () -> MenuLibrary.promptSaveSet(this, theme, cookDate + " " + mealName(meal), cookSnap, null));
     if (focusDish >= 0 || focusText != null) ca.focusStep(focusDish, focusText);
     ca.show();
   }
