@@ -9018,7 +9018,7 @@ public class Main extends Activity {
     }
     boolean[] narrow = {getResources().getConfiguration().screenWidthDp < 340};
     page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-      summary.setVisibility(b - t < dp(265) ? View.GONE : View.VISIBLE);
+      if (simple) summary.setVisibility(b - t < dp(265) ? View.GONE : View.VISIBLE);
       if (narrow[0] != (r - l < dp(340))) { narrow[0] = r - l < dp(340); redraw[0].run(); }
     });
     boolean[] seasExpanded = {buyPrefs().getBoolean("seasoning_expanded", false)};
@@ -9066,7 +9066,8 @@ public class Main extends Activity {
       LinearLayout sc = box(listBox, false);
       applySoftCard(sc, 16, 3);
       sc.setPadding(dp(12), 0, dp(12), dp(10));
-      TextView markBtn = label(null, "全部已有", 12, theme.accent);
+      TextView markBtn = new TextView(this);
+      markBtn.setText("全部已有"); markBtn.setTextSize(12); markBtn.setTextColor(theme.accent);
       markBtn.setTypeface(Typeface.DEFAULT_BOLD); markBtn.setSingleLine(); markBtn.setGravity(Gravity.CENTER);
       markBtn.setMinHeight(dp(30)); pad(markBtn, 11, 4);
       markBtn.setBackground(theme.ripple(theme.accentSoft, dp(15), Theme.withAlpha(theme.accent, 0x38), dp(1)));
