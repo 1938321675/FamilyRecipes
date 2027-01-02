@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 98,
-    "versionName": "0.10.25",
+    "versionCode": 99,
+    "versionName": "0.10.26",
     "date": "2027-01-02",
-    "notes": "改版「买菜清单」界面：顶部接入与首页、今日菜单一致的暖釉顶盖与紧凑进度条，顶栏精简为冰箱、圆形添加与「⋯」更多菜单；肉蛋、蔬菜等主食材按分类装入抬升白卡单列展示，常备调料合并为折叠白卡与紧凑流式胶囊，收起显示预览、展开一目了然。",
+    "notes": "修复 0.10.25 切换到「买菜清单」页面时因常备调料卡片按钮构造异常导致的闪退，并避免极矮分屏下顶部进度行反复隐藏闪烁。",
     "size": 52774043,
-    "sha256": "66604c725cff05e4b2232a12252bc5be3792dbb0f3aa985eef756c45fad7ca4b",
+    "sha256": "61dc7a596a5ff76ef1154421156bffcaad84374e876eddea9008b9c1fadbcf27",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.25/FamilyRecipes-0.10.25.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.26/FamilyRecipes-0.10.26.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 98,
+      "versionName": "0.10.25",
+      "date": "2027-01-02",
+      "notes": "改版「买菜清单」界面：顶部接入与首页、今日菜单一致的暖釉顶盖与紧凑进度条，顶栏精简为冰箱、圆形添加与「⋯」更多菜单；肉蛋、蔬菜等主食材按分类装入抬升白卡单列展示，常备调料合并为折叠白卡与紧凑流式胶囊，收起显示预览、展开一目了然。",
+      "size": 52774043,
+      "sha256": "66604c725cff05e4b2232a12252bc5be3792dbb0f3aa985eef756c45fad7ca4b",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.25/FamilyRecipes-0.10.25.apk"
+      ]
+    },
     {
       "versionCode": 97,
       "versionName": "0.10.24",
