@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 97,
-    "versionName": "0.10.24",
+    "versionCode": 98,
+    "versionName": "0.10.25",
     "date": "2027-01-02",
-    "notes": "改版「今日菜单」界面：顶部接入与首页一致的暖釉顶盖与餐次滑槽，消除滚动切边；午餐与晚餐独立装入抬升白卡，去除多余分割线并统一触感按钮；将分享买菜、重新配一桌、存为常用套餐与清空菜单统一收纳至顶栏右上角「⋯」，底部只保留清爽的继续选菜、买菜清单与开始做饭入口。",
-    "size": 52757660,
-    "sha256": "cc2e9a420800650b4039af04579f304a97f11e1988e2562a1dfeae7831bb992f",
+    "notes": "改版「买菜清单」界面：顶部接入与首页、今日菜单一致的暖釉顶盖与紧凑进度条，顶栏精简为冰箱、圆形添加与「⋯」更多菜单；肉蛋、蔬菜等主食材按分类装入抬升白卡单列展示，常备调料合并为折叠白卡与紧凑流式胶囊，收起显示预览、展开一目了然。",
+    "size": 52774043,
+    "sha256": "66604c725cff05e4b2232a12252bc5be3792dbb0f3aa985eef756c45fad7ca4b",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.24/FamilyRecipes-0.10.24.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.25/FamilyRecipes-0.10.25.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 97,
+      "versionName": "0.10.24",
+      "date": "2027-01-02",
+      "notes": "改版「今日菜单」界面：顶部接入与首页一致的暖釉顶盖与餐次滑槽，消除滚动切边；午餐与晚餐独立装入抬升白卡，去除多余分割线并统一触感按钮；将分享买菜、重新配一桌、存为常用套餐与清空菜单统一收纳至顶栏右上角「⋯」，底部只保留清爽的继续选菜、买菜清单与开始做饭入口。",
+      "size": 52757660,
+      "sha256": "cc2e9a420800650b4039af04579f304a97f11e1988e2562a1dfeae7831bb992f",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.24/FamilyRecipes-0.10.24.apk"
+      ]
+    },
     {
       "versionCode": 96,
       "versionName": "0.10.23",
