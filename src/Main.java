@@ -9109,7 +9109,7 @@ public class Main extends Activity {
           LinearLayout cell = groceryRow(bi, doneState, !doneState && Fridge.contains(fridge, bi.name), () -> {
             setBuyItemChecked(scope, bi, !doneState); savePlan(); refreshData[0].run();
           });
-          row.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
+          row.addView(cell, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
           bindLongClick.accept(cell, bi);
         }
       }
