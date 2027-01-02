@@ -308,6 +308,7 @@ public class Main extends Activity {
     cancelDeviceAuth(false);
     if (updater != null) updater.cancel();
     if (activeCook != null) { activeCook.release(); activeCook = null; }
+    LocalTts.releaseEngine();
     if (store != null) store.shutdown();
     worker.shutdownNow();
     photoPool.shutdownNow();
@@ -6286,6 +6287,9 @@ public class Main extends Activity {
     if (!simple) {
       settingsDivider(cookGroup);
       volumeNavSetting(cookGroup);
+      settingsDivider(cookGroup);
+      settingsRow(cookGroup, "做菜语音包", LocalTts.statusSummary(this),
+          () -> LocalTts.showSettingsDialog(this, () -> { skipNextAnim = true; settingsPage(); }));
       settingsDivider(cookGroup);
       settingsRow(cookGroup, "视频导入设置", "Wi-Fi 下载、原视频保留与字幕识别", this::videoSettings);
     }

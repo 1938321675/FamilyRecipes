@@ -26,7 +26,7 @@ try {
         finally { Pop-Location }
         $ocrJar="$out\classes.jar"
     }
-    $sources=@((Get-ChildItem "$root\src\*.java").FullName) + (Join-Path $PSScriptRoot 'RegressionCheck.java')
+    $sources=@((Get-ChildItem "$root\src" -Filter '*.java' -Recurse).FullName) + (Join-Path $PSScriptRoot 'RegressionCheck.java')
     & "$java\javac.exe" -encoding UTF-8 --release 8 -cp "$android;$ocrJar" -d $out @sources
     if($LASTEXITCODE -ne 0){ throw "javac failed: $LASTEXITCODE" }
     $parity=Join-Path $out 'parity.json'

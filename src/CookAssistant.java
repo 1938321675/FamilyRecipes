@@ -181,13 +181,41 @@ final class CookAssistant {
 
   private void onTtsFailed(String reason) {
     ttsFailed = true;
-    release();
-    if (voiceOn) {
-      voiceOn = false;
-      prefs.edit().putBoolean(KEY_VOICE, false).apply();
-      m.say(reason);
-      if (m.activeCook == this) show();
+    String fallback = pendingSpeech;
+    releaseSystemTts();
+    if (!voiceOn) return;
+    if (LocalTts.isInstalled(m)) {
+      if (fallback != null && !fallback.isEmpty()) speakLocal(fallback);
+      return;
     }
+    voiceOn = false;
+    prefs.edit().putBoolean(KEY_VOICE, false).apply();
+    if (m.activeCook == this) {
+      show();
+      LocalTts.showNeedPackDialog(m, () -> {
+        if (m.isFinishing() || m.isDestroyed()) return;
+        voiceOn = true;
+        lastSpoken = null;
+        prefs.edit().putBoolean(KEY_VOICE, true).apply();
+        if (m.activeCook == this) show();
+      });
+    } else {
+      m.say(reason);
+    }
+  }
+
+  private void speakLocal(String text) {
+    if (tts != null && ttsReady) try { tts.stop(); } catch (Exception ignored) {}
+    pendingSpeech = null;
+    LocalTts.speak(m, text, err -> {
+      if (m.isFinishing() || m.isDestroyed()) return;
+      if (voiceOn) {
+        voiceOn = false;
+        prefs.edit().putBoolean(KEY_VOICE, false).apply();
+        m.say(err);
+        if (m.activeCook == this) show();
+      }
+    });
   }
 
   private void deliverSpeech() {
@@ -203,8 +231,17 @@ final class CookAssistant {
   }
 
   private void speak(String text) {
-    if (text == null || text.trim().isEmpty() || ttsFailed) return;
-    pendingSpeech = text.trim();
+    if (text == null || text.trim().isEmpty()) return;
+    String clean = text.trim();
+    if (LocalTts.mode(m) == LocalTts.MODE_LOCAL && LocalTts.isInstalled(m)) {
+      speakLocal(clean);
+      return;
+    }
+    if (ttsFailed) {
+      if (LocalTts.isInstalled(m)) speakLocal(clean);
+      return;
+    }
+    pendingSpeech = clean;
     if (tts == null) {
       try {
         final TextToSpeech[] created = new TextToSpeech[1];
@@ -236,11 +273,20 @@ final class CookAssistant {
     deliverSpeech();
   }
 
-  private void stopSpeech() { pendingSpeech = null; if (tts != null && ttsReady) try { tts.stop(); } catch (Exception ignored) {} }
+  private void stopSpeech() {
+    pendingSpeech = null;
+    if (tts != null && ttsReady) try { tts.stop(); } catch (Exception ignored) {}
+    LocalTts.stop();
+  }
+
+  private void releaseSystemTts() {
+    pendingSpeech = null;
+    if (tts != null) { try { tts.shutdown(); } catch (Exception ignored) {} tts = null; ttsReady = false; }
+  }
 
   void release() {
     stopSpeech(); lastSpoken = null;
-    if (tts != null) { try { tts.shutdown(); } catch (Exception ignored) {} tts = null; ttsReady = false; }
+    releaseSystemTts();
   }
 
   boolean handleVolumeKey(KeyEvent e) {

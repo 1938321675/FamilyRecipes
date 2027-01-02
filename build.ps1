@@ -77,7 +77,35 @@ $hasPrev=Test-Path -LiteralPath $officialPrev
 if($hasOfficial -and !(Test-Path -LiteralPath $officialModel -PathType Leaf)){throw "Not a file: $officialModel"}
 if($hasPrev -and !(Test-Path -LiteralPath $officialPrev -PathType Leaf)){throw "Not a file: $officialPrev"}
 if($hasPrev -and !$hasOfficial){throw "Found models/official-previous.json without models/official-model.json"}
-$sources=(Get-ChildItem "$PSScriptRoot\src\*.java").FullName
+$ttsCache="$Tools\tts"
+$ttsAar='sherpa-onnx-static-link-onnxruntime-2.0.4.aar'
+$ttsAarSha='0A8A733AEEC4DA28F0A22375606EE1C7D8B9C7125BABD707A9A0D4E3A3975087'
+New-Item -ItemType Directory -Force $ttsCache | Out-Null
+$ttsAarFile="$ttsCache\$ttsAar"
+if(!(Test-Path $ttsAarFile)){run curl.exe -fsSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/$ttsAar" -o $ttsAarFile}
+if((Get-FileHash -Algorithm SHA256 $ttsAarFile).Hash -ne $ttsAarSha){throw "SHA256 mismatch: $ttsAarFile (remove it and rebuild)"}
+$ttsStage="$out\tts-stage"
+New-Item -ItemType Directory -Force $ttsStage | Out-Null
+Push-Location $ttsStage
+try { run "$java\jar.exe" xf $ttsAarFile jni } finally { Pop-Location }
+if($Abi -eq 'all'){
+    $ttsWant=@(Get-ChildItem "$ttsStage\jni" -Directory | ForEach-Object {$_.Name})
+} else {
+    $ttsWant=@($Abi.Split(',') | ForEach-Object {$_.Trim()} | Where-Object {$_})
+}
+$ttsKept=0
+foreach($a in $ttsWant){
+    $so="$ttsStage\jni\$a\libsherpa-onnx-jni.so"
+    if(Test-Path -LiteralPath $so -PathType Leaf){
+        New-Item -ItemType Directory -Force "$out\lib\$a" | Out-Null
+        Copy-Item -LiteralPath $so -Destination "$out\lib\$a\libsherpa-onnx-jni.so" -Force
+        $ttsKept++
+    }
+}
+if($ttsKept -lt 1){throw "No matching libsherpa-onnx-jni.so under AAR jni/ for -Abi '$Abi'"}
+$ttsNotice = "sherpa-onnx (v2.0.4)`nLicense: Apache License 2.0`nSource: https://github.com/k2-fsa/sherpa-onnx`n`nOptional on-demand offline Chinese voice pack: zh_CN-xiao_ya-medium (int8)`nDataset: BZNSYP (https://huggingface.co/openspeech/BZNSYP)`nLicense: Non-commercial use (https://www.data-baker.com/data/index/TNtts/)`n"
+[System.IO.File]::WriteAllText("$out\assets\licenses\sherpa-onnx.txt", $ttsNotice, [System.Text.UTF8Encoding]::new($false))
+$sources=(Get-ChildItem "$PSScriptRoot\src" -Filter '*.java' -Recurse).FullName
 run "$java\javac.exe" -encoding UTF-8 --release 8 -cp "$android;$ocrCache\classes.jar" -d "$out\classes" @sources
 if($hasOfficial){
     fetch json-20240303.jar 'https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar' '3CF6CD6892E32E2B4C1C39E0F52F5248A2F5B37646FDFBB79A66B46B618414ED'
