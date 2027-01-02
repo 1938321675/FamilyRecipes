@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 93,
-    "versionName": "0.10.20",
+    "versionCode": 94,
+    "versionName": "0.10.21",
     "date": "2027-01-02",
-    "notes": "完整模式「看冰箱做菜」按缺少的食材种数排序，卡片显示还缺什么，可筛选「食材齐」或「仅差一种」。合集按单道菜推荐，并减少牛肉与牛肉丸等相似名称的误匹配。",
-    "size": 52741275,
-    "sha256": "af4172ea54aad7432126be017e597c0da398232204242dadd0a5ab76dd061782",
+    "notes": "修复做菜助手已播报步骤在切换界面或查看原图返回后重复播报的问题（切新步骤、手动关开语音或重新开始仍正常朗读）；同时升级「帮我配一桌」，支持按套餐、人数、时间与冰箱预览缺料，锁菜换一桌并在确认后替换当前餐。",
+    "size": 52741276,
+    "sha256": "5a035a8ea50930c4f340a9cbce39f708de26558a20630a8d1edf5d4e0f4d2db8",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.20/FamilyRecipes-0.10.20.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.21/FamilyRecipes-0.10.21.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 93,
+      "versionName": "0.10.20",
+      "date": "2027-01-02",
+      "notes": "完整模式「看冰箱做菜」按缺少的食材种数排序，卡片显示还缺什么，可筛选「食材齐」或「仅差一种」。合集按单道菜推荐，并减少牛肉与牛肉丸等相似名称的误匹配。",
+      "size": 52741275,
+      "sha256": "af4172ea54aad7432126be017e597c0da398232204242dadd0a5ab76dd061782",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.20/FamilyRecipes-0.10.20.apk"
+      ]
+    },
     {
       "versionCode": 92,
       "versionName": "0.10.19",
