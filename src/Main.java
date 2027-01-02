@@ -432,7 +432,8 @@ public class Main extends Activity {
     boolean compactTab = !cooking;
     int side = cooking ? 16 : compactTab ? 11 : active == 1 ? 14 : 11;
     LinearLayout head;
-    if (active == 0) {
+    boolean hasCanopy = active == 0 || (active == 1 && !simple);
+    if (hasCanopy) {
       LinearLayout canopy = box(layout, false);
       canopy.setTag(UiKit.CANOPY_TAG);
       canopy.setBackground(theme.canopyDrawable(dp(22)));
@@ -467,7 +468,7 @@ public class Main extends Activity {
           grow(heading);
         }
       }
-      if (active != 0) gap(page, compactTab ? 2 : 6);
+      if (!hasCanopy) gap(page, compactTab ? 2 : 6);
       if (!theme.floatingNav) UiKit.line(layout, theme.divider);
       LinearLayout nav = box(null, true);
       if (theme.floatingNav) {
@@ -7839,22 +7840,63 @@ public class Main extends Activity {
   private void today(Runnable prev, int scope) {
     menuScope = scope;
     LinearLayout head = kitchen(1, "今日菜单", prev);
+    boolean hasCurrentDishes = anyPicked() && (scope == MEAL_ALL || !mealPicked[scope].isEmpty());
     if (simple) {
       action(head, "再来一桌", false, () -> quickReuseMenu(prev)).setTextSize(Theme.META_SP);
       head.addView(new Space(this), dp(6), 1);
       action(head, "返回", false, prev).setTextSize(Theme.META_SP);
     } else {
       glyph(head, 1, theme.accent, 16, "日期");
-      label(head, " " + new java.text.SimpleDateFormat("M月d日", Locale.CHINA).format(new Date()), Theme.META_SP, theme.muted);
-      head.addView(new Space(this), dp(8), 1);
+      label(head, " " + new java.text.SimpleDateFormat("M月d日", Locale.CHINA).format(new Date()), Theme.META_SP, theme.muted).setSingleLine();
+      head.addView(new Space(this), dp(6), 1);
       TextView libBtn = action(head, "菜单库", false, () -> openMenuLibrary(prev, scope == MEAL_ALL ? activePickMeal() : scope));
-      libBtn.setTextSize(Theme.META_SP); libBtn.setMinHeight(dp(34)); pad(libBtn, 10, 4);
+      libBtn.setSingleLine(); libBtn.setTextSize(Theme.META_SP); libBtn.setMinHeight(dp(34)); pad(libBtn, 10, 4);
+      if (hasCurrentDishes) {
+        FrameLayout moreWrap = new FrameLayout(this);
+        noClip(moreWrap);
+        FrameLayout disc = new FrameLayout(this);
+        int fill = theme.dark ? Theme.mix(theme.surface, Color.WHITE, 0.04f) : theme.surface;
+        disc.setBackground(theme.ripple(fill, dp(17), Theme.withAlpha(theme.border, theme.dark ? 0xA0 : 0x60), dp(1)));
+        theme.applyShadow(disc, dp(1));
+        TextView dots = new TextView(this);
+        dots.setText("⋯"); dots.setTextSize(17); dots.setTextColor(theme.ink);
+        dots.setGravity(Gravity.CENTER); dots.setIncludeFontPadding(false);
+        disc.addView(dots, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        moreWrap.addView(disc, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
+        moreWrap.setContentDescription("更多菜单操作");
+        moreWrap.setOnClickListener(v -> {
+          v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+          PopupMenu popup = theme.popup(this, moreWrap);
+          popup.getMenu().add(0, 1, 0, "分享给家人买菜");
+          popup.getMenu().add(0, 2, 1, "重新配一桌");
+          popup.getMenu().add(0, 3, 2, "存为常用套餐");
+          String clearText = scope == MEAL_ALL ? "清空今日菜单" : "清空" + mealName(scope) + "菜单";
+          popup.getMenu().add(0, 4, 3, clearText);
+          popup.setOnMenuItemClickListener(mi -> {
+            int id = mi.getItemId();
+            if (id == 1) shareMenuForScope(scope, choices(), recipesById());
+            else if (id == 2) {
+              if (scope == MEAL_LUNCH || scope == MEAL_DINNER) { autoMenuDialog(scope, prev); return true; }
+              theme.dialog(this).setTitle("为哪一餐重新配菜？")
+                  .setItems(new String[] {"午餐", "晚餐"}, (d, which) -> autoMenuDialog(which == 0 ? MEAL_LUNCH : MEAL_DINNER, prev))
+                  .setNegativeButton("取消", null).show();
+            } else if (id == 3) saveCurrentAsSet(scope);
+            else if (id == 4) confirmClearMenu(scope, () -> today(prev, scope));
+            return true;
+          });
+          popup.show();
+        });
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(38), dp(44));
+        mlp.leftMargin = dp(4);
+        head.addView(moreWrap, mlp);
+      }
     }
-    stalePlanBanner(page, () -> today(prev, scope));
+    View stale = stalePlanBanner(page, () -> today(prev, scope));
+    if (stale != null && !simple) ((LinearLayout.LayoutParams) stale.getLayoutParams()).topMargin = dp(4);
     if (simple && !stalePlanDate.isEmpty()) return;
     if (!anyPicked()) { emptyDay(); return; }
-    LinearLayout switchWrap = box(page, false);
-    switchWrap.setPadding(0, dp(2), 0, dp(6));
+    LinearLayout switchWrap = box(simple ? page : (LinearLayout) head.getParent(), false);
+    switchWrap.setPadding(0, dp(2), 0, dp(simple ? 6 : 2));
     int[] mealCounts = {mealPicked[MEAL_LUNCH].size(), mealPicked[MEAL_DINNER].size()};
     renderMealSwitch(switchWrap, new String[] {"全天", "午餐", "晚餐"},
         scope == MEAL_ALL ? 0 : scope == MEAL_LUNCH ? 1 : 2,
@@ -7869,6 +7911,10 @@ public class Main extends Activity {
     ScrollView scroll = new ScrollView(this);
     page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     LinearLayout list = box(null, false);
+    if (!simple) {
+      noClip(list);
+      list.setPadding(dp(2), dp(8), dp(2), dp(12));
+    }
     scroll.addView(list);
     if (!simple) {
       int totalDishCount = 0;
@@ -7882,8 +7928,8 @@ public class Main extends Activity {
         else subParts.add("预计 " + elapsed(md) + " 分钟");
       }
       FrameLayout banner = new FrameLayout(this);
-      banner.setBackground(theme.shape(theme.surfaceAlt, dp(12),
-          theme.framedCard ? theme.border : 0, theme.framedCard ? dp(1) : 0));
+      banner.setBackground(theme.heroCardDrawable(dp(14)));
+      theme.applyShadow(banner, dp(2));
       banner.setClipToOutline(true);
       list.addView(banner, -1, -2);
       ImageView art = new ImageView(this);
@@ -7893,7 +7939,7 @@ public class Main extends Activity {
       int deco = Math.max(0, Math.min(82, width - 270));
       banner.addView(art, new FrameLayout.LayoutParams(dp(deco), dp(deco * 5 / 6), Gravity.END | Gravity.CENTER_VERTICAL));
       LinearLayout content = box(null, false);
-      content.setPadding(dp(12), dp(8), dp(deco + 4), dp(8));
+      content.setPadding(dp(14), dp(10), dp(deco + 4), dp(10));
       banner.addView(content, -1, -2);
       String titlePrefix = scope == MEAL_ALL ? "今天吃这 " : mealName(scope) + "吃这 ";
       SpannableString title = new SpannableString(titlePrefix + totalDishCount + " 道");
@@ -7906,31 +7952,80 @@ public class Main extends Activity {
       LinearLayout stats = box(content, true);
       glyph(stats, 2, theme.accent, 16, "食材");
       label(stats, "  " + buildBuyItems(scope, all, recipes).size() + " 种食材", Theme.META_SP, theme.accent);
-      gap(list, 6);
+      gap(list, 10);
     }
     int width = getResources().getConfiguration().screenWidthDp;
     for (int meal : mealsToShow) {
-      if (scope == MEAL_ALL) {
-        LinearLayout gHead = box(list, true);
-        pad(gHead, 2, 6);
-        if (mealPicked[meal].isEmpty()) {
-          grow(label(gHead, mealName(meal) + " · 还没选菜", Theme.BODY_SP, theme.muted));
-          TextView pickOne = action(gHead, "去选菜", false, () -> { pickMeal = meal; home(); });
-          pickOne.setTextSize(13); pickOne.setMinHeight(dp(simple ? 42 : 32)); pad(pickOne, 10, 4);
-          gap(list, 6);
-          continue;
+      if (simple) {
+        if (scope == MEAL_ALL) {
+          LinearLayout gHead = box(list, true);
+          pad(gHead, 2, 6);
+          if (mealPicked[meal].isEmpty()) {
+            grow(label(gHead, mealName(meal) + " · 还没选菜", Theme.BODY_SP, theme.muted));
+            TextView pickOne = action(gHead, "去选菜", false, () -> { pickMeal = meal; home(); });
+            pickOne.setTextSize(13); pickOne.setMinHeight(dp(42)); pad(pickOne, 10, 4);
+            gap(list, 6);
+            continue;
+          }
+          List<List<Step>> md = new ArrayList<>();
+          prepareDishes(all, meal, recipes, md, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), null, null);
+          String gTitle = mealName(meal) + " · " + md.size() + " 道";
+          TextView gt = label(gHead, gTitle, 15, theme.ink);
+          gt.setTypeface(Typeface.DEFAULT_BOLD);
+          grow(gt);
+          TextView cookMeal = action(gHead, "开始做饭 →", true, () -> startCooking(all, meal, -1, null));
+          cookMeal.setTextSize(Theme.META_SP); cookMeal.setMinHeight(dp(40)); pad(cookMeal, 10, 4);
         }
+        renderMealDishRows(list, meal, all, recipes, width, prev);
+        if (scope == MEAL_ALL) gap(list, 8);
+        continue;
+      }
+      LinearLayout card = box(list, false);
+      applySoftCard(card, 16, 3);
+      if (scope == MEAL_ALL && mealPicked[meal].isEmpty()) {
+        LinearLayout gHead = box(card, true);
+        pad(gHead, 14, 11);
+        View dot = new View(this);
+        bg(dot, Theme.withAlpha(meal == MEAL_LUNCH ? theme.warm : theme.accent, 0x66), 3);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(6), dp(6));
+        dlp.rightMargin = dp(8);
+        gHead.addView(dot, dlp);
+        grow(label(gHead, mealName(meal) + " · 还没选菜", Theme.BODY_SP, theme.muted));
+        TextView pickOne = action(gHead, "去选菜", false, () -> { pickMeal = meal; home(); });
+        pickOne.setTextSize(13); pickOne.setMinHeight(dp(32)); pad(pickOne, 12, 4);
+        gap(list, 10);
+        continue;
+      }
+      card.setPadding(dp(12), dp(scope == MEAL_ALL ? 0 : 4), dp(12), dp(4));
+      if (scope == MEAL_ALL) {
         List<List<Step>> md = new ArrayList<>();
         prepareDishes(all, meal, recipes, md, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), null, null);
-        String gTitle = mealName(meal) + " · " + md.size() + " 道" + (simple ? "" : " · 预计 " + elapsed(md) + " 分钟");
-        TextView gt = label(gHead, gTitle, 15, theme.ink);
-        gt.setTypeface(Typeface.DEFAULT_BOLD);
-        grow(gt);
-        TextView cookMeal = action(gHead, "开始做饭 →", true, () -> startCooking(all, meal, -1, null));
-        cookMeal.setTextSize(simple ? Theme.META_SP : 12); cookMeal.setMinHeight(dp(simple ? 40 : 32)); pad(cookMeal, 10, 4);
+        LinearLayout gHead = box(card, true);
+        pad(gHead, 2, 10);
+        View dot = new View(this);
+        bg(dot, meal == MEAL_LUNCH ? theme.warm : theme.accent, 3);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(6), dp(6));
+        dlp.rightMargin = dp(8);
+        gHead.addView(dot, dlp);
+        TextView mTitle = label(gHead, mealName(meal), 15, theme.ink);
+        mTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        TextView sub = label(gHead, "  " + md.size() + " 道 · 约 " + elapsed(md) + " 分钟", 12, theme.muted);
+        sub.setSingleLine(); sub.setEllipsize(TextUtils.TruncateAt.END);
+        grow(sub);
+        TextView cookMeal = label(gHead, "做这餐 ›", 12, theme.accent);
+        cookMeal.setTypeface(Typeface.DEFAULT_BOLD);
+        cookMeal.setGravity(Gravity.CENTER);
+        cookMeal.setSingleLine();
+        cookMeal.setMinHeight(dp(30));
+        pad(cookMeal, 11, 4);
+        cookMeal.setBackground(theme.ripple(theme.accentSoft, dp(15), 0, 0));
+        cookMeal.setOnClickListener(v -> startCooking(all, meal, -1, null));
+        View headLine = new View(this);
+        headLine.setBackgroundColor(theme.divider);
+        card.addView(headLine, -1, dp(1));
       }
-      renderMealDishRows(list, meal, all, recipes, width, prev);
-      if (scope == MEAL_ALL) gap(list, 8);
+      renderMealDishRows(card, meal, all, recipes, width, prev);
+      gap(list, 10);
     }
     if (simple) {
       action(list, "继续选菜", false, () -> {
@@ -7941,56 +8036,47 @@ public class Main extends Activity {
           () -> { if (scope == MEAL_ALL) startCookEntry(all); else startCooking(all, scope, -1, null); });
       return;
     }
-    LinearLayout listBtns = box(list, true);
-    TextView more = action(listBtns, "＋  继续选菜", false, () -> {
+    TextView more = label(list, "＋  继续选菜", Theme.BODY_SP, theme.accent);
+    more.setTypeface(Typeface.DEFAULT_BOLD);
+    more.setGravity(Gravity.CENTER);
+    more.setMinHeight(dp(44));
+    pad(more, 14, 10);
+    more.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+    GradientDrawable dashBg = new GradientDrawable();
+    dashBg.setColor(Theme.withAlpha(theme.surface, theme.dark ? 0xB0 : 0xD8));
+    dashBg.setCornerRadius(dp(14));
+    dashBg.setStroke(dp(1), Theme.withAlpha(theme.accent, theme.dark ? 0x66 : 0x48), dp(5), dp(4));
+    more.setBackground(new android.graphics.drawable.RippleDrawable(
+        android.content.res.ColorStateList.valueOf(Theme.withAlpha(theme.accent, 0x18)),
+        dashBg, theme.shape(Color.WHITE, dp(14), 0, 0)));
+    more.setOnClickListener(v -> {
       if (scope == MEAL_LUNCH || scope == MEAL_DINNER) pickMeal = scope;
       home();
     });
-    grow(more); more.setBackground(null); more.setTextSize(Theme.BODY_SP);
-    TextView shareBtn = action(listBtns, "分享给家人买菜", false, () -> shareMenuForScope(scope, all, recipes));
-    shareBtn.setTextSize(Theme.META_SP); shareBtn.setMinHeight(dp(38)); pad(shareBtn, 11, 6);
-    listBtns.addView(new Space(this), dp(6), 1);
-    TextView repick = action(listBtns, "重新配一桌", false, () -> {
-      if (scope == MEAL_LUNCH || scope == MEAL_DINNER) { autoMenuDialog(scope, prev); return; }
-      theme.dialog(this).setTitle("为哪一餐重新配菜？")
-          .setItems(new String[] {"午餐", "晚餐"}, (d, which) -> autoMenuDialog(which == 0 ? MEAL_LUNCH : MEAL_DINNER, prev))
-          .setNegativeButton("取消", null).show();
-    });
-    repick.setTextSize(Theme.META_SP); repick.setMinHeight(dp(38)); pad(repick, 11, 6);
-    gap(list, 16);
-    LinearLayout clearWrap = box(list, true);
-    clearWrap.setGravity(Gravity.CENTER);
-    TextView saveSetBtn = action(clearWrap, "存为套餐", false, () -> saveCurrentAsSet(scope));
-    saveSetBtn.setTextSize(12); saveSetBtn.setMinHeight(dp(36)); pad(saveSetBtn, 14, 6);
-    clearWrap.addView(new Space(this), dp(14), 1);
-    String clearText = scope == MEAL_ALL ? "清空今日菜单" : "清空" + mealName(scope) + "菜单";
-    LinearLayout clearBtn = box(null, true);
-    clearBtn.setGravity(Gravity.CENTER);
-    clearBtn.setMinimumHeight(dp(36));
-    pad(clearBtn, 14, 6);
-    clearBtn.setBackground(theme.ripple(Color.TRANSPARENT, dp(10), 0, 0));
-    clearBtn.addView(trashIcon(theme.muted), dp(14), dp(14));
-    clearBtn.addView(new Space(this), dp(5), 1);
-    label(clearBtn, clearText, 12, theme.muted);
-    clearBtn.setContentDescription(clearText);
-    clearBtn.setOnClickListener(v -> confirmClearMenu(scope, () -> today(prev, scope)));
-    clearWrap.addView(clearBtn, -2, -2);
-    gap(list, 8);
+    gap(list, 6);
     LinearLayout buttons = box(page, true);
-    pad(buttons, 0, 6);
+    noClip(buttons);
+    buttons.setPadding(dp(3), dp(8), dp(3), dp(4));
     LinearLayout buy = box(buttons, true);
     grow(buy);
-    buy.setBackground(theme.ripple(theme.accentSoft, dp(10), 0, 0));
+    int buyPress = theme.dark ? 0x26ffffff : Theme.withAlpha(theme.ink, 0x12);
+    buy.setBackground(new android.graphics.drawable.RippleDrawable(
+        android.content.res.ColorStateList.valueOf(buyPress),
+        theme.tactileCardDrawable(dp(15), theme.framedCard ? dp(1) : 0, dp(3)),
+        theme.shape(Color.WHITE, dp(15), 0, 0)));
+    theme.applyShadow(buy, dp(3));
     buy.setGravity(Gravity.CENTER);
-    buy.setMinimumHeight(dp(46));
+    buy.setMinimumHeight(dp(48));
+    pad(buy, 12, 8);
     buy.addView(drawing(2, theme.accent), dp(20), dp(20));
     label(buy, "  买菜清单", Theme.ACTION_SP, theme.accent).setTypeface(Typeface.DEFAULT_BOLD);
     buy.setOnClickListener(v -> shoppingPage(scope));
-    buttons.addView(new Space(this), dp(9), 1);
+    buttons.addView(new Space(this), dp(10), 1);
     TextView cook = action(buttons, "开始做饭  →", true,
         () -> { if (scope == MEAL_ALL) startCookEntry(all); else startCooking(all, scope, -1, null); });
     grow(cook);
-    cook.setBackground(theme.ripple(theme.accent, dp(10), 0, 0));
+    cook.setMinHeight(dp(48));
+    theme.applyAccentShadow(cook, dp(3));
     cook.setTypeface(Typeface.DEFAULT_BOLD);
     cook.setTextSize(Theme.ACTION_SP);
   }
@@ -7998,6 +8084,7 @@ public class Main extends Activity {
   private void renderMealDishRows(LinearLayout list, int meal, LinkedHashMap<String, String[]> all,
       Map<String, Recipe> recipes, int width, Runnable prev) {
     int other = otherMeal(meal);
+    boolean hasRow = false;
     for (String key : new ArrayList<>(mealPicked[meal])) {
       String[] item = all.get(key);
       if (item == null) continue;
@@ -8068,10 +8155,16 @@ public class Main extends Activity {
         action(row, "更多", false, showMore).setTextSize(Theme.META_SP);
         continue;
       }
+      if (hasRow) {
+        View line = new View(this);
+        line.setBackgroundColor(theme.divider);
+        list.addView(line, -1, dp(1));
+      }
+      hasRow = true;
       int image = child ? childCover(r, dish, item[4], null) : finishedPhoto(r);
       LinearLayout row = box(list, true);
-      pad(row, 0, 4);
-      int w = Math.min(width * 30 / 100, 140);
+      pad(row, 0, 8);
+      int w = Math.min(width * 28 / 100, 116);
       photo(row, r, image, w, w * 58 / 100, 10);
       LinearLayout info = box(row, false);
       grow(info);
@@ -8093,8 +8186,7 @@ public class Main extends Activity {
         TextView servBtn = label(meta, servTextFinal, 12, effective != null ? theme.accent : theme.muted);
         if (effective != null) servBtn.setTypeface(Typeface.DEFAULT_BOLD);
         pad(servBtn, 8, 2);
-        servBtn.setBackground(theme.shape(effective != null ? theme.accentSoft : theme.surface, dp(8),
-            effective != null ? 0 : theme.border, effective != null ? 0 : dp(1)));
+        servBtn.setBackground(theme.ripple(effective != null ? theme.accentSoft : theme.surfaceAlt, dp(10), 0, 0));
         servBtn.setContentDescription("调整" + mealName(meal) + "人数");
         servBtn.setOnClickListener(v -> openServFinal.run());
       }
@@ -8103,9 +8195,6 @@ public class Main extends Activity {
       more.setTextColor(theme.muted);
       more.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(44)));
       more.setOnClickListener(v -> showMore.run());
-      View line = new View(this);
-      line.setBackgroundColor(theme.divider);
-      list.addView(line, -1, dp(1));
     }
   }
 
