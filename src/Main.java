@@ -432,7 +432,7 @@ public class Main extends Activity {
     boolean compactTab = !cooking;
     int side = cooking ? 16 : compactTab ? 11 : active == 1 ? 14 : 11;
     LinearLayout head;
-    boolean hasCanopy = active == 0 || (active == 1 && !simple);
+    boolean hasCanopy = active == 0 || ((active == 1 || active == 2) && !simple);
     if (hasCanopy) {
       LinearLayout canopy = box(layout, false);
       canopy.setTag(UiKit.CANOPY_TAG);
@@ -8662,19 +8662,249 @@ public class Main extends Activity {
     return row;
   }
 
+  private static final class ChipFlow extends ViewGroup {
+    private final int hGap, vGap;
+    ChipFlow(Context c, int hGapPx, int vGapPx) { super(c); hGap = hGapPx; vGap = vGapPx; }
+    @Override protected void onMeasure(int ws, int hs) {
+      int maxW = MeasureSpec.getMode(ws) == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : MeasureSpec.getSize(ws);
+      int avail = Math.max(0, maxW - getPaddingLeft() - getPaddingRight());
+      int x = 0, y = 0, rowH = 0, maxX = 0;
+      for (int i = 0; i < getChildCount(); i++) {
+        View child = getChildAt(i);
+        if (child.getVisibility() == GONE) continue;
+        child.measure(MeasureSpec.makeMeasureSpec(avail, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+        int cw = child.getMeasuredWidth(), ch = child.getMeasuredHeight();
+        if (x > 0 && x + cw > avail) { y += rowH + vGap; x = 0; rowH = 0; }
+        x += cw + hGap;
+        if (x - hGap > maxX) maxX = x - hGap;
+        if (ch > rowH) rowH = ch;
+      }
+      int w = maxW == Integer.MAX_VALUE ? maxX + getPaddingLeft() + getPaddingRight() : maxW;
+      int h = (rowH > 0 || y > 0 ? y + rowH : 0) + getPaddingTop() + getPaddingBottom();
+      setMeasuredDimension(resolveSize(w, ws), resolveSize(h, hs));
+    }
+    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+      int pl = getPaddingLeft(), avail = Math.max(0, r - l - pl - getPaddingRight());
+      int x = pl, y = getPaddingTop(), rowH = 0;
+      for (int i = 0; i < getChildCount(); i++) {
+        View child = getChildAt(i);
+        if (child.getVisibility() == GONE) continue;
+        int cw = child.getMeasuredWidth(), ch = child.getMeasuredHeight();
+        if (x > pl && x - pl + cw > avail) { y += rowH + vGap; x = pl; rowH = 0; }
+        child.layout(x, y, x + cw, y + ch);
+        x += cw + hGap;
+        if (ch > rowH) rowH = ch;
+      }
+    }
+  }
+
+  private LinearLayout buyCardHead(LinearLayout card, int dotColor, String title, String sub, TextView rightBtn) {
+    LinearLayout gHead = box(card, true);
+    pad(gHead, 2, 10);
+    View dot = new View(this);
+    bg(dot, dotColor, 3);
+    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(6), dp(6));
+    dlp.rightMargin = dp(8);
+    gHead.addView(dot, dlp);
+    TextView mTitle = label(gHead, title, 15, theme.ink);
+    mTitle.setTypeface(Typeface.DEFAULT_BOLD);
+    TextView subTv = label(gHead, "  " + sub, 12, theme.muted);
+    subTv.setSingleLine(); subTv.setEllipsize(TextUtils.TruncateAt.END);
+    grow(subTv);
+    if (rightBtn != null) gHead.addView(rightBtn);
+    View headLine = new View(this);
+    headLine.setBackgroundColor(theme.divider);
+    card.addView(headLine, -1, dp(1));
+    return gHead;
+  }
+
+  private LinearLayout groceryRow(LinearLayout card, BuyItem bi, boolean done, boolean hasFridge,
+      boolean withDivider, Runnable onToggle) {
+    if (withDivider) {
+      View line = new View(this);
+      line.setBackgroundColor(theme.divider);
+      card.addView(line, -1, dp(1));
+    }
+    LinearLayout row = box(card, true);
+    row.setMinimumHeight(dp(54));
+    row.setBackground(theme.ripple(Color.TRANSPARENT, dp(10), 0, 0));
+    pad(row, 2, 8);
+    FrameLayout slot = new FrameLayout(this);
+    int id = FoodArt.icon(this, bi.name);
+    if (id != 0) {
+      ImageView picture = new ImageView(this);
+      picture.setImageResource(id);
+      picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
+      slot.addView(picture, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
+    } else {
+      String ch = bi.name.isEmpty() ? "食" : bi.name.substring(0, 1);
+      int[] colors = theme.categoryColors(group(bi.name));
+      TextView initial = new TextView(this);
+      initial.setText(ch); initial.setTextSize(16); initial.setTextColor(colors[1]);
+      initial.setTypeface(Typeface.DEFAULT_BOLD); initial.setGravity(Gravity.CENTER);
+      bg(initial, colors[0], 17);
+      slot.addView(initial, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
+    }
+    row.addView(slot, dp(36), dp(36));
+    LinearLayout detail = box(row, false);
+    grow(detail);
+    detail.setPadding(dp(10), 0, dp(8), 0);
+    TextView name = label(detail, bi.name, Theme.BODY_SP, done ? theme.muted : theme.ink);
+    name.setTypeface(Typeface.DEFAULT_BOLD);
+    if (done) name.setPaintFlags(name.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+    if (!bi.showAmt.isEmpty() || (!done && hasFridge)) {
+      String meta = bi.showAmt;
+      if (!done && hasFridge) meta = meta.isEmpty() ? "家里已有" : meta + " · 家里已有";
+      TextView metaTv = label(detail, meta, 12, (!done && hasFridge) ? theme.accent : theme.muted);
+      if (!done && hasFridge) metaTv.setTypeface(Typeface.DEFAULT_BOLD);
+    }
+    if (!bi.note.isEmpty()) {
+      boolean warn = bi.note.contains("需补买");
+      TextView noteTv = label(detail, bi.note, 11, warn ? theme.warm : theme.muted);
+      if (warn) noteTv.setTypeface(Typeface.DEFAULT_BOLD);
+      noteTv.setMaxLines(2); noteTv.setEllipsize(TextUtils.TruncateAt.END);
+    }
+    View mark = done ? drawing(8, theme.accent) : new View(this);
+    if (!done) {
+      bg(mark, theme.surface, 10);
+      ((GradientDrawable) mark.getBackground()).setStroke(dp(1), theme.muted);
+    }
+    row.addView(mark, dp(20), dp(20));
+    row.setOnClickListener(v -> {
+      if (reviewOldPlan()) return;
+      v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+      onToggle.run();
+    });
+    return row;
+  }
+
+  private LinearLayout seasChip(ChipFlow flow, BuyItem bi, boolean hasFridge, Runnable onToggle) {
+    boolean warn = bi.note.contains("需补买");
+    LinearLayout chip = new LinearLayout(this);
+    chip.setOrientation(LinearLayout.HORIZONTAL);
+    chip.setGravity(Gravity.CENTER_VERTICAL);
+    chip.setMinimumHeight(dp(34));
+    chip.setPadding(dp(9), dp(6), dp(10), dp(6));
+    chip.setBackground(theme.ripple(warn ? theme.warmSoft : theme.surfaceAlt, dp(16),
+        Theme.withAlpha(warn ? theme.warm : theme.border, theme.dark ? 0xB0 : 0x80), dp(1)));
+    View dot = new View(this);
+    bg(dot, theme.surface, 7);
+    ((GradientDrawable) dot.getBackground()).setStroke(dp(1), warn ? theme.warm : theme.muted);
+    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(14), dp(14));
+    dlp.rightMargin = dp(6);
+    chip.addView(dot, dlp);
+    TextView name = label(chip, bi.name, Theme.META_SP, warn ? theme.warm : theme.ink);
+    name.setTypeface(Typeface.DEFAULT_BOLD); name.setSingleLine();
+    name.setEllipsize(TextUtils.TruncateAt.END);
+    if (!bi.showAmt.isEmpty()) label(chip, " " + bi.showAmt, 11, theme.muted).setSingleLine();
+    if (warn) {
+      TextView wTv = label(chip, " 需补买", 11, theme.warm);
+      wTv.setTypeface(Typeface.DEFAULT_BOLD); wTv.setSingleLine();
+    } else if (hasFridge) {
+      TextView fTv = label(chip, " 已有", 11, theme.accent);
+      fTv.setTypeface(Typeface.DEFAULT_BOLD); fTv.setSingleLine();
+    }
+    chip.setOnClickListener(v -> {
+      if (reviewOldPlan()) return;
+      v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+      onToggle.run();
+    });
+    flow.addView(chip);
+    return chip;
+  }
+
   void shoppingPage() { shoppingPage(buyScope); }
 
   void shoppingPage(int scope) {
     buyScope = scope;
     LinearLayout head = kitchen(2, "买菜清单", simple ? this::home : this::planDay);
-    TextView impBtn = label(head, simple ? "接收清单" : "导入口令", Theme.META_SP, theme.accent);
-    impBtn.setTypeface(Typeface.DEFAULT_BOLD); impBtn.setSingleLine();
-    impBtn.setBackground(theme.ripple(theme.accentSoft, dp(14), 0, 0));
-    pad(impBtn, 10, 5);
-    impBtn.setMinHeight(dp(36)); impBtn.setGravity(Gravity.CENTER);
-    impBtn.setOnClickListener(v -> openImportShareDialog());
+    final Set<String> fridge = simple ? Collections.emptySet() : Fridge.load(this);
+    final List<BuyItem>[] itemsRef = new List[] {new ArrayList<>()};
+    final List<String>[] unknownRef = new List[] {new ArrayList<>()};
+    Runnable copyUnbought = () -> {
+      int[] order = {0, 1, 2, 4, 3};
+      List<List<BuyItem>> grouped = new ArrayList<>();
+      for (int i = 0; i < GROUPS.length; i++) grouped.add(new ArrayList<>());
+      int n = 0;
+      for (BuyItem bi : itemsRef[0]) { if (!bi.bought) { grouped.get(group(bi.name)).add(bi); n++; } }
+      if (n == 0) { say(itemsRef[0].isEmpty() ? "暂无食材可复制" : "没有未买的清单项"); return; }
+      StringBuilder sb = new StringBuilder("今日买菜清单（").append(mealName(scope)).append("）");
+      for (int g : order) {
+        List<BuyItem> list = grouped.get(g);
+        if (list.isEmpty()) continue;
+        sb.append("\n\n【").append(GROUPS[g]).append("】");
+        for (BuyItem bi : list) {
+          sb.append("\n□ ").append(bi.name).append(bi.showAmt.isEmpty() ? "" : "  ").append(bi.showAmt);
+          if (!bi.note.isEmpty() && !bi.note.equals(bi.source)) sb.append("（").append(bi.note).append("）");
+        }
+      }
+      if (!unknownRef[0].isEmpty()) {
+        sb.append("\n\n注：以下菜谱需另核对图片食材：");
+        for (String name : unknownRef[0]) sb.append("\n- ").append(name);
+      }
+      ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+          .setPrimaryClip(ClipData.newPlainText("买菜清单", sb.toString()));
+      say("已复制 " + n + " 项" + mealName(scope) + "未买食材，可直接发到微信");
+    };
+    if (simple) {
+      TextView impBtn = label(head, "接收清单", Theme.META_SP, theme.accent);
+      impBtn.setTypeface(Typeface.DEFAULT_BOLD); impBtn.setSingleLine();
+      impBtn.setBackground(theme.ripple(theme.accentSoft, dp(14), 0, 0));
+      pad(impBtn, 10, 5); impBtn.setMinHeight(dp(36)); impBtn.setGravity(Gravity.CENTER);
+      impBtn.setOnClickListener(v -> openImportShareDialog());
+    } else {
+      TextView fridgeBtn = label(head, fridge.isEmpty() ? "冰箱" : "冰箱(" + fridge.size() + ")", Theme.META_SP, theme.warmInk);
+      fridgeBtn.setSingleLine(); fridgeBtn.setGravity(Gravity.CENTER); fridgeBtn.setMinHeight(dp(34));
+      fridgeBtn.setBackground(theme.ripple(theme.warmSoft, dp(17), Theme.withAlpha(theme.border, theme.dark ? 0xA0 : 0x80), dp(1)));
+      pad(fridgeBtn, 10, 4);
+      fridgeBtn.setOnClickListener(v -> Fridge.showDialog(this, theme, () -> shoppingPage(scope)));
+      FrameLayout addWrap = new FrameLayout(this); noClip(addWrap);
+      FrameLayout addDisc = new FrameLayout(this);
+      addDisc.setBackground(theme.tactileRipple(theme.accent, dp(17))); theme.applyAccentShadow(addDisc, dp(2));
+      TextView plusTv = new TextView(this);
+      plusTv.setText("+"); plusTv.setTextSize(21); plusTv.setTextColor(theme.onAccent);
+      plusTv.setGravity(Gravity.CENTER); plusTv.setIncludeFontPadding(false); plusTv.setTypeface(mediumTitle());
+      addDisc.addView(plusTv, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+      addWrap.addView(addDisc, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
+      addWrap.setContentDescription("添加食材");
+      addWrap.setOnClickListener(v -> {
+        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        addFood(scope, () -> shoppingPage(scope));
+      });
+      LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(38), dp(44)); alp.leftMargin = dp(6);
+      head.addView(addWrap, alp);
+      FrameLayout moreWrap = new FrameLayout(this); noClip(moreWrap);
+      FrameLayout disc = new FrameLayout(this);
+      int mFill = theme.dark ? Theme.mix(theme.surface, Color.WHITE, 0.04f) : theme.surface;
+      disc.setBackground(theme.ripple(mFill, dp(17), Theme.withAlpha(theme.border, theme.dark ? 0xA0 : 0x60), dp(1)));
+      theme.applyShadow(disc, dp(1));
+      TextView dots = new TextView(this);
+      dots.setText("⋯"); dots.setTextSize(17); dots.setTextColor(theme.ink);
+      dots.setGravity(Gravity.CENTER); dots.setIncludeFontPadding(false);
+      disc.addView(dots, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+      moreWrap.addView(disc, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
+      moreWrap.setContentDescription("更多买菜操作");
+      moreWrap.setOnClickListener(v -> {
+        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        PopupMenu popup = theme.popup(this, moreWrap);
+        popup.getMenu().add(0, 1, 0, "复制未买清单");
+        popup.getMenu().add(0, 2, 1, "导入家人口令");
+        popup.getMenu().add(0, 3, 2, "查看今日菜单");
+        popup.setOnMenuItemClickListener(mi -> {
+          int id = mi.getItemId();
+          if (id == 1) copyUnbought.run();
+          else if (id == 2) openImportShareDialog();
+          else if (id == 3) today(() -> shoppingPage(scope), scope);
+          return true;
+        });
+        popup.show();
+      });
+      LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(38), dp(44)); mlp.leftMargin = dp(4);
+      head.addView(moreWrap, mlp);
+    }
     if (!simple && !anyPicked() && !hasManualItems()) { emptyDay(); return; }
     View staleBanner = stalePlanBanner(page, () -> shoppingPage(scope));
+    if (staleBanner != null && !simple) ((LinearLayout.LayoutParams) staleBanner.getLayoutParams()).topMargin = dp(4);
     if (simple && staleBanner != null) return;
     if (simple && !anyPicked() && !hasManualItems()) {
       gap(page, 30);
@@ -8711,71 +8941,57 @@ public class Main extends Activity {
       pad(share, 4, 6);
       share.setOnClickListener(v -> shareMenuForScope(scope, choices(), recipesById()));
     }
-    LinearLayout scopeWrap = box(page, false);
-    scopeWrap.setPadding(0, dp(2), 0, dp(4));
+    LinearLayout topHost = simple ? page : (LinearLayout) head.getParent();
+    LinearLayout scopeWrap = box(topHost, false);
+    scopeWrap.setPadding(0, dp(2), 0, dp(simple ? 4 : 2));
     final LinkedHashMap<String, String[]> all = choices();
     final Map<String, Recipe> recipes = recipesById();
-    final Set<String> fridge = simple ? Collections.emptySet() : Fridge.load(this);
     final int[] selected = {0};
-    final List<BuyItem>[] itemsRef = new List[] {new ArrayList<>()};
     final Map<String, List<String>>[] sourcesRef = new Map[] {new HashMap<>()};
-    final List<String>[] unknownRef = new List[] {new ArrayList<>()};
     final Runnable[] refreshData = new Runnable[1];
-    Runnable syncScopeBar = () -> {
-      int ln = buildBuyItems(MEAL_LUNCH, all, recipes).size();
-      int dn = buildBuyItems(MEAL_DINNER, all, recipes).size();
-      int an = buildBuyItems(MEAL_ALL, all, recipes).size();
-      renderMealSwitch(scopeWrap, new String[] {"一起买", "午餐", "晚餐"},
-          scope == MEAL_ALL ? 0 : scope == MEAL_LUNCH ? 1 : 2,
-          new int[] {an, ln, dn}, false, idx -> {
-            int next = idx == 0 ? MEAL_ALL : idx == 1 ? MEAL_LUNCH : MEAL_DINNER;
-            if (next != buyScope) shoppingPage(next);
-          });
-    };
+    Runnable syncScopeBar = () -> renderMealSwitch(scopeWrap, new String[] {"一起买", "午餐", "晚餐"},
+        scope == MEAL_ALL ? 0 : scope == MEAL_LUNCH ? 1 : 2,
+        new int[] {buildBuyItems(MEAL_ALL, all, recipes).size(),
+            buildBuyItems(MEAL_LUNCH, all, recipes).size(), buildBuyItems(MEAL_DINNER, all, recipes).size()},
+        false, idx -> {
+          int next = idx == 0 ? MEAL_ALL : idx == 1 ? MEAL_LUNCH : MEAL_DINNER;
+          if (next != buyScope) shoppingPage(next);
+        });
     syncScopeBar.run();
-    LinearLayout summary = box(page, false);
-    pad(summary, 4, 0);
+    LinearLayout summary = box(topHost, false);
+    pad(summary, 4, simple ? 0 : 2);
     LinearLayout status = box(summary, true);
-    TextView count = label(status, "", 15, theme.ink);
+    TextView count = label(status, "", simple ? 15 : 13, simple ? theme.ink : theme.muted);
     count.setTypeface(mediumTitle());
-    grow(count);
-    if (!simple) {
-      TextView fridgeBtn = label(status, fridge.isEmpty() ? "冰箱" : "冰箱(" + fridge.size() + ")", Theme.META_SP, theme.warmInk);
-      fridgeBtn.setBackground(theme.ripple(theme.warmSoft, dp(12), theme.border, dp(1)));
-      pad(fridgeBtn, 9, 4);
-      fridgeBtn.setOnClickListener(v -> Fridge.showDialog(this, theme, () -> shoppingPage(scope)));
-      status.addView(new Space(this), dp(8), 1);
-      TextView menu = label(status, "今日菜单  ›", Theme.META_SP, theme.accent);
-      pad(menu, 2, 6);
-      menu.setOnClickListener(v -> today(() -> shoppingPage(scope), scope));
-    }
+    if (simple) grow(count);
     String sharedTitle = buyPrefs().getString("shared_title", "");
     int trackRadius = 6;
     FrameLayout track = new FrameLayout(this);
     bg(track, theme.progressTrack, trackRadius);
+    if (!simple) {
+      status.addView(new Space(this), dp(10), 1);
+      status.addView(track, new LinearLayout.LayoutParams(0, dp(5), 1));
+    }
     if (!sharedTitle.isEmpty() && hasManualItems()) {
       TextView st = label(summary, "家人分享：" + sharedTitle, 12, theme.accent);
-      st.setMaxLines(1); st.setEllipsize(TextUtils.TruncateAt.END);
-      pad(st, 0, 2);
+      st.setMaxLines(1); st.setEllipsize(TextUtils.TruncateAt.END); pad(st, 0, 2);
     }
-    summary.addView(track, -1, dp(4));
+    if (simple) summary.addView(track, -1, dp(4));
     View fill = new View(this);
     if (theme.framedCard) {
       GradientDrawable grad = new GradientDrawable(
           GradientDrawable.Orientation.LEFT_RIGHT, new int[] {theme.accent, theme.warm});
       grad.setCornerRadius(dp(trackRadius));
       fill.setBackground(grad);
-    } else {
-      bg(fill, theme.accent, trackRadius);
-    }
+    } else bg(fill, theme.accent, trackRadius);
     track.addView(fill, -1, -1);
     fill.setScaleX(0);
-    // 完整模式与简洁模式复用同一分类栏与筛选逻辑。
     HorizontalScrollView filters = new HorizontalScrollView(this);
     filters.setHorizontalScrollBarEnabled(false);
-    pad(filters, 0, 3);
+    pad(filters, 0, simple ? 3 : 2);
     filters.setFillViewport(true);
-    page.addView(filters, -1, -2);
+    if (simple) page.addView(filters, -1, -2);
+    else { FrameLayout filterClip = new FrameLayout(this); filterClip.addView(filters, -1, -2); topHost.addView(filterClip, -1, -2); }
     LinearLayout tabs = box(null, true);
     filters.addView(tabs);
     FrameLayout panel = new FrameLayout(this);
@@ -8783,77 +8999,107 @@ public class Main extends Activity {
     ScrollView scroll = new ScrollView(this);
     panel.addView(scroll, -1, -1);
     LinearLayout body = box(null, false);
+    if (!simple) noClip(body);
     scroll.addView(body);
     LinearLayout listBox = box(body, false);
+    if (!simple) { noClip(listBox); listBox.setPadding(dp(2), dp(8), dp(2), dp(12)); }
     final Runnable[] redraw = new Runnable[1];
     final TextView[] longTip = new TextView[1];
     int doneTab = GROUPS.length + 1;
     for (int i = 0; i <= doneTab; i++) {
       int index = i;
       TextView tab = label(tabs, "", Theme.META_SP, theme.ink);
-      tab.setGravity(Gravity.CENTER);
-      tab.setMinHeight(dp(34));
+      tab.setGravity(Gravity.CENTER); tab.setMinHeight(dp(34));
       LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2, 1);
       if (theme.pillTabs) tlp.rightMargin = dp(5);
       tab.setLayoutParams(tlp);
-      tab.setOnClickListener(v -> {
-        selected[0] = index;
-        redraw[0].run();
-        scroll.scrollTo(0, 0);
-      });
+      tab.setOnClickListener(v -> { selected[0] = index; redraw[0].run(); scroll.scrollTo(0, 0); });
       pad(tab, theme.pillTabs ? 10 : 8, theme.pillTabs ? 5 : 8);
     }
     boolean[] narrow = {getResources().getConfiguration().screenWidthDp < 340};
     page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
       summary.setVisibility(b - t < dp(265) ? View.GONE : View.VISIBLE);
-      if (narrow[0] != (r - l < dp(340))) {
-        narrow[0] = r - l < dp(340);
-        redraw[0].run();
-      }
+      if (narrow[0] != (r - l < dp(340))) { narrow[0] = r - l < dp(340); redraw[0].run(); }
     });
     boolean[] seasExpanded = {buyPrefs().getBoolean("seasoning_expanded", false)};
+    java.util.function.BiConsumer<View, BuyItem> bindLongClick = (target, bi) -> {
+      if (simple && !bi.manual) return;
+      target.setOnLongClickListener(v -> {
+        if (reviewOldPlan()) return true;
+        List<String> fromList = sourcesRef[0].getOrDefault(bi.name, Collections.emptyList());
+        String msg = bi.manual ? "来源：" + bi.source
+            : "分菜用量：\n" + (fromList.isEmpty() ? "未知" : TextUtils.join("\n", fromList));
+        theme.dialog(this).setTitle(bi.name + (bi.totalAmt.isEmpty() ? "" : "  " + bi.totalAmt)).setMessage(msg)
+            .setNegativeButton("取消", null).setPositiveButton("从清单移除", (d, which) -> {
+              int[] meals = scope == MEAL_ALL ? new int[] {MEAL_LUNCH, MEAL_DINNER} : new int[] {scope};
+              for (int meal : meals) {
+                if (!bi.inMeal[meal]) continue;
+                if (bi.manual) {
+                  List<String[]> mRows = loadManualRows(meal);
+                  mRows.removeIf(r -> bi.mealKeys[meal].contains(itemKey(r)));
+                  saveManualRows(meal, mRows);
+                } else {
+                  Set<String> removed = new HashSet<>(rawRemoved(meal));
+                  removed.addAll(bi.mealKeys[meal]);
+                  buyPrefs().edit().putStringSet(removedPrefKey(meal), removed).apply();
+                }
+                for (String rk : bi.mealKeys[meal]) { mealChecked[meal].remove(rk); mealCheckedAmounts[meal].remove(rk); }
+              }
+              savePlan(); refreshData[0].run();
+            }).show();
+        return true;
+      });
+    };
     java.util.function.BiConsumer<List<BuyItem>, Boolean> renderGrid = (visible, done) -> {
       for (int i = 0; i < visible.size();) {
         LinearLayout row = box(listBox, true);
         for (int col = 0; col < (narrow[0] ? 1 : 2); col++) {
           if (col > 0) row.addView(new Space(this), dp(6), 1);
-          if (i == visible.size()) {
-            row.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
-            break;
-          }
+          if (i == visible.size()) { row.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1)); break; }
           BuyItem bi = visible.get(i++);
-          LinearLayout food = grocery(row, bi, done, !done && Fridge.contains(fridge, bi.name), refreshData[0]);
-          if (!simple || bi.manual) food.setOnLongClickListener(v -> {
-            if (reviewOldPlan()) return true;
-            List<String> fromList = sourcesRef[0].getOrDefault(bi.name, Collections.emptyList());
-            String message = bi.manual ? "来源：" + bi.source
-                : "分菜用量：\n" + (fromList.isEmpty() ? "未知" : TextUtils.join("\n", fromList));
-            theme.dialog(this).setTitle(bi.name + (bi.totalAmt.isEmpty() ? "" : "  " + bi.totalAmt)).setMessage(message)
-                .setNegativeButton("取消", null).setPositiveButton("从清单移除", (d, which) -> {
-                  int[] meals = scope == MEAL_ALL ? new int[] {MEAL_LUNCH, MEAL_DINNER} : new int[] {scope};
-                  for (int meal : meals) {
-                    if (!bi.inMeal[meal]) continue;
-                    if (bi.manual) {
-                      List<String[]> mRows = loadManualRows(meal);
-                      mRows.removeIf(r -> bi.mealKeys[meal].contains(itemKey(r)));
-                      saveManualRows(meal, mRows);
-                    } else {
-                      Set<String> removed = new HashSet<>(rawRemoved(meal));
-                      removed.addAll(bi.mealKeys[meal]);
-                      buyPrefs().edit().putStringSet(removedPrefKey(meal), removed).apply();
-                    }
-                    for (String rk : bi.mealKeys[meal]) {
-                      mealChecked[meal].remove(rk);
-                      mealCheckedAmounts[meal].remove(rk);
-                    }
-                  }
-                  savePlan();
-                  refreshData[0].run();
-                }).show();
-            return true;
-          });
+          bindLongClick.accept(grocery(row, bi, done, !done && Fridge.contains(fridge, bi.name), refreshData[0]), bi);
         }
         gap(listBox, 6);
+      }
+    };
+    java.util.function.BiConsumer<List<BuyItem>, Boolean> renderSeasCard = (seasItems, collapsible) -> {
+      LinearLayout sc = box(listBox, false);
+      applySoftCard(sc, 16, 3);
+      sc.setPadding(dp(12), 0, dp(12), dp(10));
+      TextView markBtn = label(null, "全部已有", 12, theme.accent);
+      markBtn.setTypeface(Typeface.DEFAULT_BOLD); markBtn.setSingleLine(); markBtn.setGravity(Gravity.CENTER);
+      markBtn.setMinHeight(dp(30)); pad(markBtn, 11, 4);
+      markBtn.setBackground(theme.ripple(theme.accentSoft, dp(15), Theme.withAlpha(theme.accent, 0x38), dp(1)));
+      markBtn.setOnClickListener(v -> {
+        if (reviewOldPlan()) return;
+        for (BuyItem bi : seasItems) setBuyItemChecked(scope, bi, true);
+        savePlan(); say("已将 " + seasItems.size() + " 项调料标为已有，可在「已买」撤销"); refreshData[0].run();
+      });
+      String sTitle = collapsible ? "常备调料（" + seasItems.size() + " 项）" : "调料";
+      String sSub = collapsible ? (seasExpanded[0] ? "收起 ▴" : "展开 ▾") : seasItems.size() + " 项";
+      LinearLayout sHead = buyCardHead(sc, theme.categoryColors(3)[1], sTitle, sSub, markBtn);
+      if (collapsible) sHead.setOnClickListener(v -> {
+        seasExpanded[0] = !seasExpanded[0];
+        buyPrefs().edit().putBoolean("seasoning_expanded", seasExpanded[0]).apply();
+        redraw[0].run();
+      });
+      if (collapsible && !seasExpanded[0]) {
+        int pn = Math.min(4, seasItems.size());
+        StringBuilder pv = new StringBuilder();
+        for (int i = 0; i < pn; i++) { if (i > 0) pv.append(" · "); pv.append(seasItems.get(i).name); }
+        if (seasItems.size() > pn) pv.append(" 等 ").append(seasItems.size()).append(" 项");
+        TextView pvTv = label(sc, pv.toString(), 12, theme.muted);
+        pvTv.setSingleLine(); pvTv.setEllipsize(TextUtils.TruncateAt.END);
+        pvTv.setPadding(dp(2), dp(10), dp(2), dp(0));
+      } else {
+        ChipFlow flow = new ChipFlow(this, dp(6), dp(6));
+        flow.setPadding(0, dp(10), 0, 0);
+        sc.addView(flow, -1, -2);
+        for (BuyItem bi : seasItems) {
+          bindLongClick.accept(seasChip(flow, bi, Fridge.contains(fridge, bi.name), () -> {
+            setBuyItemChecked(scope, bi, true); savePlan(); refreshData[0].run();
+          }), bi);
+        }
       }
     };
     refreshData[0] = () -> {
@@ -8870,17 +9116,13 @@ public class Main extends Activity {
       List<BuyItem> bought = new ArrayList<>();
       List<List<BuyItem>> groups = new ArrayList<>();
       for (int i = 0; i < GROUPS.length; i++) groups.add(new ArrayList<>());
-      for (BuyItem bi : items) {
-        if (bi.bought) bought.add(bi);
-        else groups.get(group(bi.name)).add(bi);
-      }
-      count.setText(buyScopeName(scope) + " · 已买 " + bought.size() + " / " + items.size());
+      for (BuyItem bi : items) { if (bi.bought) bought.add(bi); else groups.get(group(bi.name)).add(bi); }
+      count.setText((simple ? buyScopeName(scope) + " · " : "") + "已买 " + bought.size() + " / " + items.size());
       fill.setPivotX(0);
       fill.animate().scaleX(items.isEmpty() ? 0 : (float) bought.size() / items.size()).setDuration(180).start();
       List<BuyItem> remaining = new ArrayList<>();
       for (List<BuyItem> g : groups) remaining.addAll(g);
-      groups.add(0, remaining);
-      groups.add(bought);
+      groups.add(0, remaining); groups.add(bought);
       for (int i = 0; i <= doneTab; i++) {
         TextView tab = (TextView) tabs.getChildAt(i);
         tab.setText(i == 0 ? "未买 " + remaining.size() : i == doneTab ? "已买 " + bought.size() : GROUPS[i - 1]);
@@ -8897,114 +9139,128 @@ public class Main extends Activity {
               : (mealPicked[scope].isEmpty() ? mealName(scope) + "还没选菜，也没有待买食材。" : mealName(scope) + "暂未识别出食材，可手动添加。");
           pad(label(listBox, emptyMsg, Theme.BODY_SP, theme.muted), 4, 12);
           if ((scope == MEAL_ALL && !anyPicked()) || (scope != MEAL_ALL && mealPicked[scope].isEmpty())) {
-            action(listBox, "去选菜", false, () -> {
-              if (scope == MEAL_LUNCH || scope == MEAL_DINNER) pickMeal = scope;
-              home();
-            });
+            action(listBox, "去选菜", false, () -> { if (scope == MEAL_LUNCH || scope == MEAL_DINNER) pickMeal = scope; home(); });
           }
         } else if (selected[0] == 0 && remaining.isEmpty()) {
           LinearLayout doneBox = box(listBox, false);
           doneBox.setGravity(Gravity.CENTER_HORIZONTAL);
           doneBox.setPadding(dp(20), dp(simple ? 28 : 42), dp(20), dp(24));
-          LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(56), dp(56));
-          blp.bottomMargin = dp(12);
+          LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(56), dp(56)); blp.bottomMargin = dp(12);
           doneBox.addView(drawing(2, theme.accent), blp);
-          String doneTitleStr = scope == MEAL_ALL ? "今天的食材买齐啦" : mealName(scope) + "的食材买齐啦";
-          TextView doneTitle = label(doneBox, doneTitleStr, 17, theme.ink);
-          doneTitle.setTypeface(mediumTitle()); doneTitle.setGravity(Gravity.CENTER);
-          gap(doneBox, 6);
-          TextView doneSub = label(doneBox, "共 " + bought.size() + " 项，可在「已买」查看或撤销", Theme.META_SP, theme.muted);
-          doneSub.setGravity(Gravity.CENTER);
+          TextView doneTitle = label(doneBox, (scope == MEAL_ALL ? "今天" : mealName(scope)) + "的食材买齐啦", 17, theme.ink);
+          doneTitle.setTypeface(mediumTitle()); doneTitle.setGravity(Gravity.CENTER); gap(doneBox, 6);
+          label(doneBox, "共 " + bought.size() + " 项，可在「已买」查看或撤销", Theme.META_SP, theme.muted).setGravity(Gravity.CENTER);
           gap(doneBox, 18);
           TextView cookBtn = action(doneBox, "去做饭", true,
               () -> { if (scope == MEAL_ALL) startCookEntry(all); else startCooking(all, scope, -1, null); });
           cookBtn.setTextSize(15); cookBtn.setMinimumWidth(dp(148));
         } else {
-          String tip = done ? "还没有已买食材。" : remaining.isEmpty() ? "全部买齐了，可在「已买」中查看或撤销。"
-              : "该分类暂无未买食材。";
-          pad(label(listBox, tip, Theme.BODY_SP, theme.muted), 4, 12);
+          pad(label(listBox, done ? "还没有已买食材。" : remaining.isEmpty() ? "全部买齐了，可在「已买」中查看或撤销。"
+              : "该分类暂无未买食材。", Theme.BODY_SP, theme.muted), 4, 12);
         }
       } else if (selected[0] == 0) {
         List<BuyItem> mainItems = new ArrayList<>(), seasItems = new ArrayList<>(), fridgeItems = new ArrayList<>();
         for (BuyItem bi : visible) {
           if (Fridge.contains(fridge, bi.name)) fridgeItems.add(bi);
-          if (group(bi.name) == 3) seasItems.add(bi);
-          else mainItems.add(bi);
+          if (group(bi.name) == 3) seasItems.add(bi); else mainItems.add(bi);
         }
         if (!fridgeItems.isEmpty()) {
-          LinearLayout fBar = box(listBox, true); theme.applyCard(fBar, dp(10), dp(1), theme.framedCard ? dp(1) : 0); pad(fBar, 10, 6);
-          TextView fl = label(fBar, "冰箱已有（" + fridgeItems.size() + " 项）", 14, theme.accent); fl.setTypeface(Typeface.DEFAULT_BOLD); grow(fl);
+          LinearLayout fBar = box(listBox, true);
+          if (simple) { theme.applyCard(fBar, dp(10), dp(1), theme.framedCard ? dp(1) : 0); pad(fBar, 10, 6); }
+          else { applySoftCard(fBar, 16, 3); pad(fBar, 14, 8); }
+          TextView fl = label(fBar, "冰箱已有（" + fridgeItems.size() + " 项）", 14, theme.accent);
+          fl.setTypeface(Typeface.DEFAULT_BOLD); grow(fl);
           TextView markF = action(fBar, "一键已备", false, () -> {
             for (BuyItem f : fridgeItems) setBuyItemChecked(scope, f, true);
             savePlan(); say("已将 " + fridgeItems.size() + " 项冰箱已有食材标为已备，可在「已买」撤销"); refreshData[0].run();
           });
-          markF.setTextSize(13); markF.setMinHeight(dp(34)); pad(markF, 12, 4); gap(listBox, 6);
+          markF.setTextSize(13); markF.setMinHeight(dp(34)); pad(markF, 12, 4);
+          gap(listBox, simple ? 6 : 10);
         }
-        renderGrid.accept(mainItems, false);
-        if (!seasItems.isEmpty()) {
-          if (!mainItems.isEmpty()) gap(listBox, 4);
-          LinearLayout fold = box(listBox, true);
-          theme.applyCard(fold, dp(10), dp(1), theme.framedCard ? dp(1) : 0);
-          pad(fold, 10, 6);
-          TextView toggle = label(fold, "常备调料（" + seasItems.size() + " 项）  " + (seasExpanded[0] ? "收起 ▴" : "展开 ▾"), 14, theme.ink);
-          toggle.setTypeface(Typeface.DEFAULT_BOLD);
-          toggle.setMinimumHeight(dp(40));
-          toggle.setGravity(Gravity.CENTER_VERTICAL);
-          grow(toggle);
-          toggle.setOnClickListener(v -> {
-            seasExpanded[0] = !seasExpanded[0];
-            buyPrefs().edit().putBoolean("seasoning_expanded", seasExpanded[0]).apply();
-            redraw[0].run();
-          });
-          TextView markAll = action(fold, "调料已有", false, () -> {
-            if (reviewOldPlan()) return;
-            for (BuyItem bi : seasItems) setBuyItemChecked(scope, bi, true);
-            savePlan();
-            say("已将 " + seasItems.size() + " 项调料标为已有，可在「已买」撤销");
-            refreshData[0].run();
-          });
-          markAll.setTextSize(13);
-          markAll.setMinHeight(dp(36));
-          pad(markAll, 12, 6);
-          gap(listBox, 6);
-          if (seasExpanded[0]) renderGrid.accept(seasItems, false);
+        if (simple) {
+          renderGrid.accept(mainItems, false);
+          if (!seasItems.isEmpty()) {
+            if (!mainItems.isEmpty()) gap(listBox, 4);
+            LinearLayout fold = box(listBox, true);
+            theme.applyCard(fold, dp(10), dp(1), theme.framedCard ? dp(1) : 0); pad(fold, 10, 6);
+            TextView toggle = label(fold, "常备调料（" + seasItems.size() + " 项）  " + (seasExpanded[0] ? "收起 ▴" : "展开 ▾"), 14, theme.ink);
+            toggle.setTypeface(Typeface.DEFAULT_BOLD); toggle.setMinimumHeight(dp(40)); toggle.setGravity(Gravity.CENTER_VERTICAL);
+            grow(toggle);
+            toggle.setOnClickListener(v -> {
+              seasExpanded[0] = !seasExpanded[0];
+              buyPrefs().edit().putBoolean("seasoning_expanded", seasExpanded[0]).apply(); redraw[0].run();
+            });
+            TextView markAll = action(fold, "调料已有", false, () -> {
+              if (reviewOldPlan()) return;
+              for (BuyItem bi : seasItems) setBuyItemChecked(scope, bi, true);
+              savePlan(); say("已将 " + seasItems.size() + " 项调料标为已有，可在「已买」撤销"); refreshData[0].run();
+            });
+            markAll.setTextSize(13); markAll.setMinHeight(dp(36)); pad(markAll, 12, 6);
+            gap(listBox, 6);
+            if (seasExpanded[0]) renderGrid.accept(seasItems, false);
+          }
+        } else {
+          for (int g : new int[] {0, 1, 2, 4}) {
+            List<BuyItem> list = groups.get(g + 1);
+            if (list.isEmpty()) continue;
+            LinearLayout catCard = box(listBox, false);
+            applySoftCard(catCard, 16, 3); catCard.setPadding(dp(12), 0, dp(12), dp(4));
+            buyCardHead(catCard, theme.categoryColors(g)[1], GROUPS[g], list.size() + " 项", null);
+            for (int i = 0; i < list.size(); i++) {
+              BuyItem bi = list.get(i);
+              bindLongClick.accept(groceryRow(catCard, bi, false, Fridge.contains(fridge, bi.name), i > 0, () -> {
+                setBuyItemChecked(scope, bi, true); savePlan(); refreshData[0].run();
+              }), bi);
+            }
+            gap(listBox, 10);
+          }
+          if (!seasItems.isEmpty()) renderSeasCard.accept(seasItems, true);
         }
-      } else {
+      } else if (simple) {
         renderGrid.accept(visible, done);
+      } else if (selected[0] == 4) {
+        renderSeasCard.accept(visible, false);
+      } else {
+        int g = done ? -1 : selected[0] - 1;
+        LinearLayout catCard = box(listBox, false);
+        applySoftCard(catCard, 16, 3); catCard.setPadding(dp(12), 0, dp(12), dp(4));
+        buyCardHead(catCard, done ? theme.accent : theme.categoryColors(g)[1],
+            done ? "已买" : GROUPS[g], visible.size() + " 项", null);
+        for (int i = 0; i < visible.size(); i++) {
+          BuyItem bi = visible.get(i);
+          bindLongClick.accept(groceryRow(catCard, bi, done, !done && Fridge.contains(fridge, bi.name), i > 0, () -> {
+            setBuyItemChecked(scope, bi, !done); savePlan(); refreshData[0].run();
+          }), bi);
+        }
       }
     };
     itemsRef[0] = buildBuyItems(scope, all, recipes);
     unknownRef[0] = new ArrayList<>();
     sourcesRef[0] = collectShoppingSources(scope, all, recipes, unknownRef[0]);
-    LinearLayout add = box(null, true);
-    add.setGravity(Gravity.CENTER);
-    add.setMinimumHeight(dp(44));
-    pad(add, 14, 4);
-    add.setBackground(theme.ripple(theme.accentSoft, dp(50), Theme.withAlpha(theme.accent, 0x44), dp(1)));
-    applySoftShadow(add, 1);
-    label(add, "+", 16, theme.accent).setTypeface(Typeface.DEFAULT_BOLD);
-    add.addView(new Space(this), dp(5), 1);
-    TextView addLabel = label(add, "添加食材", Theme.BODY_SP, theme.accent);
-    addLabel.setTypeface(Typeface.DEFAULT_BOLD); addLabel.setSingleLine();
-    FrameLayout.LayoutParams addLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
-    addLp.setMarginEnd(dp(16) - page.getPaddingEnd());
-    addLp.bottomMargin = dp(theme.floatingNav ? 12 : 16);
-    panel.addView(add, addLp);
-    add.setOnClickListener(v -> {
-      if (simple && reviewOldPlan()) return;
-      addFood(scope, () -> {
-        selected[0] = 0;
-        filters.scrollTo(0, 0);
-        refreshData[0].run();
-      });
-    });
-    add.addOnLayoutChangeListener((v, l, t, right, b, ol, ot, or, ob) ->
-        body.setPadding(0, 0, 0, b - t + addLp.bottomMargin + dp(8)));
     if (simple) {
+      LinearLayout add = box(null, true);
+      add.setGravity(Gravity.CENTER); add.setMinimumHeight(dp(44)); pad(add, 14, 4);
+      add.setBackground(theme.ripple(theme.accentSoft, dp(50), Theme.withAlpha(theme.accent, 0x44), dp(1)));
+      applySoftShadow(add, 1);
+      label(add, "+", 16, theme.accent).setTypeface(Typeface.DEFAULT_BOLD);
+      add.addView(new Space(this), dp(5), 1);
+      TextView addLabel = label(add, "添加食材", Theme.BODY_SP, theme.accent);
+      addLabel.setTypeface(Typeface.DEFAULT_BOLD); addLabel.setSingleLine();
+      FrameLayout.LayoutParams addLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+      addLp.setMarginEnd(dp(16) - page.getPaddingEnd());
+      addLp.bottomMargin = dp(theme.floatingNav ? 12 : 16);
+      panel.addView(add, addLp);
+      add.setOnClickListener(v -> {
+        if (reviewOldPlan()) return;
+        addFood(scope, () -> { selected[0] = 0; filters.scrollTo(0, 0); refreshData[0].run(); });
+      });
+      add.addOnLayoutChangeListener((v, l, t, right, b, ol, ot, or, ob) ->
+          body.setPadding(0, 0, 0, b - t + addLp.bottomMargin + dp(8)));
       redraw[0].run();
       if (!unknownRef[0].isEmpty()) label(body, "请对照原图补充食材：" + TextUtils.join("、", unknownRef[0]), Theme.BODY_SP, theme.warm);
       return;
     }
+    body.setPadding(0, 0, 0, dp(theme.floatingNav ? 12 : 16));
     if (!unknownRef[0].isEmpty()) {
       LinearLayout warn = card(body);
       label(warn, "以下菜谱未识别出食材，请核对图片或手动补充：", Theme.BODY_SP, theme.warm);
@@ -9013,43 +9269,6 @@ public class Main extends Activity {
     longTip[0] = label(body, "长按食材查看来源或移除", 12, theme.muted);
     pad(longTip[0], 4, 8);
     redraw[0].run();
-    head.addView(new Space(this), dp(8), 1);
-    LinearLayout copy = box(head, true);
-    copy.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
-    copy.setGravity(Gravity.CENTER_VERTICAL);
-    copy.setMinimumHeight(dp(36));
-    copy.addView(drawing(11, theme.accent), dp(16), dp(16));
-    label(copy, "  复制未买", Theme.META_SP, theme.accent);
-    pad(copy, 4, 6);
-    copy.setOnClickListener(v -> {
-      int[] order = {0, 1, 2, 4, 3};
-      List<List<BuyItem>> grouped = new ArrayList<>();
-      for (int i = 0; i < GROUPS.length; i++) grouped.add(new ArrayList<>());
-      int n = 0;
-      for (BuyItem bi : itemsRef[0]) {
-        if (bi.bought) continue;
-        grouped.get(group(bi.name)).add(bi);
-        n++;
-      }
-      if (n == 0) { say(itemsRef[0].isEmpty() ? "暂无食材可复制" : "没有未买的清单项"); return; }
-      StringBuilder sb = new StringBuilder("今日买菜清单（").append(mealName(scope)).append("）");
-      for (int g : order) {
-        List<BuyItem> list = grouped.get(g);
-        if (list.isEmpty()) continue;
-        sb.append("\n\n【").append(GROUPS[g]).append("】");
-        for (BuyItem bi : list) {
-          sb.append("\n□ ").append(bi.name).append(bi.showAmt.isEmpty() ? "" : "  ").append(bi.showAmt);
-          if (!bi.note.isEmpty() && !bi.note.equals(bi.source)) sb.append("（").append(bi.note).append("）");
-        }
-      }
-      if (!unknownRef[0].isEmpty()) {
-        sb.append("\n\n注：以下菜谱需另核对图片食材：");
-        for (String name : unknownRef[0]) sb.append("\n- ").append(name);
-      }
-      ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-      cm.setPrimaryClip(ClipData.newPlainText("买菜清单", sb.toString()));
-      say("已复制 " + n + " 项" + mealName(scope) + "未买食材，可直接发到微信");
-    });
   }
 
   // ===== 今日菜单轻量口令分享 =====
