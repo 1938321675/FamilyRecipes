@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 100,
-    "versionName": "0.10.27",
+    "versionCode": 101,
+    "versionName": "0.10.28",
     "date": "2027-01-02",
-    "notes": "普通模式买菜清单按分类双列展示，一屏可见更多食材。点按整格勾选，长按查看用量和备菜提示。窄屏自动保留单列。",
-    "size": 52774043,
-    "sha256": "b085403b082316cbc30df8acf0d4933a50e06be1b80108b3e83e63e49df3955a",
+    "notes": "修复 0.10.27 买菜清单只显示分类和数量、食材区域空白的问题，保留双列布局。",
+    "size": 52774044,
+    "sha256": "df22870bed2c355995f7c908f2aa6c131efe91998e53b868f0ee7f19de19acc4",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.27/FamilyRecipes-0.10.27.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.28/FamilyRecipes-0.10.28.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 100,
+      "versionName": "0.10.27",
+      "date": "2027-01-02",
+      "notes": "普通模式买菜清单按分类双列展示，一屏可见更多食材。点按整格勾选，长按查看用量和备菜提示。窄屏自动保留单列。",
+      "size": 52774043,
+      "sha256": "b085403b082316cbc30df8acf0d4933a50e06be1b80108b3e83e63e49df3955a",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.27/FamilyRecipes-0.10.27.apk"
+      ]
+    },
     {
       "versionCode": 99,
       "versionName": "0.10.26",
