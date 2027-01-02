@@ -46,6 +46,7 @@ final class CookAssistant {
   private TextToSpeech tts;
   private String pendingSpeech;
   private Step lastSpoken;
+  private static final Map<String, String> LAST_SPOKEN = new HashMap<>();
   private final Map<Step, Integer> owner = new IdentityHashMap<>();
   private final Set<Step> done = new HashSet<>();
   private final Map<Step, Long> timers = new LinkedHashMap<>();
@@ -122,6 +123,9 @@ final class CookAssistant {
       if (staleSingleProgress() || staleMergedSingle()) {
         prefs.edit().remove(key).apply();
         reset();
+      } else {
+        String tok = stepToken(current);
+        if (tok != null && tok.equals(LAST_SPOKEN.get(key))) lastSpoken = current;
       }
       return;
     } catch (JSONException e) { m.say("无法读取上次进度，已重新排程"); }
@@ -179,6 +183,10 @@ final class CookAssistant {
     catch (Exception e) { recorded.remove(i); m.say("记录做菜次数失败"); }
   }
 
+  private String stepToken(Step s) {
+    return s == null ? null : started + "|" + plan.indexOf(s) + "|" + s.text;
+  }
+
   private void onTtsFailed(String reason) {
     ttsFailed = true;
     String fallback = pendingSpeech;
@@ -189,6 +197,8 @@ final class CookAssistant {
       return;
     }
     voiceOn = false;
+    lastSpoken = null;
+    LAST_SPOKEN.remove(key);
     prefs.edit().putBoolean(KEY_VOICE, false).apply();
     if (m.activeCook == this) {
       show();
@@ -196,6 +206,7 @@ final class CookAssistant {
         if (m.isFinishing() || m.isDestroyed()) return;
         voiceOn = true;
         lastSpoken = null;
+        LAST_SPOKEN.remove(key);
         prefs.edit().putBoolean(KEY_VOICE, true).apply();
         if (m.activeCook == this) show();
       });
@@ -211,6 +222,8 @@ final class CookAssistant {
       if (m.isFinishing() || m.isDestroyed()) return;
       if (voiceOn) {
         voiceOn = false;
+        lastSpoken = null;
+        LAST_SPOKEN.remove(key);
         prefs.edit().putBoolean(KEY_VOICE, false).apply();
         m.say(err);
         if (m.activeCook == this) show();
@@ -285,7 +298,7 @@ final class CookAssistant {
   }
 
   void release() {
-    stopSpeech(); lastSpoken = null;
+    stopSpeech();
     releaseSystemTts();
   }
 
@@ -464,6 +477,8 @@ final class CookAssistant {
     started = System.currentTimeMillis();
     finished = 0;
     current = null;
+    lastSpoken = null;
+    LAST_SPOKEN.remove(key);
     overview = false;
     filter = -1;
     schedule();
@@ -835,7 +850,7 @@ final class CookAssistant {
   private void toggleVoice() {
     voiceOn = !voiceOn;
     prefs.edit().putBoolean(KEY_VOICE, voiceOn).apply();
-    if (voiceOn) { ttsFailed = false; lastSpoken = null; }
+    if (voiceOn) { ttsFailed = false; lastSpoken = null; LAST_SPOKEN.remove(key); }
     else stopSpeech();
     show();
   }
@@ -970,6 +985,7 @@ final class CookAssistant {
       guide(body, page, current, countdown);
       if (voiceOn && current != lastSpoken) {
         lastSpoken = current;
+        LAST_SPOKEN.put(key, stepToken(current));
         String headText = heading(current);
         String bodyText = splitStepText(current, headText)[1].replace('\n', ' ');
         speak(headText + "。" + bodyText);

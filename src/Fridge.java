@@ -89,7 +89,7 @@ final class Fridge {
     return new Match(hits, missing);
   }
 
-  private static String join(List<String> items) {
+  static String join(List<String> items) {
     StringBuilder sb = new StringBuilder();
     for (int i = 0; i < Math.min(3, items.size()); i++) { if (i > 0) sb.append('、'); sb.append(items.get(i)); }
     return items.size() > 3 ? sb.append('等').toString() : sb.toString();

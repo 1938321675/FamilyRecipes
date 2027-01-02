@@ -2844,19 +2844,23 @@ public class Main extends Activity {
   private void autoMenuDialog(Runnable prev) { autoMenuDialog(activePickMeal(), prev); }
 
   private void autoMenuDialog(int meal, Runnable prev) {
-    List<String[]> candidates = CookPlan.autoMenuCandidates(choices(), recipesById(), System.currentTimeMillis());
-    if (candidates.isEmpty()) { say("先添加几道菜谱再来配一桌吧"); return; }
-    theme.dialog(this).setTitle("帮我配一桌 · " + mealName(meal)).setItems(new String[] {"两菜一汤（荤素均衡）", "三菜一汤（丰盛一桌）", "快手一人食（少油快炒）"}, (d, which) -> {
-      List<String> selected = CookPlan.autoMenu(candidates, which, new Random());
+    LinkedHashMap<String, String[]> snapChoices = new LinkedHashMap<>(choices());
+    Map<String, Recipe> snapRecipes = new HashMap<>(recipesById());
+    MenuPlanner.show(this, theme, worker, mealName(meal), snapChoices, snapRecipes, Fridge.load(this), (chosen, targetPeople) -> {
       mealPicked[meal].clear();
-      mealPicked[meal].addAll(selected);
       mealServings[meal].clear();
+      for (MenuPlanner.Cand c : chosen) {
+        mealPicked[meal].add(c.key);
+        if (targetPeople > 0 && c.hasDetail && c.baseServ > 0
+            && !(targetPeople == c.baseServ && c.recipe.servings.get(c.servingKey) == null))
+          mealServings[meal].put(c.key, new int[] {c.baseServ, targetPeople});
+      }
       pickMeal = meal;
       savePlan();
       CookAssistant.cancelMealTimers(this, meal == MEAL_LUNCH);
-      say("已为" + mealName(meal) + "搭配 " + selected.size() + " 道菜，可点右侧微调");
+      say("已为" + mealName(meal) + "搭配 " + chosen.size() + " 道菜" + (targetPeople > 0 ? "（" + targetPeople + "人）" : "") + "，可点右侧微调");
       today(prev, meal);
-    }).setNegativeButton("取消", null).show();
+    });
   }
 
   void detail(Recipe r, String[] child, Runnable prev, boolean readOnly, String result) {

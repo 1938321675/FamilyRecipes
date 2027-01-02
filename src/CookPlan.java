@@ -615,14 +615,94 @@ final class CookPlan {
     return candidates;
   }
 
+  static String[][] menuSlots(int mode) {
+    return mode == 1 ? new String[][] {{"烧炖", "蒸菜"}, {"小炒", "凉菜", "其他"}, {"小炒", "凉菜", "其他"}, {"汤"}}
+        : mode == 2 ? new String[][] {{"小炒", "凉菜", "主食"}, {"汤"}}
+        : new String[][] {{"烧炖", "蒸菜", "其他"}, {"小炒", "凉菜"}, {"汤"}};
+  }
+
+  private static int intAt(String[] c, int idx, int def) {
+    try { return c.length > idx ? Integer.parseInt(c[idx]) : def; } catch (Exception e) { return def; }
+  }
+
+  private static String pickPref(List<String[]> cands, Set<String> used, Set<String> types,
+      boolean fast, int maxMinutes, boolean preferFridge, Set<String> avoid, Random rng) {
+    List<String[]> pool = new ArrayList<>();
+    for (String[] c : cands) {
+      if (!used.contains(c[0]) && (types == null || types.contains(c[1]))) pool.add(c);
+    }
+    if (pool.isEmpty()) return null;
+    if (avoid != null && !avoid.isEmpty()) {
+      List<String[]> f = new ArrayList<>();
+      for (String[] c : pool) if (!avoid.contains(c[0])) f.add(c);
+      if (!f.isEmpty()) pool = f;
+    }
+    if (maxMinutes > 0) {
+      List<String[]> f = new ArrayList<>();
+      for (String[] c : pool) { int m = intAt(c, 3, 0); if (m > 0 && m <= maxMinutes) f.add(c); }
+      if (!f.isEmpty()) pool = f;
+    }
+    List<String[]> fresh = new ArrayList<>();
+    for (String[] c : pool) if ("0".equals(c[2])) fresh.add(c);
+    if (!fresh.isEmpty()) pool = fresh;
+    if (preferFridge) {
+      List<String[]> hit = new ArrayList<>();
+      for (String[] c : pool) if (intAt(c, 4, -1) >= 0) hit.add(c);
+      if (!hit.isEmpty()) {
+        pool = hit;
+        pool.sort(Comparator.comparingInt(c -> intAt(c, 4, 999)));
+      }
+    } else if (fast) {
+      pool.sort(Comparator.comparingInt(c -> { int m = intAt(c, 3, 0); return m > 0 ? m : 999; }));
+    }
+    if (preferFridge || fast) {
+      int top = Math.max(1, Math.min(pool.size(), Math.min(5, (pool.size() + 1) / 2)));
+      if (preferFridge && intAt(pool.get(0), 4, 999) == 0) {
+        int zeros = 0; while (zeros < pool.size() && intAt(pool.get(zeros), 4, 999) == 0) zeros++;
+        top = Math.max(1, Math.min(pool.size(), Math.max(zeros, top)));
+      }
+      return pool.get(rng.nextInt(top))[0];
+    }
+    return pool.get(rng.nextInt(pool.size()))[0];
+  }
+
+  // candidates: {key, type, recentFlag("1"/"0"), estMinutes, missingCount("-1"未命中冰箱)}
+  static List<String> autoMenu(List<String[]> candidates, int mode, int maxMinutes,
+      boolean preferFridge, Collection<String> locked, Set<String> avoid, Random rng) {
+    if (candidates == null || candidates.isEmpty()) return new ArrayList<>();
+    if (rng == null) rng = new Random();
+    String[][] slots = menuSlots(mode);
+    Set<String> valid = new HashSet<>();
+    for (String[] c : candidates) valid.add(c[0]);
+    Set<String> used = new LinkedHashSet<>();
+    if (locked != null) for (String k : locked) if (valid.contains(k)) used.add(k);
+    int target = Math.min(slots.length, candidates.size());
+    List<String[]> openSlots = new ArrayList<>(Arrays.asList(slots));
+    for (String k : used) {
+      String t = "";
+      for (String[] c : candidates) if (c[0].equals(k)) { t = c[1]; break; }
+      for (int i = 0; i < openSlots.size(); i++) {
+        if (Arrays.asList(openSlots.get(i)).contains(t)) { openSlots.remove(i); break; }
+      }
+    }
+    for (String[] g : openSlots) {
+      if (used.size() >= target) break;
+      String p = pickPref(candidates, used, new HashSet<>(Arrays.asList(g)), mode == 2, maxMinutes, preferFridge, avoid, rng);
+      if (p != null) used.add(p);
+    }
+    while (used.size() < target) {
+      String p = pickPref(candidates, used, null, mode == 2, maxMinutes, preferFridge, avoid, rng);
+      if (p == null) break;
+      used.add(p);
+    }
+    return new ArrayList<>(used);
+  }
   // candidates: {key, type, recentFlag("1"/"0"), estMinutes}；mode: 0 两菜一汤，1 三菜一汤，2 快手一人食
   static List<String> autoMenu(List<String[]> candidates, int mode, Random rng) {
     if (candidates == null || candidates.isEmpty()) return new ArrayList<>();
     if (rng == null) rng = new Random();
     Set<String> used = new LinkedHashSet<>();
-    String[][] slots = mode == 1 ? new String[][] {{"烧炖", "蒸菜"}, {"小炒", "凉菜", "其他"}, {"小炒", "凉菜", "其他"}, {"汤"}}
-        : mode == 2 ? new String[][] {{"小炒", "凉菜", "主食"}, {"汤"}}
-        : new String[][] {{"烧炖", "蒸菜", "其他"}, {"小炒", "凉菜"}, {"汤"}};
+    String[][] slots = menuSlots(mode);
     for (String[] g : slots) {
       if (used.size() >= candidates.size()) break;
       String p = pickOne(candidates, used, new HashSet<>(Arrays.asList(g)), mode == 2, rng);
