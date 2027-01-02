@@ -427,7 +427,6 @@ public class Main extends Activity {
     LinearLayout layout = box(null, false);
     noClip(layout);
     page = box(null, false);
-    noClip(page);
     LinearLayout.LayoutParams content = new LinearLayout.LayoutParams(-1, 0, 1);
     boolean cooking = active == 3 && (anyPicked() || (simple && enteringCook));
     boolean compactTab = !cooking;
