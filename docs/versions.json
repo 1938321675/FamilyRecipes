@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 91,
-    "versionName": "0.10.18",
+    "versionCode": 92,
+    "versionName": "0.10.19",
     "date": "2027-01-02",
-    "notes": "修复做菜助手开启语音播报后无声且无提示的问题：补齐 Android 11+ 系统语音服务查询声明，兼容系统默认中文语音并补充初始化或播报失败时的提示与开关回退。",
-    "size": 26182656,
-    "sha256": "06645ed1d958dc574b8e064a10f4f11ba5d09c1ca2b49ca0b1abb465374ece18",
+    "notes": "做菜助手新增内置离线中文语音引擎（支持按需下载约 13.1 MB 离线中文语音包，鸿蒙卓易通等无系统 TTS 设备可离线流式播报步骤与计时提醒，并在「设置 → 导入与做菜 → 做菜语音包」支持模式切换、试听与删除）；同步包含今日菜单按餐次清空入口。",
+    "size": 52724892,
+    "sha256": "75e2be130b5b2da64a603721f56649ca24fa48365fb64c902949ad91cf144288",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.18/FamilyRecipes-0.10.18.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.19/FamilyRecipes-0.10.19.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 91,
+      "versionName": "0.10.18",
+      "date": "2027-01-02",
+      "notes": "修复做菜助手开启语音播报后无声且无提示的问题：补齐 Android 11+ 系统语音服务查询声明，兼容系统默认中文语音并补充初始化或播报失败时的提示与开关回退。",
+      "size": 26182656,
+      "sha256": "06645ed1d958dc574b8e064a10f4f11ba5d09c1ca2b49ca0b1abb465374ece18",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.18/FamilyRecipes-0.10.18.apk"
+      ]
+    },
     {
       "versionCode": 90,
       "versionName": "0.10.17",
