@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 94,
-    "versionName": "0.10.21",
+    "versionCode": 95,
+    "versionName": "0.10.22",
     "date": "2027-01-02",
-    "notes": "修复做菜助手已播报步骤在切换界面或查看原图返回后重复播报的问题（切新步骤、手动关开语音或重新开始仍正常朗读）；同时升级「帮我配一桌」，支持按套餐、人数、时间与冰箱预览缺料，锁菜换一桌并在确认后替换当前餐。",
-    "size": 52741276,
-    "sha256": "5a035a8ea50930c4f340a9cbce39f708de26558a20630a8d1edf5d4e0f4d2db8",
+    "notes": "今日菜单新增「菜单库」，自动记录午晚餐安排与完成状态，可按日期、餐次和菜名查找，也能收藏、编辑常用套餐。复用前可查看用时和冰箱缺料，调整人数、跳过菜品，再追加或替换。简洁模式新增「再来一桌」。历史和套餐仅保存在本机。",
+    "size": 52757660,
+    "sha256": "8e754f7077653e021bcdedca4a41d6894104b0886f433166243b403de90f961a",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.21/FamilyRecipes-0.10.21.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.22/FamilyRecipes-0.10.22.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 94,
+      "versionName": "0.10.21",
+      "date": "2027-01-02",
+      "notes": "修复做菜助手已播报步骤在切换界面或查看原图返回后重复播报的问题（切新步骤、手动关开语音或重新开始仍正常朗读）；同时升级「帮我配一桌」，支持按套餐、人数、时间与冰箱预览缺料，锁菜换一桌并在确认后替换当前餐。",
+      "size": 52741276,
+      "sha256": "5a035a8ea50930c4f340a9cbce39f708de26558a20630a8d1edf5d4e0f4d2db8",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.21/FamilyRecipes-0.10.21.apk"
+      ]
+    },
     {
       "versionCode": 93,
       "versionName": "0.10.20",
