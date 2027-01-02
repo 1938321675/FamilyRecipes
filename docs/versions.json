@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 99,
-    "versionName": "0.10.26",
+    "versionCode": 100,
+    "versionName": "0.10.27",
     "date": "2027-01-02",
-    "notes": "修复 0.10.25 切换到「买菜清单」页面时因常备调料卡片按钮构造异常导致的闪退，并避免极矮分屏下顶部进度行反复隐藏闪烁。",
+    "notes": "普通模式买菜清单按分类双列展示，一屏可见更多食材。点按整格勾选，长按查看用量和备菜提示。窄屏自动保留单列。",
     "size": 52774043,
-    "sha256": "61dc7a596a5ff76ef1154421156bffcaad84374e876eddea9008b9c1fadbcf27",
+    "sha256": "b085403b082316cbc30df8acf0d4933a50e06be1b80108b3e83e63e49df3955a",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.26/FamilyRecipes-0.10.26.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.27/FamilyRecipes-0.10.27.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 99,
+      "versionName": "0.10.26",
+      "date": "2027-01-02",
+      "notes": "修复 0.10.25 切换到「买菜清单」页面时因常备调料卡片按钮构造异常导致的闪退，并避免极矮分屏下顶部进度行反复隐藏闪烁。",
+      "size": 52774043,
+      "sha256": "61dc7a596a5ff76ef1154421156bffcaad84374e876eddea9008b9c1fadbcf27",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.26/FamilyRecipes-0.10.26.apk"
+      ]
+    },
     {
       "versionCode": 98,
       "versionName": "0.10.25",
