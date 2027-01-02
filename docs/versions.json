@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 95,
-    "versionName": "0.10.22",
+    "versionCode": 96,
+    "versionName": "0.10.23",
     "date": "2027-01-02",
-    "notes": "今日菜单新增「菜单库」，自动记录午晚餐安排与完成状态，可按日期、餐次和菜名查找，也能收藏、编辑常用套餐。复用前可查看用时和冰箱缺料，调整人数、跳过菜品，再追加或替换。简洁模式新增「再来一桌」。历史和套餐仅保存在本机。",
-    "size": 52757660,
-    "sha256": "8e754f7077653e021bcdedca4a41d6894104b0886f433166243b403de90f961a",
+    "notes": "修复「今日菜单」列表项向下溢出遮挡底部按钮与悬浮导航栏的问题，并同步消除做菜助手和买菜筛选栏的同类滚动越界隐患。",
+    "size": 52757659,
+    "sha256": "acd7acad04d63a5ac366bcec97d096ebafb7f044a25bdc6fc9ce6b24589b0c84",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.22/FamilyRecipes-0.10.22.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.23/FamilyRecipes-0.10.23.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 95,
+      "versionName": "0.10.22",
+      "date": "2027-01-02",
+      "notes": "今日菜单新增「菜单库」，自动记录午晚餐安排与完成状态，可按日期、餐次和菜名查找，也能收藏、编辑常用套餐。复用前可查看用时和冰箱缺料，调整人数、跳过菜品，再追加或替换。简洁模式新增「再来一桌」。历史和套餐仅保存在本机。",
+      "size": 52757660,
+      "sha256": "8e754f7077653e021bcdedca4a41d6894104b0886f433166243b403de90f961a",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.22/FamilyRecipes-0.10.22.apk"
+      ]
+    },
     {
       "versionCode": 94,
       "versionName": "0.10.21",
