@@ -1,16 +1,27 @@
 {
   "latest": {
-    "versionCode": 92,
-    "versionName": "0.10.19",
+    "versionCode": 93,
+    "versionName": "0.10.20",
     "date": "2027-01-02",
-    "notes": "做菜助手新增内置离线中文语音引擎（支持按需下载约 13.1 MB 离线中文语音包，鸿蒙卓易通等无系统 TTS 设备可离线流式播报步骤与计时提醒，并在「设置 → 导入与做菜 → 做菜语音包」支持模式切换、试听与删除）；同步包含今日菜单按餐次清空入口。",
-    "size": 52724892,
-    "sha256": "75e2be130b5b2da64a603721f56649ca24fa48365fb64c902949ad91cf144288",
+    "notes": "完整模式「看冰箱做菜」按缺少的食材种数排序，卡片显示还缺什么，可筛选「食材齐」或「仅差一种」。合集按单道菜推荐，并减少牛肉与牛肉丸等相似名称的误匹配。",
+    "size": 52741275,
+    "sha256": "af4172ea54aad7432126be017e597c0da398232204242dadd0a5ab76dd061782",
     "urls": [
-      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.19/FamilyRecipes-0.10.19.apk"
+      "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.20/FamilyRecipes-0.10.20.apk"
     ]
   },
   "history": [
+    {
+      "versionCode": 92,
+      "versionName": "0.10.19",
+      "date": "2027-01-02",
+      "notes": "做菜助手新增内置离线中文语音引擎（支持按需下载约 13.1 MB 离线中文语音包，鸿蒙卓易通等无系统 TTS 设备可离线流式播报步骤与计时提醒，并在「设置 → 导入与做菜 → 做菜语音包」支持模式切换、试听与删除）；同步包含今日菜单按餐次清空入口。",
+      "size": 52724892,
+      "sha256": "75e2be130b5b2da64a603721f56649ca24fa48365fb64c902949ad91cf144288",
+      "urls": [
+        "https://github.com/1938321675/FamilyRecipes/releases/download/v0.10.19/FamilyRecipes-0.10.19.apk"
+      ]
+    },
     {
       "versionCode": 91,
       "versionName": "0.10.18",
